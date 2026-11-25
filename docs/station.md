@@ -548,7 +548,9 @@ Peripheral с сервисом 0xFFE0 в стиле SimpleProfile (`iron.md`, §
 6. HAF2D — тип DC-DC и выходное напряжение; VIO33 = 3,3 В принято без проверки.
 7. Зуммер на фото FCC не опознан: квадратный элемент у верхнего края нижней стороны основной платы
    (стр. 3) — литой силовой дроссель (выводы по бокам, звукового отверстия нет). Где зуммер и есть ли
-   транзистор — проверить.
+   транзистор — проверить. Пробник (коммит 6f7c63a: TMR0 ШИМ на PB19 с ремапом `RB_PIN_TMR0`,
+   выход 20 мА) на станции работал по USB, но не пищал: неверна либо его настройка таймера, либо
+   вывод зуммера.
 8. PA7 — сконфигурирован как вход, но не читается: свободный или к чему-то подключён.
 9. Распиновка шлейфа к плате экрана; направление энкодера (какая из таблиц 0x23846 / 0x2384E — по
    часовой). По фото FCC (стр. 3–4): обе кнопки, энкодер и шлейф стекла экрана (~30 контактов)
@@ -573,8 +575,8 @@ Peripheral с сервисом 0xFFE0 в стиле SimpleProfile (`iron.md`, §
   `analyzeHeadless re/station/ghidra TS1C_Ctrl -process Ctrl_User_H180_V160.bin -noanalysis
   -scriptPath re/station -preScript TS1CNames.java re/station/names.tsv -postScript TS1CExport.java
   re/station/out` (JAVA_HOME=openjdk@21, Ghidra 12.1.4, язык ARM:LE:32:Cortex, база 0x4000).
-- Загрузчик: дамп `vendor/miniware/dump/boot_00000_03fff.bin` (снят пробником `fw/probe`,
-  см. README). Скрипты Ghidra — `re/station/boot/` (`BootSetup.java` — блоки ОЗУ и регистров,
+- Загрузчик: дамп `vendor/miniware/dump/boot_00000_03fff.bin` (снят тестовым образом, который лежал в `fw/probe/`
+  до появления загрузчика, коммит 6f7c63a). Скрипты Ghidra — `re/station/boot/` (`BootSetup.java` — блоки ОЗУ и регистров,
   аргументы `sfr.csv` и образ ОЗУ `re/station/out/boot/sram_init.bin`; `MakeFuncs.java`;
   `BootExport.java` — декомпиляция и обращения к регистрам). Выходы — `re/station/out/boot/`
   (`decomp.c` — 95 функций, `sfr_xrefs.tsv`, `boot.dis`), проект — `re/station/ghidra/Boot.gpr`;
