@@ -52,10 +52,11 @@
 - `tools/ts1c.py [--board station|iron]` — `info`, `read`, `reset`, `flash FILE.hex`, `log [-f]`, `fault [--clear]` по
   USB; `tools/dump.py` — снимает флеш; `tools/mkhex.py` — переписывает hex от objcopy в форму
   родного файла (и склеивает несколько)
-- Физический порт USB 1-2 acetone.lc проброшен в ВМ 302 airzone-build (10.31.41.232, Debian 13);
-  сейчас в нём паяльник, вместо станции. `ts1c.py` выполняется там по ssh, `make` делает это сам.
-  Если ВМ перестала видеть устройство после частых переподключений, на acetone:
-  `qm monitor 302` → `device_del usb0`, затем `device_add usb-host,hostbus=1,hostport=2,id=usb0`.
+- Обе платы — на USB acetone.lc, проброшены по физическому порту в ВМ 302 airzone-build
+  (10.31.41.232, Debian 13): паяльник — порт 1-2 (`usb0` ВМ), станция — порт 3-3 (`usb4`).
+  `ts1c.py` выполняется там по ssh, `make` делает это сам. Если ВМ перестала видеть устройство
+  после частых переподключений, на acetone: `qm monitor 302` → `device_del usb0`, затем
+  `device_add usb-host,hostbus=1,hostport=2,id=usb0` (для станции — `usb4`, `hostbus=3,hostport=3`).
 - `Makefile` — плата выбирается `BOARD=station` (по умолчанию) или `BOARD=iron`, выход в `build/<board>/`;
   `make loader` (hex для разовой установки через USB-диск Miniware: `build/<board>/ts1c_install.hex`), `make app`,
   `make flash` (собрать приложение и прошить по USB), `make info`, `make log` (лог разом),

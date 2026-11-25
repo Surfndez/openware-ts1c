@@ -11,9 +11,9 @@ all rights to it belong to Miniware.
 
 The station (base) and the iron run their own resident loader instead of leaving the Miniware USB-disk updater
 as the only way in, so the firmware is flashed, reset and read over USB with nobody touching the
-device. Physical USB port 1-2 of acetone.lc is passed into VM 302, airzone-build (10.31.41.232);
-the iron is plugged into it now, in place of the station. `make` runs `tools/ts1c.py` there over
-ssh.
+device. Both sit on USB of acetone.lc, passed by physical port into VM 302, airzone-build
+(10.31.41.232): the iron in port 1-2 (`usb0` of the VM), the station in port 3-3 (`usb4`). `make`
+runs `tools/ts1c.py` there over ssh.
 
 One code base builds both boards: `make ... BOARD=station` (the default) or `make ... BOARD=iron`.
 The builds differ in the identification string at 0x4300, the USB PID and the board bring-up
