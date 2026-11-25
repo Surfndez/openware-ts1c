@@ -1,0 +1,31 @@
+{
+	"folders": [
+		{
+			"path": "."
+		}
+	],
+	"settings": {
+		"workbench.colorCustomizations": {
+			"titleBar.activeBackground": "#ed731d",
+			"titleBar.activeForeground": "#15202b",
+			"titleBar.inactiveBackground": "#ed731d99",
+			"titleBar.inactiveForeground": "#15202b99",
+			"activityBarTop.background": "#e7fabd",
+			"activityBarTop.activeBackground": "#e7fabd",
+			"activityBarTop.foreground": "#15202b",
+			"activityBarTop.inactiveForeground": "#15202b99",
+			"activityBarTop.activeBorder": "#ed731d",
+			"activityBar.background": "#e7fabd",
+			"activityBar.activeBackground": "#e7fabd",
+			"activityBar.foreground": "#15202b",
+			"activityBar.inactiveForeground": "#15202b99",
+			"activityBar.activeBorder": "#ed731d",
+			"activityBarBadge.background": "#ed731d",
+			"activityBarBadge.foreground": "#15202b",
+			"sash.hoverBorder": "#e7fabd",
+			"commandCenter.border": "#15202b99",
+			"commandCenter.foreground": "#15202b"
+		},
+		"peacock.color": "#ed731d"
+	}
+}
