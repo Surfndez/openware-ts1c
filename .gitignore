@@ -1,3 +1,4 @@
 re/*/out/
 re/*/ghidra/
 .DS_Store
+re/*/ref/
