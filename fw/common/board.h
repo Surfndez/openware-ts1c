@@ -18,8 +18,25 @@
 #define SYST_CSR_CLKSOURCE  (1u << 2)   /* 1 = core clock */
 #define SYST_CSR_COUNTFLAG  (1u << 16)  /* set on wrap, cleared by reading CSR */
 
-/* Dock power off first, then Fsys = 32 MHz from the crystal with the PLL on (needed by USB). */
+/* Station: dock power off first; iron: power hold (PA9) first. Then Fsys = 32 MHz from the crystal with the PLL on (needed by USB). */
 void board_init(void);
+
+#if defined(BOARD_IRON)
+/*
+ * Call from every main loop with a millisecond count. Once USB has been suspended for POWER_OFF_MS
+ * (no host on the bus, or the host suspended the port), the power hold (PA9) is released, so an iron
+ * taken off USB switches itself off the way the stock firmware does 7 s after losing external power,
+ * and BOOST + plug-in reaches the Miniware updater again. Only board_init() after the next reset sets
+ * the hold again.
+ */
+#define POWER_OFF_MS    7000u
+void power_poll(uint32_t now_ms);
+#else
+static inline void power_poll(uint32_t now_ms)
+{
+    (void)now_ms;
+}
+#endif
 
 /* Crude busy wait, never shorter than requested at any clock up to 32 MHz. */
 void spin_ms(uint32_t ms);

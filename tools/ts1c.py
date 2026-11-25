@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
-"""Talk to the TS1C station over USB: its resident loader and application.
+"""Talk to the TS1C station or iron over USB: its resident loader and application.
 
-  ts1c.py info                       what the station reports
+  ts1c.py [--board {station,iron}] COMMAND   the board defaults to the station
+
+  ts1c.py info                       what the board reports
   ts1c.py read ADDR LEN [-o FILE]    read memory (hex dump, or a file)
   ts1c.py reset [--loader]           reset; --loader stays in the loader
   ts1c.py flash FILE.hex             flash the application, restart it, check it runs
   ts1c.py log [-f]                   print the application log; -f keeps following it
   ts1c.py fault [--clear]            print the recorded fault; --clear forgets it
 
-The vendor protocol is described in fw/common/ts1c.h. The station may run the
+The vendor protocol is described in fw/common/ts1c.h. The board may run the
 loader or the application; `flash` switches to the loader by itself and, when
 the application hangs, grabs the loader in the window after the watchdog reset.
 """
@@ -24,7 +26,8 @@ import usb.core
 import usb.util
 
 VID = 0x1209
-PID = 0x0001
+PIDS = {"station": 0x0001, "iron": 0x0002}     # USB_PID in fw/common/ts1c.h
+board = "station"                                 # set by --board
 
 REQ_INFO = 0x00
 REQ_READ = 0x01
@@ -60,13 +63,13 @@ LOG_SIZE = 1024
 LOG_MAGIC = 0x4C4F4731
 EXCEPTION_NAMES = {2: "NMI", 3: "HardFault"}
 LOG_POLL_S = 0.2
-# After a watchdog reset any vendor request within the loader's 2 s window keeps the station in the loader.
+# After a watchdog reset any vendor request within the loader's 2 s window keeps the board in the loader.
 WDT_WINDOW_S = 2.5
 APP_PRODUCT = "ts1c app"                    # product string of the application, fw/common/usb.c
 
 
 def find_device():
-    return usb.core.find(idVendor=VID, idProduct=PID)
+    return usb.core.find(idVendor=VID, idProduct=PIDS[board])
 
 
 def get_info(dev):
@@ -122,7 +125,7 @@ def describe(info):
 # ---- Waiting for the device -------------------------------------------------------
 
 def wait_for(mode, timeout):
-    """Return (device, info) once the station reports the given mode; None on timeout."""
+    """Return (device, info) once the board reports the given mode; None on timeout."""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         dev = find_device()
@@ -139,7 +142,7 @@ def wait_for(mode, timeout):
 
 
 def acquire_loader():
-    """Get the station into the loader whatever it runs now, or has run before the next watchdog reset."""
+    """Get the board into the loader whatever it runs now, or has run before the next watchdog reset."""
     deadline = time.monotonic() + WAIT_S
     reset_sent = False
     waiting_said = False
@@ -261,17 +264,21 @@ def cmd_flash(args):
     print("reset, waiting for the app")
     found = wait_for(MODE_APP, WAIT_S)
     if found is None:
-        sys.exit("the app did not appear: the station is still in the loader or hung")
+        sys.exit("the app did not appear: the board is still in the loader or hung")
     info = found[1]
     if info["image_id"] != image_id:
         sys.exit(f"the app reports image id {info['image_id']}, expected {image_id}")
     print(f"ok: {describe(info)}")
 
 
+def not_found_message():
+    return f"{board} {VID:04x}:{PIDS[board]:04x} not found"
+
+
 def require_device():
     dev = find_device()
     if dev is None:
-        sys.exit(f"station {VID:04x}:{PID:04x} not found")
+        sys.exit(not_found_message())
     return dev
 
 
@@ -331,10 +338,10 @@ def cmd_log(args):
         dev = require_device()
         head = read_log_head(dev)
         if head is None:
-            sys.exit("no log in the station RAM: the application has not started since power-on")
+            sys.exit("no log in the board RAM: the application has not started since power-on")
         show(read_log_bytes(dev, max(head - LOG_SIZE, 0), head))
         return
-    # The station may be hung or resetting right now: every read, the first one too, is in the retry loop.
+    # The board may be hung or resetting right now: every read, the first one too, is in the retry loop.
     # The product string is a standard request and does not count as one for the loader's window, so the
     # application is read at once and the loader only once it has been on the bus for WDT_WINDOW_S.
     dev, dev_key, since = None, None, 0.0
@@ -388,6 +395,7 @@ def cmd_fault(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--board", choices=sorted(PIDS), default="station", help="which board to talk to (default station)")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("info").set_defaults(func=cmd_info)
     read = sub.add_parser("read")
@@ -408,6 +416,8 @@ def main():
     fault.add_argument("--clear", action="store_true", help="forget the record")
     fault.set_defaults(func=cmd_fault)
     args = parser.parse_args()
+    global board
+    board = args.board
     try:
         args.func(args)
     except usb.core.USBError as error:

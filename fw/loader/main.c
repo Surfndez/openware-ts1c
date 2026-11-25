@@ -1,18 +1,22 @@
 /*
- * TS1C station loader (WCH CH579M).
+ * TS1C loader (WCH CH579M) of the station or the iron, chosen at build time.
  *
  * The stock Miniware bootloader at 0x0000 starts whatever sits at 0x4000 when
- * the string "TS1C Pedestal APP" is at 0x4300 and button B is not pressed.
+ * the string IMAGE_IDENT (ts1c.h) is at 0x4300 and the update button is not pressed.
  * This loader is that image. It serves the vendor protocol of ts1c.h over USB
  * (read memory, erase and program flash, poke, reset) and starts the
  * application at APP_BASE, so an agent can flash and debug the application
- * from the host without anyone touching the station.
+ * from the host without anyone touching the board.
  *
  * It stays in the loader, serving USB forever, when
  *   - the previous run asked for it (boot_magic in the NOINIT area),
  *   - there is no valid application, or
  *   - the watchdog reset the chip and a vendor request arrives within 2 s.
- * Otherwise it starts the application at once.
+ * Otherwise it starts the application at once. On the iron, while it stays, it releases the power
+ * hold once USB has been suspended for 7 s (power_poll).
+ *
+ * What the stock bootloader does is read from the station's dump; the iron's behaves the same
+ * (checked by installing this loader on the iron and by a fault there).
  *
  * No interrupts are used: everything is polled from the main loop.
  */
@@ -24,9 +28,9 @@
 #include "../common/ts1c.h"
 #include "../common/usb.h"
 
-/* Identification string of the stock application, at 0x4300 (the bootloader keeps its "TS1C Pedestal DFU" at offset 0x300 too). */
+/* Identification string of the stock application, at 0x4300. */
 __attribute__((section(".ident"), used))
-static const char image_ident[] = "TS1C Pedestal APP";
+static const char image_ident[] = IMAGE_IDENT;
 
 #define WDT_WINDOW_MS   2000u
 
@@ -135,6 +139,7 @@ int main(void)
         wdog_feed();
         tick_poll();
         usb_poll();
+        power_poll(ticks_ms);
         if (window) {
             if (usb_vendor_seen()) {
                 window = false;

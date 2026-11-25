@@ -7,39 +7,51 @@ The first step is a hardware specification reverse-engineered from the stock fir
 The stock Miniware firmware this work is based on is kept in `vendor/miniware/`;
 all rights to it belong to Miniware.
 
-## Station loader
+## Station and iron loader
 
-The station (base) runs its own resident loader instead of leaving the Miniware USB-disk updater
+The station (base) and the iron run their own resident loader instead of leaving the Miniware USB-disk updater
 as the only way in, so the firmware is flashed, reset and read over USB with nobody touching the
-device. The station sits on USB of the VM airzone-build (10.31.41.232): physical port 1-2 of
-acetone.lc, passed into VM 302. `make` runs `tools/ts1c.py` there over ssh.
+device. Physical USB port 1-2 of acetone.lc is passed into VM 302, airzone-build (10.31.41.232);
+the iron is plugged into it now, in place of the station. `make` runs `tools/ts1c.py` there over
+ssh.
+
+One code base builds both boards: `make ... BOARD=station` (the default) or `make ... BOARD=iron`.
+The builds differ in the identification string at 0x4300, the USB PID and the board bring-up
+(`fw/common/board.c`); output goes to `build/<board>/`.
 
 Layout (flash and RAM constants are in `fw/common/ts1c.h`):
 
 | Range | Content |
 |---|---|
 | 0x0000-0x3FFF | Miniware bootloader, never touched |
-| 0x4000-0x5FFF | loader (`fw/loader/`): vectors at 0x4000, the string `TS1C Pedestal APP` at 0x4300 that makes the Miniware bootloader start it, at most 8 KB |
+| 0x4000-0x5FFF | loader (`fw/loader/`): vectors at 0x4000, the string at 0x4300 that makes the Miniware bootloader start it (`TS1C Pedestal APP` on the station, `TS1C Controler APP` on the iron), at most 8 KB |
 | 0x6000-0x3E7FF | application (`fw/app/`, now a stub): image id at 0x601C |
 | 0x3E800-0x3EFFF | DataFlash; the loader may write [0x6000, 0x3F000) |
 | RAM 0x20000100-0x20006FFF | data and bss of both images; 0x20000000-0x200000FF belongs to the Miniware bootloader's vector table |
 | RAM 0x20007000-0x200077FF | NOINIT area (`struct noinit`), survives every reset except power-on; the stack is below 0x20008000 |
 
 `fw/common/` holds what both images share: the polled USB device with the vendor protocol, the
-board bring-up (dock power off first, clock), startup code and the linker sections.
+board bring-up (station: dock power off first; iron: power hold PA9 first; then the clock), startup code and the linker sections.
 
-The loader serves USB (VID:PID 1209:0001) and starts the application at once after a reset. It
+The loader serves USB (VID:PID 1209:0001 on the station, 1209:0002 on the iron) and starts the application at once after a reset. It
 stays in the loader when the application asked for it, when there is no valid application, or when
 the watchdog reset the chip and a vendor request arrives within 2 s. The loader arms the watchdog
 reset right before it jumps, so the application must feed it within about 1 s from its first
 instruction; after a watchdog reset the loader waits 2 s for a vendor request and then starts the
 application again.
 
+On the iron the loader and the application hold the power (PA9) and release it after USB has been
+suspended for 7 s (no host on the bus, or the host suspended the port); only the next reset sets
+the hold again. The stock firmware switches itself off 7 s after losing external power too. That PA9 alone keeps the iron on is the stock firmware's reading,
+not checked on the board. Back to the Miniware updater: unplug the iron, let it switch off, then
+hold BOOST and plug it in.
+
 ### One-time install
 
 Needs `arm-none-eabi-gcc` (`/opt/homebrew/bin`) and Python 3.
 
-1. Build: `make loader` produces `build/ts1c_install.hex` (loader and application together).
+1. Build: `make loader` produces `build/station/ts1c_install.hex` (loader and application together);
+   `make loader BOARD=iron` produces `build/iron/ts1c_install.hex`.
 2. Flash through the Miniware updater: hold button B on the station, plug the station into a
    Linux computer, and copy the `.hex` onto the `TS1C_DFU` disk (USB 3344:3533) mounted as
    `msdos`: `mount -t msdos /dev/sdX /mnt && cp ts1c_install.hex /mnt/LOADER1.HEX && sync && umount /mnt`.
@@ -53,16 +65,23 @@ Needs `arm-none-eabi-gcc` (`/opt/homebrew/bin`) and Python 3.
    enumerates as USB 1209:0001 "ts1c app". Back to the stock firmware: flash
    `TS1C_APP_Ctrl_User_H180_V160.hex` from `vendor/miniware/TS1CAPPV160.zip` the same way, again twice.
 
+   The iron: hold BOOST and plug the iron's USB-C into the Linux computer; the updater shows a USB
+   disk `TS1C_xxxx` (`TS1C_F650` on this iron). Copy `build/iron/ts1c_install.hex` onto it the same
+   way, twice: the first copy ends as `.err` and the second as `.rdy`, as on the station; the iron
+   does not reconnect after a copy. Unplug the iron, plug it back without BOOST, and it enumerates
+   as USB 1209:0002 "ts1c app".
+
 ### Every day
 
+- Every target below takes `BOARD=iron`; the default is the station.
 - `make flash` builds the application, copies `tools/ts1c.py` and the hex to `~/ts1c_fw/` on
   `STATION_HOST` (default `root@10.31.41.232`, `make flash STATION_HOST=user@host` to change),
   creates `~/ts1c_fw/.venv` with pyusb if it is missing, and flashes: reset into the loader,
   erase, write, verify by reading back, write the first 64 bytes of the application (initial SP
   and reset vector) last, reset, wait for the new
   image id.
-- `make info` prints what the station reports: loader or app, image id, why it last reset.
-- `make dump` reads the whole flash (the Miniware bootloader included) into
+- `make info` prints what the board reports: loader or app, image id, why it last reset.
+- `make dump` (station only: the iron's bootloader is not dumped) reads the whole flash (the Miniware bootloader included) into
   `vendor/miniware/dump/`, and decodes the configuration word at 0x40010.
 
 On the host `tools/ts1c.py` also does `read ADDR LEN [-o FILE]` and `reset [--loader]`.
@@ -75,12 +94,12 @@ saves the registers (`fw/app/fault.c`), logs a `fault:` line and resets into the
 
 - `make log` prints the last 1 KB of the log and exits (`tools/ts1c.py log`).
 - `make log-follow` prints it and keeps following (`ts1c.py log -f`; Ctrl-C stops it). When the
-  station resets it waits for it to come back and goes on. It reads the application at once and the
+  board resets it waits for it to come back and goes on. It reads the application at once and the
   loader only after 2.5 s on the bus, so that a read in the loader's window after a watchdog reset
-  does not keep the station in the loader.
+  does not keep the board in the loader.
 - `make fault` prints the recorded fault: exception, the image id of the build that faulted and
   whether it is the one in flash now, SP, R0-R3, R12, LR, PC, xPSR. `ts1c.py fault --clear` forgets
-  it. Both work while the loader runs, which is where a fault leaves the station.
+  it. Both work while the loader runs, which is where a fault leaves the board.
 
 Everything survives a software, watchdog, pin and loader reset; a power cycle loses it. The log is
 emptied only when its magic is wrong, so the lines before a reset are still there after it.

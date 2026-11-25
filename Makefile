@@ -1,16 +1,21 @@
-# TS1C station firmware: the resident loader, the application, and flashing over USB.
+# TS1C firmware (station or iron): the resident loader, the application, and flashing over USB.
 
 CROSS   := /opt/homebrew/bin/arm-none-eabi-
 CC      := $(CROSS)gcc
 OBJCOPY := $(CROSS)objcopy
 SIZE    := $(CROSS)size
 
-# The station sits on USB of this host; tools/ts1c.py runs there.
+# The board (BOARD=station or BOARD=iron) sits on USB of this host; tools/ts1c.py runs there.
 STATION_HOST ?= root@10.31.41.232
 SSH          := /usr/bin/ssh -o BatchMode=yes
 REMOTE_DIR   := ts1c_fw
 
-BUILD := build
+BOARD ?= station
+ifeq ($(filter $(BOARD),station iron),)
+$(error BOARD must be station or iron, not '$(BOARD)')
+endif
+
+BUILD := build/$(BOARD)
 
 # Identifies one build of the application: the loader reports it back after a flash.
 IMAGE_ID := $(shell date +%s)
@@ -19,7 +24,7 @@ IMAGE_ID := $(shell date +%s)
 CFLAGS  := -mcpu=cortex-m0 -mthumb -Os -Wall -Wextra -ffreestanding -MMD -MP \
            -fno-unwind-tables -fno-asynchronous-unwind-tables \
            -ffunction-sections -fdata-sections \
-           -Ivendor/wch -D__PACKED=
+           -Ivendor/wch -D__PACKED= -DBOARD_$(if $(filter iron,$(BOARD)),IRON,STATION)
 
 LOADER_OBJ := $(addprefix $(BUILD)/loader/,main.o flash.o board.o usb.o startup.o)
 APP_OBJ    := $(addprefix $(BUILD)/app/,main.o fault.o log.o board.o usb.o startup.o)
@@ -32,14 +37,15 @@ INSTALL_HEX := $(BUILD)/ts1c_install.hex
 .PHONY: help loader app flash info log log-follow fault dump station-env clean FORCE
 
 help:
+	@echo "BOARD=station (default) or BOARD=iron selects the board for every target below, e.g. make loader BOARD=iron"
 	@echo "make loader   build $(INSTALL_HEX): loader and app for the one-time install through the Miniware USB disk"
 	@echo "make app      build $(APP_HEX)"
 	@echo "make flash    build the app and flash it over USB through $(STATION_HOST) (STATION_HOST=user@host to change)"
-	@echo "make info     print what the station reports over USB (loader or app, image id, reset reason)"
-	@echo "make log      print the application log kept in the station RAM"
+	@echo "make info     print what the board reports over USB (loader or app, image id, reset reason)"
+	@echo "make log      print the application log kept in the board RAM"
 	@echo "make log-follow  follow the application log over USB (Ctrl-C to stop)"
 	@echo "make fault    print the recorded fault of the application, if any"
-	@echo "make dump     read the station flash over USB into vendor/miniware/dump/"
+	@echo "make dump     read the station flash over USB (BOARD=station only) into vendor/miniware/dump/"
 	@echo "make clean    remove build output"
 
 loader: $(INSTALL_HEX)
@@ -97,31 +103,35 @@ station-env:
 # rsync -R keeps the repository layout under $(REMOTE_DIR)/.
 flash: $(APP_HEX) station-env
 	rsync -aR -e '$(SSH)' tools/ts1c.py $(APP_HEX) $(STATION_HOST):$(REMOTE_DIR)/
-	$(SSH) $(STATION_HOST) 'cd $(REMOTE_DIR) && .venv/bin/python tools/ts1c.py flash $(APP_HEX)'
+	$(SSH) $(STATION_HOST) 'cd $(REMOTE_DIR) && .venv/bin/python tools/ts1c.py --board $(BOARD) flash $(APP_HEX)'
 
 info: station-env
 	rsync -aR -e '$(SSH)' tools/ts1c.py $(STATION_HOST):$(REMOTE_DIR)/
-	$(SSH) $(STATION_HOST) 'cd $(REMOTE_DIR) && .venv/bin/python tools/ts1c.py info'
+	$(SSH) $(STATION_HOST) 'cd $(REMOTE_DIR) && .venv/bin/python tools/ts1c.py --board $(BOARD) info'
 
 log: station-env
 	rsync -aR -e '$(SSH)' tools/ts1c.py $(STATION_HOST):$(REMOTE_DIR)/
-	$(SSH) $(STATION_HOST) 'cd $(REMOTE_DIR) && .venv/bin/python tools/ts1c.py log'
+	$(SSH) $(STATION_HOST) 'cd $(REMOTE_DIR) && .venv/bin/python tools/ts1c.py --board $(BOARD) log'
 
 # ssh -tt: a pty on the host even without a local terminal, so Ctrl-C or a dropped connection ends
-# ts1c.py there instead of leaving it polling the station.
+# ts1c.py there instead of leaving it polling the board.
 log-follow: station-env
 	rsync -aR -e '$(SSH)' tools/ts1c.py $(STATION_HOST):$(REMOTE_DIR)/
-	$(SSH) -tt $(STATION_HOST) 'cd $(REMOTE_DIR) && .venv/bin/python tools/ts1c.py log -f'
+	$(SSH) -tt $(STATION_HOST) 'cd $(REMOTE_DIR) && .venv/bin/python tools/ts1c.py --board $(BOARD) log -f'
 
 fault: station-env
 	rsync -aR -e '$(SSH)' tools/ts1c.py $(STATION_HOST):$(REMOTE_DIR)/
-	$(SSH) $(STATION_HOST) 'cd $(REMOTE_DIR) && .venv/bin/python tools/ts1c.py fault'
+	$(SSH) $(STATION_HOST) 'cd $(REMOTE_DIR) && .venv/bin/python tools/ts1c.py --board $(BOARD) fault'
 
-dump: station-env
+dump: $(if $(filter iron,$(BOARD)),,station-env)
+ifeq ($(BOARD),iron)
+	@echo "make dump works for the station only: the iron's bootloader is not dumped" >&2; exit 1
+else
 	rsync -aR -e '$(SSH)' tools/ts1c.py tools/dump.py $(STATION_HOST):$(REMOTE_DIR)/
 	$(SSH) $(STATION_HOST) 'cd $(REMOTE_DIR) && .venv/bin/python tools/dump.py'
 	mkdir -p vendor/miniware/dump
 	rsync -a -e '$(SSH)' $(STATION_HOST):$(REMOTE_DIR)/vendor/miniware/dump/ vendor/miniware/dump/
+endif
 
 clean:
 	rm -rf build

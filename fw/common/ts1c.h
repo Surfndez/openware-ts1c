@@ -1,5 +1,5 @@
 /*
- * Layout constants and the vendor protocol shared by the TS1C station loader,
+ * Layout constants and the vendor protocol shared by the TS1C loader (station or iron),
  * the application and the host tool.
  *
  * Keep in sync with: fw/common/image.ld, fw/loader/link.ld, fw/app/link.ld,
@@ -84,7 +84,20 @@ extern struct noinit noinit;
 /* ---- Vendor protocol ------------------------------------------------------ */
 
 #define USB_VID             0x1209
+
+/*
+ * Per board: the USB product ID (pid.codes test PIDs) and the identification string at 0x4300 that
+ * makes the Miniware bootloader start the loader (the iron's is the stock iron application's string).
+ */
+#if defined(BOARD_STATION)
 #define USB_PID             0x0001
+#define IMAGE_IDENT         "TS1C Pedestal APP"
+#elif defined(BOARD_IRON)
+#define USB_PID             0x0002
+#define IMAGE_IDENT         "TS1C Controler APP"
+#else
+#error "define BOARD_STATION or BOARD_IRON"
+#endif
 
 #define PROTOCOL_VERSION    1
 #define MODE_LOADER         1

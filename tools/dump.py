@@ -51,7 +51,7 @@ def describe_config(word):
 def main():
     dev = ts1c.find_device()
     if dev is None:
-        sys.exit(f"station {ts1c.VID:04x}:{ts1c.PID:04x} not found")
+        sys.exit(ts1c.not_found_message())
 
     OUT_DIR.mkdir(parents=True, exist_ok=True)
 

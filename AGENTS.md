@@ -41,22 +41,25 @@
   снято со станции через USB
 - `vendor/wch/CH579SFR.h` — заголовок регистров CH579 из SDK WCH (V0.3, перекодирован в UTF-8)
 - `fw/common/` — общее для загрузчика и приложения: USB-устройство (опрос, EP0) и вендорный
-  протокол, запуск платы (питание дока выключено первым делом, такт), startup, секции линкера,
+  протокол, запуск платы (у станции питание дока выключено первым делом, у паяльника PA9 = 1 первым делом; затем такт), startup, секции линкера,
   `ts1c.h` — карта флеша и ОЗУ, коды запросов, `struct noinit`; `log.c` — лог в кольце ОЗУ
   NOINIT, его собирает только приложение
-- `fw/loader/` — постоянный загрузчик с 0x4000 (строка `TS1C Pedestal APP` по 0x4300, до 8 КБ):
+- `fw/loader/` — постоянный загрузчик с 0x4000 (строка по 0x4300: `TS1C Pedestal APP` у станции, `TS1C Controler APP` у паяльника; до 8 КБ):
   читает память, стирает и пишет флеш [0x6000, 0x3F000), сбрасывает; сам запускает приложение
 - `fw/app/` — приложение с 0x6000 (пока заглушка: INFO, чтение, запись в ОЗУ, сброс, лог раз в
   5 с); идентификатор сборки по 0x601C; `fault.c` — обработчик всех исключений: регистры в
   `noinit.fault`, строка в лог, сброс в загрузчик
-- `tools/ts1c.py` — `info`, `read`, `reset`, `flash FILE.hex`, `log [-f]`, `fault [--clear]` по
+- `tools/ts1c.py [--board station|iron]` — `info`, `read`, `reset`, `flash FILE.hex`, `log [-f]`, `fault [--clear]` по
   USB; `tools/dump.py` — снимает флеш; `tools/mkhex.py` — переписывает hex от objcopy в форму
   родного файла (и склеивает несколько)
-- Станция стоит на USB виртуалки airzone-build (10.31.41.232, Debian 13): физический порт 1-2
-  acetone.lc, проброшен в ВМ 302. `ts1c.py` выполняется там по ssh, `make` делает это сам.
-- `Makefile` — `make loader` (hex для разовой установки через USB-диск Miniware), `make app`,
+- Физический порт USB 1-2 acetone.lc проброшен в ВМ 302 airzone-build (10.31.41.232, Debian 13);
+  сейчас в нём паяльник, вместо станции. `ts1c.py` выполняется там по ssh, `make` делает это сам.
+  Если ВМ перестала видеть устройство после частых переподключений, на acetone:
+  `qm monitor 302` → `device_del usb0`, затем `device_add usb-host,hostbus=1,hostport=2,id=usb0`.
+- `Makefile` — плата выбирается `BOARD=station` (по умолчанию) или `BOARD=iron`, выход в `build/<board>/`;
+  `make loader` (hex для разовой установки через USB-диск Miniware: `build/<board>/ts1c_install.hex`), `make app`,
   `make flash` (собрать приложение и прошить по USB), `make info`, `make log` (лог разом),
-  `make log-follow` (следить), `make fault` (запись падения), `make dump`, `make clean`;
+  `make log-follow` (следить), `make fault` (запись падения), `make dump` (только станция), `make clean`;
   тулчейн — `arm-none-eabi-gcc` из `/opt/homebrew/bin`; хост станции — `STATION_HOST`
 
 ## Соглашения

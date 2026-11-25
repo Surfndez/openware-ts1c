@@ -1,9 +1,6 @@
 #include "board.h"
 #include "ts1c.h"
 
-#define PIN_DOCK_POWER  (1u << 9)   /* PB9: dock power switch, high = charging */
-#define PIN_ILIMIT_REF  (1u << 3)   /* PB3: current-limit reference (PWM9 in the stock firmware) */
-
 __attribute__((section(".noinit")))
 struct noinit noinit;
 
@@ -28,13 +25,6 @@ void spin_ms(uint32_t ms)
     }
 }
 
-/* Drive the dock power switch and the current-limit reference low as outputs. */
-static void dock_off(void)
-{
-    R32_PB_CLR = PIN_DOCK_POWER | PIN_ILIMIT_REF;
-    R32_PB_DIR |= PIN_DOCK_POWER | PIN_ILIMIT_REF;
-}
-
 /* SetSysClock(CLK_SOURCE_HSE_32MHz) of the WCH SDK, PLL on for USB. */
 static void clock_init(void)
 {
@@ -53,11 +43,57 @@ static void clock_init(void)
     spin_ms(5);                                             /* PLL lock, as in the WCH USB example */
 }
 
+#if defined(BOARD_STATION)
+
+#define PIN_DOCK_POWER  (1u << 9)   /* PB9: dock power switch, high = charging */
+#define PIN_ILIMIT_REF  (1u << 3)   /* PB3: current-limit reference (PWM9 in the stock firmware) */
+
+/* Drive the dock power switch and the current-limit reference low as outputs. */
+static void dock_off(void)
+{
+    R32_PB_CLR = PIN_DOCK_POWER | PIN_ILIMIT_REF;
+    R32_PB_DIR |= PIN_DOCK_POWER | PIN_ILIMIT_REF;
+}
+
 void board_init(void)
 {
     dock_off();
     clock_init();
 }
+
+#else /* BOARD_IRON */
+
+#define PIN_POWER_HOLD  (1u << 9)   /* PA9: high keeps the iron switched on */
+
+/*
+ * Hold the power first, push-pull at 20 mA, as the stock application does right after reset
+ * (pwr_EarlyInit, GPIO_ModeOut_PP_20mA); no other pin is touched. PD_DRV is set after DIR: on an
+ * input it would switch on the pull-down instead.
+ */
+void board_init(void)
+{
+    R32_PA_OUT |= PIN_POWER_HOLD;
+    R32_PA_DIR |= PIN_POWER_HOLD;
+    R32_PA_PD_DRV |= PIN_POWER_HOLD;
+    clock_init();
+}
+
+void power_poll(uint32_t now_ms)
+{
+    static bool suspended;
+    static uint32_t since;
+
+    if (!(R8_USB_MIS_ST & RB_UMS_SUSPEND)) {
+        suspended = false;
+    } else if (!suspended) {
+        suspended = true;
+        since = now_ms;
+    } else if (now_ms - since >= POWER_OFF_MS) {
+        R32_PA_CLR = PIN_POWER_HOLD;
+    }
+}
+
+#endif
 
 void wdog_reset_enable(void)
 {
