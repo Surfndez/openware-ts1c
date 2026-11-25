@@ -61,7 +61,8 @@ Reset_Handler:
 
     .ltorg
 
+/* Weak: the application replaces it with its fault handler, the loader keeps this one. */
     .thumb_func
-    .global Default_Handler
+    .weak   Default_Handler
 Default_Handler:
     b       .

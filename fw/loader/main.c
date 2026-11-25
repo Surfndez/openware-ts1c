@@ -34,13 +34,6 @@ static const char image_ident[] = "TS1C Pedestal APP";
 
 /* ---- Polled millisecond counter (SysTick, interrupt off) ------------------- */
 
-#define SYST_CSR            (*(volatile uint32_t *)0xE000E010u)
-#define SYST_RVR            (*(volatile uint32_t *)0xE000E014u)
-#define SYST_CVR            (*(volatile uint32_t *)0xE000E018u)
-#define SYST_CSR_ENABLE     (1u << 0)
-#define SYST_CSR_CLKSOURCE  (1u << 2)   /* 1 = core clock */
-#define SYST_CSR_COUNTFLAG  (1u << 16)  /* set on wrap, cleared by reading CSR */
-
 static uint32_t ticks_ms;
 
 static void tick_init(void)

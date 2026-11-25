@@ -22,20 +22,23 @@ CFLAGS  := -mcpu=cortex-m0 -mthumb -Os -Wall -Wextra -ffreestanding -MMD -MP \
            -Ivendor/wch -D__PACKED=
 
 LOADER_OBJ := $(addprefix $(BUILD)/loader/,main.o flash.o board.o usb.o startup.o)
-APP_OBJ    := $(addprefix $(BUILD)/app/,main.o board.o usb.o startup.o)
+APP_OBJ    := $(addprefix $(BUILD)/app/,main.o fault.o log.o board.o usb.o startup.o)
 
 APP_HEX    := $(BUILD)/app/ts1c_app.hex
 INSTALL_HEX := $(BUILD)/ts1c_install.hex
 
 .DEFAULT_GOAL := help
 
-.PHONY: help loader app flash info dump station-env clean FORCE
+.PHONY: help loader app flash info log log-follow fault dump station-env clean FORCE
 
 help:
 	@echo "make loader   build $(INSTALL_HEX): loader and app for the one-time install through the Miniware USB disk"
 	@echo "make app      build $(APP_HEX)"
 	@echo "make flash    build the app and flash it over USB through $(STATION_HOST) (STATION_HOST=user@host to change)"
 	@echo "make info     print what the station reports over USB (loader or app, image id, reset reason)"
+	@echo "make log      print the application log kept in the station RAM"
+	@echo "make log-follow  follow the application log over USB (Ctrl-C to stop)"
+	@echo "make fault    print the recorded fault of the application, if any"
 	@echo "make dump     read the station flash over USB into vendor/miniware/dump/"
 	@echo "make clean    remove build output"
 
@@ -99,6 +102,20 @@ flash: $(APP_HEX) station-env
 info: station-env
 	rsync -aR -e '$(SSH)' tools/ts1c.py $(STATION_HOST):$(REMOTE_DIR)/
 	$(SSH) $(STATION_HOST) 'cd $(REMOTE_DIR) && .venv/bin/python tools/ts1c.py info'
+
+log: station-env
+	rsync -aR -e '$(SSH)' tools/ts1c.py $(STATION_HOST):$(REMOTE_DIR)/
+	$(SSH) $(STATION_HOST) 'cd $(REMOTE_DIR) && .venv/bin/python tools/ts1c.py log'
+
+# ssh -tt: a pty on the host even without a local terminal, so Ctrl-C or a dropped connection ends
+# ts1c.py there instead of leaving it polling the station.
+log-follow: station-env
+	rsync -aR -e '$(SSH)' tools/ts1c.py $(STATION_HOST):$(REMOTE_DIR)/
+	$(SSH) -tt $(STATION_HOST) 'cd $(REMOTE_DIR) && .venv/bin/python tools/ts1c.py log -f'
+
+fault: station-env
+	rsync -aR -e '$(SSH)' tools/ts1c.py $(STATION_HOST):$(REMOTE_DIR)/
+	$(SSH) $(STATION_HOST) 'cd $(REMOTE_DIR) && .venv/bin/python tools/ts1c.py fault'
 
 dump: station-env
 	rsync -aR -e '$(SSH)' tools/ts1c.py tools/dump.py $(STATION_HOST):$(REMOTE_DIR)/

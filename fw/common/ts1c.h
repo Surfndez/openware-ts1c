@@ -9,6 +9,7 @@
 #ifndef TS1C_H
 #define TS1C_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 /* ---- Flash map ----------------------------------------------------------- */
@@ -35,13 +36,48 @@
 
 #define VECTOR_COPY_SIZE    0x100u          /* bytes of the vector table copied to RAM_BASE */
 
+/*
+ * Exception state saved by the application's fault handler. The registers are the hardware frame
+ * stacked at the fault; sp is the stack pointer before it. Valid when magic == FAULT_MAGIC.
+ */
+struct fault_record {
+    uint32_t magic;                         /* FAULT_MAGIC, 0 = none */
+    uint32_t image_id;                      /* word at APP_IMAGE_ID_ADDR of the image that faulted */
+    uint32_t ipsr;                          /* exception number: 2 NMI, 3 HardFault, 16+ IRQ n-16 */
+    uint32_t sp;
+    uint32_t r0, r1, r2, r3, r12, lr, pc, xpsr;
+};
+
+/* Ring buffer of the application's log text; head counts every byte ever written. */
+#define LOG_SIZE            1024u           /* power of two */
+
+struct log_ring {
+    uint32_t magic;                         /* LOG_MAGIC once the ring is initialised */
+    uint32_t head;                          /* total bytes written, wraps at 2^32; next byte goes to buf[head % LOG_SIZE] */
+    char     buf[LOG_SIZE];
+};
+
 /* Survives every reset except power-on: neither startup code nor the Miniware bootloader touches it. */
 struct noinit {
-    uint32_t boot_magic;                    /* BOOT_MAGIC: the next start stays in the loader */
-    uint32_t reserved[(NOINIT_SIZE - 4u) / 4u];     /* for a log and a fault record */
+    uint32_t            boot_magic;         /* BOOT_MAGIC: the next start stays in the loader */
+    struct fault_record fault;
+    struct log_ring     log;
 };
 
 #define BOOT_MAGIC          0x4C4F4144u     /* "LOAD" */
+#define FAULT_MAGIC         0x464C5421u     /* "FLT!" */
+#define LOG_MAGIC           0x4C4F4731u     /* "LOG1" */
+
+/* Offsets inside struct noinit, mirrored in tools/ts1c.py. */
+#define NOINIT_FAULT_OFFSET 0x04u
+#define NOINIT_LOG_OFFSET   0x34u           /* magic, head at +4, buf at +8 */
+
+_Static_assert(sizeof(struct noinit) <= NOINIT_SIZE, "struct noinit does not fit");
+_Static_assert(offsetof(struct noinit, fault) == NOINIT_FAULT_OFFSET, "fault offset");
+_Static_assert(offsetof(struct noinit, log) == NOINIT_LOG_OFFSET, "log offset");
+_Static_assert(offsetof(struct log_ring, buf) == 8u, "log buf offset");
+_Static_assert(sizeof(struct fault_record) == 48u, "fault record size");
+_Static_assert((LOG_SIZE & (LOG_SIZE - 1u)) == 0u, "LOG_SIZE must be a power of two");
 
 extern struct noinit noinit;
 

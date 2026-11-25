@@ -5,6 +5,8 @@
   ts1c.py read ADDR LEN [-o FILE]    read memory (hex dump, or a file)
   ts1c.py reset [--loader]           reset; --loader stays in the loader
   ts1c.py flash FILE.hex             flash the application, restart it, check it runs
+  ts1c.py log [-f]                   print the application log; -f keeps following it
+  ts1c.py fault [--clear]            print the recorded fault; --clear forgets it
 
 The vendor protocol is described in fw/common/ts1c.h. The station may run the
 loader or the application; `flash` switches to the loader by itself and, when
@@ -12,6 +14,7 @@ the application hangs, grabs the loader in the window after the watchdog reset.
 """
 
 import argparse
+import codecs
 import struct
 import sys
 import time
@@ -27,6 +30,7 @@ REQ_INFO = 0x00
 REQ_READ = 0x01
 REQ_ERASE = 0x02
 REQ_WRITE = 0x03
+REQ_POKE = 0x04
 REQ_RESET = 0x06
 BMREQ_VENDOR_IN = 0xC0
 BMREQ_VENDOR_OUT = 0x40
@@ -43,6 +47,22 @@ WRITE_END = 0x3F000
 PAGE = 0x200
 
 WAIT_S = 10.0
+
+# struct noinit in fw/common/ts1c.h
+NOINIT_BASE = 0x20007000
+FAULT_ADDR = NOINIT_BASE + 0x04
+FAULT_FORMAT = "<12I"                       # magic, image_id, ipsr, sp, r0-r3, r12, lr, pc, xpsr
+FAULT_FIELDS = ("magic", "image_id", "ipsr", "sp", "r0", "r1", "r2", "r3", "r12", "lr", "pc", "xpsr")
+FAULT_MAGIC = 0x464C5421
+LOG_ADDR = NOINIT_BASE + 0x34               # magic, head, then the buffer
+LOG_BUF_ADDR = LOG_ADDR + 8
+LOG_SIZE = 1024
+LOG_MAGIC = 0x4C4F4731
+EXCEPTION_NAMES = {2: "NMI", 3: "HardFault"}
+LOG_POLL_S = 0.2
+# After a watchdog reset any vendor request within the loader's 2 s window keeps the station in the loader.
+WDT_WINDOW_S = 2.5
+APP_PRODUCT = "ts1c app"                    # product string of the application, fw/common/usb.c
 
 
 def find_device():
@@ -71,6 +91,10 @@ def read_memory(dev, start, size, progress=None):
         if progress:
             progress(len(data), size)
     return bytes(data)
+
+
+def poke_word(dev, address, value):
+    dev.ctrl_transfer(BMREQ_VENDOR_OUT, REQ_POKE, address & 0xFFFF, address >> 16, struct.pack("<I", value))
 
 
 def erase_page(dev, address):
@@ -244,17 +268,19 @@ def cmd_flash(args):
     print(f"ok: {describe(info)}")
 
 
-def cmd_info(_args):
+def require_device():
     dev = find_device()
     if dev is None:
         sys.exit(f"station {VID:04x}:{PID:04x} not found")
-    print(describe(get_info(dev)))
+    return dev
+
+
+def cmd_info(_args):
+    print(describe(get_info(require_device())))
 
 
 def cmd_read(args):
-    dev = find_device()
-    if dev is None:
-        sys.exit(f"station {VID:04x}:{PID:04x} not found")
+    dev = require_device()
     data = read_memory(dev, args.addr, args.len)
     if args.output:
         Path(args.output).write_bytes(data)
@@ -267,9 +293,7 @@ def cmd_read(args):
 
 
 def cmd_reset(args):
-    dev = find_device()
-    if dev is None:
-        sys.exit(f"station {VID:04x}:{PID:04x} not found")
+    dev = require_device()
     send_reset(dev, to_loader=args.loader)
     usb.util.dispose_resources(dev)
     mode = MODE_LOADER if args.loader else MODE_APP
@@ -277,6 +301,89 @@ def cmd_reset(args):
     if found is None:
         sys.exit(f"the {MODE_NAMES[mode]} did not appear within {WAIT_S:.0f} s")
     print(describe(found[1]))
+
+
+def read_log_head(dev):
+    """Total bytes written to the log ring, None while the application has not set it up since power-on."""
+    magic, head = struct.unpack("<II", read_memory(dev, LOG_ADDR, 8))
+    return head if magic == LOG_MAGIC else None
+
+
+def read_log_bytes(dev, start, end):
+    """The log bytes numbered [start, end) since the ring was emptied; end - start <= LOG_SIZE."""
+    data = b""
+    while start != end:
+        offset = start % LOG_SIZE
+        length = min(end - start, LOG_SIZE - offset)
+        data += read_memory(dev, LOG_BUF_ADDR + offset, length)
+        start += length
+    return data
+
+
+def cmd_log(args):
+    decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+
+    def show(data):
+        sys.stdout.write(decoder.decode(data))
+        sys.stdout.flush()
+
+    if not args.follow:
+        dev = require_device()
+        head = read_log_head(dev)
+        if head is None:
+            sys.exit("no log in the station RAM: the application has not started since power-on")
+        show(read_log_bytes(dev, max(head - LOG_SIZE, 0), head))
+        return
+    # The station may be hung or resetting right now: every read, the first one too, is in the retry loop.
+    # The product string is a standard request and does not count as one for the loader's window, so the
+    # application is read at once and the loader only once it has been on the bus for WDT_WINDOW_S.
+    dev, dev_key, since = None, None, 0.0
+    seen = None                             # None: nothing shown yet, start with the last LOG_SIZE bytes
+    try:
+        while True:
+            try:
+                found = find_device()
+                key = None if found is None else (found.bus, found.address)
+                if key != dev_key:          # appeared, vanished or enumerated anew after a reset
+                    if dev is not None:
+                        usb.util.dispose_resources(dev)
+                    dev, dev_key, since = found, key, time.monotonic()
+                if dev is not None and (dev.product == APP_PRODUCT
+                                        or time.monotonic() - since >= WDT_WINDOW_S):
+                    head = read_log_head(dev)
+                    if head is not None:
+                        if seen is None or head < seen:     # first read, or a power cycle emptied the ring
+                            seen = 0
+                        seen = max(seen, head - LOG_SIZE)
+                        show(read_log_bytes(dev, seen, head))
+                        seen = head
+            # Hung or resetting: start over when it is on the bus again. pyusb turns a failed request for
+            # the product string into ValueError (no langid), not USBError.
+            except (usb.core.USBError, ValueError):
+                if dev is not None:
+                    usb.util.dispose_resources(dev)
+                dev, dev_key = None, None
+            time.sleep(LOG_POLL_S)
+    except KeyboardInterrupt:
+        pass
+
+
+def cmd_fault(args):
+    dev = require_device()
+    raw = read_memory(dev, FAULT_ADDR, struct.calcsize(FAULT_FORMAT))
+    record = dict(zip(FAULT_FIELDS, struct.unpack(FAULT_FORMAT, raw)))
+    if record["magic"] != FAULT_MAGIC:
+        print("no fault recorded")
+        return
+    name = EXCEPTION_NAMES.get(record["ipsr"], f"exception {record['ipsr']}")
+    flashed = struct.unpack("<I", read_memory(dev, IMAGE_ID_ADDR, 4))[0]
+    age = "the image in flash now" if record["image_id"] == flashed else f"not the image in flash now ({flashed})"
+    print(f"fault: {name} in image {record['image_id']}, {age}")
+    for field in FAULT_FIELDS[3:]:
+        print(f"  {field:<4} 0x{record[field]:08X}")
+    if args.clear:
+        poke_word(dev, FAULT_ADDR, 0)
+        print("cleared")
 
 
 def main():
@@ -294,6 +401,12 @@ def main():
     flash = sub.add_parser("flash")
     flash.add_argument("file")
     flash.set_defaults(func=cmd_flash)
+    log = sub.add_parser("log")
+    log.add_argument("-f", "--follow", action="store_true", help="keep polling for new text")
+    log.set_defaults(func=cmd_log)
+    fault = sub.add_parser("fault")
+    fault.add_argument("--clear", action="store_true", help="forget the record")
+    fault.set_defaults(func=cmd_fault)
     args = parser.parse_args()
     try:
         args.func(args)

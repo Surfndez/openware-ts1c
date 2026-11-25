@@ -10,6 +10,14 @@
 
 #define F_SYS_HZ        32000000u
 
+/* SysTick, used polled: its interrupt stays off. */
+#define SYST_CSR            (*(volatile uint32_t *)0xE000E010u)
+#define SYST_RVR            (*(volatile uint32_t *)0xE000E014u)
+#define SYST_CVR            (*(volatile uint32_t *)0xE000E018u)
+#define SYST_CSR_ENABLE     (1u << 0)
+#define SYST_CSR_CLKSOURCE  (1u << 2)   /* 1 = core clock */
+#define SYST_CSR_COUNTFLAG  (1u << 16)  /* set on wrap, cleared by reading CSR */
+
 /* Dock power off first, then Fsys = 32 MHz from the crystal with the PLL on (needed by USB). */
 void board_init(void);
 

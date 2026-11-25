@@ -66,3 +66,21 @@ Needs `arm-none-eabi-gcc` (`/opt/homebrew/bin`) and Python 3.
   `vendor/miniware/dump/`, and decodes the configuration word at 0x40010.
 
 On the host `tools/ts1c.py` also does `read ADDR LEN [-o FILE]` and `reset [--loader]`.
+
+### Debugging
+
+The application writes text to a log ring in the NOINIT area (`fw/common/log.c`, 1 KB, `log_printf`
+with `%s %c %d %u %x %X`, width and `0`) and, on HardFault, NMI or any exception it does not handle,
+saves the registers (`fw/app/fault.c`), logs a `fault:` line and resets into the loader.
+
+- `make log` prints the last 1 KB of the log and exits (`tools/ts1c.py log`).
+- `make log-follow` prints it and keeps following (`ts1c.py log -f`; Ctrl-C stops it). When the
+  station resets it waits for it to come back and goes on. It reads the application at once and the
+  loader only after 2.5 s on the bus, so that a read in the loader's window after a watchdog reset
+  does not keep the station in the loader.
+- `make fault` prints the recorded fault: exception, the image id of the build that faulted and
+  whether it is the one in flash now, SP, R0-R3, R12, LR, PC, xPSR. `ts1c.py fault --clear` forgets
+  it. Both work while the loader runs, which is where a fault leaves the station.
+
+Everything survives a software, watchdog, pin and loader reset; a power cycle loses it. The log is
+emptied only when its magic is wrong, so the lines before a reset are still there after it.
