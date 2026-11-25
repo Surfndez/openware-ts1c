@@ -16,14 +16,20 @@ bootloader (flash 0x0000-0x3FFF), which is not in the vendor files. Each step ne
 `arm-none-eabi-gcc` (`/opt/homebrew/bin`), Python 3 and, for the dump, libusb (`brew install libusb`).
 
 1. Build: `make probe` produces `fw/probe/build/ts1c_station_probe.hex`.
-2. Flash: hold button B on the station, plug the station into the computer, and copy the `.hex`
-   onto the `TS1C_DFU` disk (`cp fw/probe/build/ts1c_station_probe.hex /Volumes/TS1C_DFU/`).
-   The extension changes to `.rdy` if the updater accepted the image and to `.ERR` if it
-   rejected it. On `.ERR`, copy the same file once more without deleting the `.ERR` one: IronOS
-   reports that this often helps with the Miniware updater of the TS100.
-3. After the file turns into `.rdy`, unplug the station and plug it back without holding the
-   button. The probe beeps once on start and once more when the computer configures the USB
-   device; if the second beep does not come within a few seconds, replug it again.
+2. Flash: hold button B on the station, plug the station into a Linux computer, and copy the
+   `.hex` onto the `TS1C_DFU` disk (USB 3344:3533) mounted as `msdos`:
+   `mount -t msdos /dev/sdX /mnt && cp ts1c_station_probe.hex /mnt/PROBE1.HEX && sync && umount /mnt`.
+   The station reconnects and the extension changes to `.rdy` if the updater accepted the image
+   and to `.err` if it rejected it. The first file written after plugging in always ends as
+   `.err`; copy the same image again under another name (`PROBE2.HEX`) without deleting the
+   `.err` one, and the second copy ends as `.rdy`. Deleting the `.err` file before the second
+   copy makes that copy fail too. On macOS the station shows up as ten copies of the disk and a
+   second copy did not reach it.
+3. After the file turns into `.rdy`, unplug the station for a couple of seconds and plug it back
+   without holding the button. The probe enumerates as USB 1209:0001, beeps once on start and
+   once more when the computer configures the USB device.
 4. Dump: `make dump` creates `.venv` with pyusb on the first run and writes
    `boot_00000_03fff.bin`, `flash_00000_3ffff.bin` and `infoflash_40000_403ff.bin` into
    `vendor/miniware/dump/`; it also prints the decoded configuration word at 0x40010.
+5. Back to the stock firmware: flash `TS1C_APP_Ctrl_User_H180_V160.hex` from
+   `vendor/miniware/TS1CAPPV160.zip` the same way as in step 2, again twice.
