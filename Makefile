@@ -1,61 +1,110 @@
-# TS1C station probe: build the test image and dump the Miniware bootloader through it.
+# TS1C station firmware: the resident loader, the application, and flashing over USB.
 
 CROSS   := /opt/homebrew/bin/arm-none-eabi-
 CC      := $(CROSS)gcc
 OBJCOPY := $(CROSS)objcopy
 SIZE    := $(CROSS)size
 
-PROBE_DIR := fw/probe
-BUILD     := $(PROBE_DIR)/build
-PROBE_ELF := $(BUILD)/ts1c_station_probe.elf
-PROBE_HEX := $(BUILD)/ts1c_station_probe.hex
+# The station sits on USB of this host; tools/ts1c.py runs there.
+STATION_HOST ?= root@10.31.41.232
+SSH          := /usr/bin/ssh -o BatchMode=yes
+REMOTE_DIR   := ts1c_fw
+
+BUILD := build
+
+# Identifies one build of the application: the loader reports it back after a flash.
+IMAGE_ID := $(shell date +%s)
 
 # __PACKED: the WCH header defaults it to the Keil keyword __packed; nothing here uses the packed structs.
-CFLAGS  := -mcpu=cortex-m0 -mthumb -Os -Wall -Wextra -ffreestanding \
+CFLAGS  := -mcpu=cortex-m0 -mthumb -Os -Wall -Wextra -ffreestanding -MMD -MP \
            -fno-unwind-tables -fno-asynchronous-unwind-tables \
            -ffunction-sections -fdata-sections \
            -Ivendor/wch -D__PACKED=
-LDFLAGS := -mcpu=cortex-m0 -mthumb -nostdlib -T $(PROBE_DIR)/link.ld \
-           -Wl,--gc-sections -Wl,-Map=$(BUILD)/ts1c_station_probe.map
 
-VENV := .venv
+LOADER_OBJ := $(addprefix $(BUILD)/loader/,main.o flash.o board.o usb.o startup.o)
+APP_OBJ    := $(addprefix $(BUILD)/app/,main.o board.o usb.o startup.o)
+
+APP_HEX    := $(BUILD)/app/ts1c_app.hex
+INSTALL_HEX := $(BUILD)/ts1c_install.hex
 
 .DEFAULT_GOAL := help
 
-.PHONY: help probe dump clean
+.PHONY: help loader app flash info dump station-env clean FORCE
 
 help:
-	@echo "make probe   build $(PROBE_HEX)"
-	@echo "make dump    read the station flash through the probe (needs it running on the station)"
-	@echo "make clean   remove build output"
+	@echo "make loader   build $(INSTALL_HEX): loader and app for the one-time install through the Miniware USB disk"
+	@echo "make app      build $(APP_HEX)"
+	@echo "make flash    build the app and flash it over USB through $(STATION_HOST) (STATION_HOST=user@host to change)"
+	@echo "make info     print what the station reports over USB (loader or app, image id, reset reason)"
+	@echo "make dump     read the station flash over USB into vendor/miniware/dump/"
+	@echo "make clean    remove build output"
 
-probe: $(PROBE_HEX)
-	@$(SIZE) $(PROBE_ELF)
+loader: $(INSTALL_HEX)
+	@$(SIZE) $(BUILD)/loader/ts1c_loader.elf $(BUILD)/app/ts1c_app.elf
+
+app: $(APP_HEX)
+	@$(SIZE) $(BUILD)/app/ts1c_app.elf
 
 # objcopy writes segment records; tools/mkhex.py rewrites them as linear ones, like the stock hex.
-$(PROBE_HEX): $(PROBE_ELF) tools/mkhex.py
-	$(OBJCOPY) -O ihex -j .image -j .data -j .marker $< $(BUILD)/objcopy.hex
-	python3 tools/mkhex.py $(BUILD)/objcopy.hex $@
+$(APP_HEX): $(BUILD)/app/objcopy.hex tools/mkhex.py
+	python3 tools/mkhex.py $@ $<
 
-$(PROBE_ELF): $(BUILD)/startup.o $(BUILD)/main.o $(PROBE_DIR)/link.ld
-	$(CC) $(LDFLAGS) $(BUILD)/startup.o $(BUILD)/main.o -lgcc -o $@
+$(INSTALL_HEX): $(BUILD)/loader/objcopy.hex $(BUILD)/app/objcopy.hex tools/mkhex.py
+	python3 tools/mkhex.py $@ $(BUILD)/loader/objcopy.hex $(BUILD)/app/objcopy.hex
 
-$(BUILD)/%.o: $(PROBE_DIR)/%.S | $(BUILD)
-	$(CC) $(CFLAGS) -c $< -o $@
+$(BUILD)/loader/ts1c_loader.elf: $(LOADER_OBJ) fw/loader/link.ld fw/common/image.ld
+	$(CC) -mcpu=cortex-m0 -mthumb -nostdlib -Wl,-L,fw/common -T fw/loader/link.ld \
+	    -Wl,--gc-sections -Wl,-Map=$(BUILD)/loader/ts1c_loader.map $(LOADER_OBJ) -lgcc -o $@
 
-$(BUILD)/%.o: $(PROBE_DIR)/%.c vendor/wch/CH579SFR.h | $(BUILD)
-	$(CC) $(CFLAGS) -c $< -o $@
+$(BUILD)/app/ts1c_app.elf: $(APP_OBJ) fw/app/link.ld fw/common/image.ld
+	$(CC) -mcpu=cortex-m0 -mthumb -nostdlib -Wl,-L,fw/common -T fw/app/link.ld \
+	    -Wl,--gc-sections -Wl,-Map=$(BUILD)/app/ts1c_app.map $(APP_OBJ) -lgcc -o $@
 
-$(BUILD):
-	mkdir -p $@
+# Every image builds its own object files from its own directory and fw/common.
+define image_rules
+$(BUILD)/$(1)/%.o: fw/$(1)/%.c | $(BUILD)/$(1)
+	$$(CC) $$(CFLAGS) -c $$< -o $$@
+$(BUILD)/$(1)/%.o: fw/common/%.c | $(BUILD)/$(1)
+	$$(CC) $$(CFLAGS) -c $$< -o $$@
+$(BUILD)/$(1)/%.o: fw/common/%.S | $(BUILD)/$(1)
+	$$(CC) $$(CFLAGS) -c $$< -o $$@
+$(BUILD)/$(1)/objcopy.hex: $(BUILD)/$(1)/ts1c_$(1).elf
+	$$(OBJCOPY) -O ihex -j .image -j .data $$< $$@
+$(BUILD)/$(1):
+	mkdir -p $$@
+endef
+$(foreach image,loader app,$(eval $(call image_rules,$(image))))
 
-# libusb comes from brew; point the dynamic loader at it.
-dump: $(VENV)/bin/python
-	DYLD_FALLBACK_LIBRARY_PATH=/opt/homebrew/lib $(VENV)/bin/python tools/dump.py
+# The image id is assembled into the vector table: rebuild it on every make.
+$(BUILD)/app/startup.o: CFLAGS += -DIMAGE_ID=$(IMAGE_ID)
+$(BUILD)/app/startup.o: FORCE
 
-$(VENV)/bin/python:
-	python3 -m venv $(VENV)
-	$(VENV)/bin/pip install pyusb
+FORCE:
+
+-include $(wildcard $(BUILD)/*/*.d)
+
+# ---- Station host ---------------------------------------------------------------
+
+# Create the venv with pyusb on the host once.
+station-env:
+	$(SSH) $(STATION_HOST) 'mkdir -p $(REMOTE_DIR) && cd $(REMOTE_DIR) && \
+	    { test -x .venv/bin/python || python3 -m venv .venv; } && \
+	    { .venv/bin/python -c "import usb.core" 2>/dev/null || .venv/bin/pip install pyusb; }'
+
+# rsync -R keeps the repository layout under $(REMOTE_DIR)/.
+flash: $(APP_HEX) station-env
+	rsync -aR -e '$(SSH)' tools/ts1c.py $(APP_HEX) $(STATION_HOST):$(REMOTE_DIR)/
+	$(SSH) $(STATION_HOST) 'cd $(REMOTE_DIR) && .venv/bin/python tools/ts1c.py flash $(APP_HEX)'
+
+info: station-env
+	rsync -aR -e '$(SSH)' tools/ts1c.py $(STATION_HOST):$(REMOTE_DIR)/
+	$(SSH) $(STATION_HOST) 'cd $(REMOTE_DIR) && .venv/bin/python tools/ts1c.py info'
+
+dump: station-env
+	rsync -aR -e '$(SSH)' tools/ts1c.py tools/dump.py $(STATION_HOST):$(REMOTE_DIR)/
+	$(SSH) $(STATION_HOST) 'cd $(REMOTE_DIR) && .venv/bin/python tools/dump.py'
+	mkdir -p vendor/miniware/dump
+	rsync -a -e '$(SSH)' $(STATION_HOST):$(REMOTE_DIR)/vendor/miniware/dump/ vendor/miniware/dump/
 
 clean:
-	rm -rf fw/probe/build
+	rm -rf build

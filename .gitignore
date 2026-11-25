@@ -3,5 +3,5 @@ re/*/ghidra/
 .DS_Store
 re/*/ref/
 .venv/
-fw/*/build/
+build/
 __pycache__/

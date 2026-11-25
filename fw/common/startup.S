@@ -1,23 +1,32 @@
 /*
- * Startup code for the TS1C station probe (WCH CH579M, Cortex-M0).
+ * Startup code shared by the loader and the application (WCH CH579M, Cortex-M0).
  *
- * The image is entered from the Miniware bootloader. Interrupts are masked
- * for the whole run: it is unknown whether the bootloader forwards IRQs to
- * the vector table at 0x4000, so the probe polls everything.
+ * Both images are entered with SP loaded from their vector table and with no
+ * NVIC line enabled; the interrupt mask is left as the previous stage had it.
  */
+
+#ifndef IMAGE_ID
+#define IMAGE_ID 0
+#endif
 
     .syntax unified
     .cpu    cortex-m0
     .thumb
 
-/* Vector table: 16 core entries + 20 CH579 IRQs, the size of 0x4000-0x408F in the stock image. */
+/*
+ * Vector table: 16 core entries + 20 CH579 IRQs, the size of 0x4000-0x408F in
+ * the stock image. The stock bootloader forwards every exception through a
+ * RAM copy of the first 0x100 bytes of the running image.
+ */
     .section .vectors, "a", %progbits
     .align  2
     .word   _estack             /* initial SP */
     .word   Reset_Handler
     .word   Default_Handler     /* NMI */
     .word   Default_Handler     /* HardFault */
-    .rept   32
+    .word   0, 0, 0             /* reserved */
+    .word   IMAGE_ID            /* reserved slot 7: the image id read by REQ_INFO and tools/ts1c.py */
+    .rept   28
     .word   Default_Handler
     .endr
 
@@ -25,8 +34,7 @@
     .thumb_func
     .global Reset_Handler
 Reset_Handler:
-    cpsid   i
-    ldr     r0, =_estack        /* do not rely on the loader having loaded SP from the table */
+    ldr     r0, =_estack        /* do not rely on the previous stage having loaded SP from the table */
     mov     sp, r0
 
     /* Copy .data from flash to RAM. */

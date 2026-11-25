@@ -7,29 +7,62 @@ The first step is a hardware specification reverse-engineered from the stock fir
 The stock Miniware firmware this work is based on is kept in `vendor/miniware/`;
 all rights to it belong to Miniware.
 
-## Station probe
+## Station loader
 
-`fw/probe/` is a tiny test image for the station (base) that goes in through the stock Miniware
-USB-disk updater. It switches the dock power off, beeps, and enumerates as a USB device whose
-vendor request reads any memory address; `tools/dump.py` uses that to read out the Miniware
-bootloader (flash 0x0000-0x3FFF), which is not in the vendor files. Each step needs `make`,
-`arm-none-eabi-gcc` (`/opt/homebrew/bin`), Python 3 and, for the dump, libusb (`brew install libusb`).
+The station (base) runs its own resident loader instead of leaving the Miniware USB-disk updater
+as the only way in, so the firmware is flashed, reset and read over USB with nobody touching the
+device. The station sits on USB of the VM airzone-build (10.31.41.232): physical port 1-2 of
+acetone.lc, passed into VM 302. `make` runs `tools/ts1c.py` there over ssh.
 
-1. Build: `make probe` produces `fw/probe/build/ts1c_station_probe.hex`.
-2. Flash: hold button B on the station, plug the station into a Linux computer, and copy the
-   `.hex` onto the `TS1C_DFU` disk (USB 3344:3533) mounted as `msdos`:
-   `mount -t msdos /dev/sdX /mnt && cp ts1c_station_probe.hex /mnt/PROBE1.HEX && sync && umount /mnt`.
+Layout (flash and RAM constants are in `fw/common/ts1c.h`):
+
+| Range | Content |
+|---|---|
+| 0x0000-0x3FFF | Miniware bootloader, never touched |
+| 0x4000-0x5FFF | loader (`fw/loader/`): vectors at 0x4000, the string `TS1C Pedestal APP` at 0x4300 that makes the Miniware bootloader start it, at most 8 KB |
+| 0x6000-0x3E7FF | application (`fw/app/`, now a stub): image id at 0x601C |
+| 0x3E800-0x3EFFF | DataFlash; the loader may write [0x6000, 0x3F000) |
+| RAM 0x20000100-0x20006FFF | data and bss of both images; 0x20000000-0x200000FF belongs to the Miniware bootloader's vector table |
+| RAM 0x20007000-0x200077FF | NOINIT area (`struct noinit`), survives every reset except power-on; the stack is below 0x20008000 |
+
+`fw/common/` holds what both images share: the polled USB device with the vendor protocol, the
+board bring-up (dock power off first, clock), startup code and the linker sections.
+
+The loader serves USB (VID:PID 1209:0001) and starts the application at once after a reset. It
+stays in the loader when the application asked for it, when there is no valid application, or when
+the watchdog reset the chip and a vendor request arrives within 2 s. The loader arms the watchdog
+reset right before it jumps, so the application must feed it within about 1 s from its first
+instruction; after a watchdog reset the loader waits 2 s for a vendor request and then starts the
+application again.
+
+### One-time install
+
+Needs `arm-none-eabi-gcc` (`/opt/homebrew/bin`) and Python 3.
+
+1. Build: `make loader` produces `build/ts1c_install.hex` (loader and application together).
+2. Flash through the Miniware updater: hold button B on the station, plug the station into a
+   Linux computer, and copy the `.hex` onto the `TS1C_DFU` disk (USB 3344:3533) mounted as
+   `msdos`: `mount -t msdos /dev/sdX /mnt && cp ts1c_install.hex /mnt/LOADER1.HEX && sync && umount /mnt`.
    The station reconnects and the extension changes to `.rdy` if the updater accepted the image
    and to `.err` if it rejected it. The first file written after plugging in always ends as
-   `.err`; copy the same image again under another name (`PROBE2.HEX`) without deleting the
+   `.err`; copy the same image again under another name (`LOADER2.HEX`) without deleting the
    `.err` one, and the second copy ends as `.rdy`. Deleting the `.err` file before the second
    copy makes that copy fail too. On macOS the station shows up as ten copies of the disk and a
    second copy did not reach it.
-3. After the file turns into `.rdy`, unplug the station for a couple of seconds and plug it back
-   without holding the button. The probe enumerates as USB 1209:0001, beeps once on start and
-   once more when the computer configures the USB device.
-4. Dump: `make dump` creates `.venv` with pyusb on the first run and writes
-   `boot_00000_03fff.bin`, `flash_00000_3ffff.bin` and `infoflash_40000_403ff.bin` into
-   `vendor/miniware/dump/`; it also prints the decoded configuration word at 0x40010.
-5. Back to the stock firmware: flash `TS1C_APP_Ctrl_User_H180_V160.hex` from
-   `vendor/miniware/TS1CAPPV160.zip` the same way as in step 2, again twice.
+3. Unplug the station for a couple of seconds and plug it back without holding the button. It
+   enumerates as USB 1209:0001 "ts1c app". Back to the stock firmware: flash
+   `TS1C_APP_Ctrl_User_H180_V160.hex` from `vendor/miniware/TS1CAPPV160.zip` the same way, again twice.
+
+### Every day
+
+- `make flash` builds the application, copies `tools/ts1c.py` and the hex to `~/ts1c_fw/` on
+  `STATION_HOST` (default `root@10.31.41.232`, `make flash STATION_HOST=user@host` to change),
+  creates `~/ts1c_fw/.venv` with pyusb if it is missing, and flashes: reset into the loader,
+  erase, write, verify by reading back, write the first 64 bytes of the application (initial SP
+  and reset vector) last, reset, wait for the new
+  image id.
+- `make info` prints what the station reports: loader or app, image id, why it last reset.
+- `make dump` reads the whole flash (the Miniware bootloader included) into
+  `vendor/miniware/dump/`, and decodes the configuration word at 0x40010.
+
+On the host `tools/ts1c.py` also does `read ADDR LEN [-o FILE]` and `reset [--loader]`.

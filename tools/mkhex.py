@@ -6,7 +6,8 @@ TS1C_APP_Ctrl_User_H180_V160.hex uses linear ones (type 04 for the upper
 address bits, type 05 for the start address), CRLF line ends and 16 data
 bytes per record. The stock updater is only known to accept that form.
 
-Usage: mkhex.py INPUT.hex OUTPUT.hex
+Several inputs are merged into one file (the loader and the application for the
+one-time install). Usage: mkhex.py OUTPUT.hex INPUT.hex...
 """
 
 import sys
@@ -45,7 +46,15 @@ def parse(path):
 
 
 def main():
-    memory, entry = parse(sys.argv[1])
+    memory = {}
+    entry = None
+    for path in sys.argv[2:]:
+        part, part_entry = parse(path)
+        overlap = memory.keys() & part.keys()
+        if overlap:
+            sys.exit(f"{path} overlaps an earlier input at 0x{min(overlap):X}")
+        memory.update(part)
+        entry = part_entry if entry is None else entry
     out = []
     upper = None
     address = min(memory)
@@ -68,7 +77,7 @@ def main():
     if entry is not None:
         out.append(record(0x05, 0, entry.to_bytes(4, "big")))
     out.append(record(0x01, 0, b""))
-    with open(sys.argv[2], "w", newline="") as f:
+    with open(sys.argv[1], "w", newline="") as f:
         f.writelines(out)
 
 

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Dump the TS1C station flash through the probe firmware (fw/probe).
+"""Dump the TS1C station flash over USB through the loader or the application.
 
-The probe answers the vendor request 0xC0/0x01 with memory contents: the
-address is (wIndex << 16) | wValue, the length is wLength (at most 64 bytes).
+Both answer the vendor request 0xC0/0x01 (READ, fw/common/ts1c.h) with memory
+contents. Runs next to the station: `make dump` copies it there and fetches the files.
 
 Writes into vendor/miniware/dump/:
   flash_00000_3ffff.bin     CodeFlash, DataFlash and the WCH ROM bootloader, 0x00000-0x3FFFF
@@ -14,13 +14,7 @@ import struct
 import sys
 from pathlib import Path
 
-import usb.core
-
-VID = 0x1209
-PID = 0x0001
-REQ_READ_MEMORY = 0x01
-BMREQ_VENDOR_IN = 0xC0
-CHUNK = 64
+import ts1c
 
 FLASH_START, FLASH_SIZE = 0x00000, 0x40000
 BOOT_SIZE = 0x4000
@@ -31,19 +25,11 @@ OUT_DIR = Path(__file__).resolve().parent.parent / "vendor" / "miniware" / "dump
 
 
 def read_memory(dev, start, size, label):
-    """Read size bytes from the given address in 64-byte control transfers."""
-    data = bytearray()
-    while len(data) < size:
-        address = start + len(data)
-        length = min(CHUNK, size - len(data))
-        chunk = dev.ctrl_transfer(BMREQ_VENDOR_IN, REQ_READ_MEMORY,
-                                  address & 0xFFFF, address >> 16, length)
-        if len(chunk) != length:
-            sys.exit(f"short read at 0x{address:05X}: got {len(chunk)} of {length} bytes")
-        data += chunk
-        if len(data) % 0x4000 == 0 or len(data) == size:
-            print(f"  {label}: {len(data):#08x} / {size:#08x}", flush=True)
-    return bytes(data)
+    """Read size bytes from the given address, printing progress every 16 KB."""
+    def progress(done, total):
+        if done % 0x4000 == 0 or done == total:
+            print(f"  {label}: {done:#08x} / {total:#08x}", flush=True)
+    return ts1c.read_memory(dev, start, size, progress)
 
 
 def describe_config(word):
@@ -63,9 +49,9 @@ def describe_config(word):
 
 
 def main():
-    dev = usb.core.find(idVendor=VID, idProduct=PID)
+    dev = ts1c.find_device()
     if dev is None:
-        sys.exit(f"probe {VID:04x}:{PID:04x} not found: is the station running the probe image?")
+        sys.exit(f"station {ts1c.VID:04x}:{ts1c.PID:04x} not found")
 
     OUT_DIR.mkdir(parents=True, exist_ok=True)
 
