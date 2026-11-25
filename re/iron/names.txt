@@ -1,0 +1,170 @@
+# SDK peripheral driver (identified by register accesses, matches CH57x_*.c of the EVT SDK)
+92b4 GPIOA_ModeCfg | void GPIOA_ModeCfg(uint pin, uint mode)
+93dc GPIOB_ModeCfg | void GPIOB_ModeCfg(uint pin, uint mode)
+934c GPIOB_ITModeCfg | void GPIOB_ITModeCfg(uint pin, uint mode)
+4968 ADC_ExcutSingleConver | ushort ADC_ExcutSingleConver(void)
+498c ADC_ExtSingleChSampInit | void ADC_ExtSingleChSampInit(uint sp, uint ga)
+569c app_ADC_ReadVolt | uint app_ADC_ReadVolt(uint ch)
+9884 HAL_GetInterTempValue | ushort HAL_GetInterTempValue(void)
+d1e4 PWMX_ACTOUT | void PWMX_ACTOUT(uint ch, uint da, uint pr, uint s)
+d240 PWMX_CycleCfg | void PWMX_CycleCfg(uint cyc)
+fd84 TMR1_TimerInit | void TMR1_TimerInit(uint t)
+fd98 TMR2_TimerInit | void TMR2_TimerInit(uint t)
+fdac TMR3_PWMInit | void TMR3_PWMInit(uint pr, uint ts)
+fd08 TMR0_PWMInit | void TMR0_PWMInit(uint pr, uint ts)
+5f50 app_CheckBootloaderSig | int app_CheckBootloaderSig(void)
+5e28 app_BLEInit
+98cc app_HAL_Init
+# runtime helpers (Keil fplib / microlib), checked by emulation (out/emu_out.txt) or by reading code
+421c __aeabi_fadd | uint __aeabi_fadd(uint a, uint b)
+42be __aeabi_fsub | uint __aeabi_fsub(uint a, uint b)
+42c6 __aeabi_frsub | uint __aeabi_frsub(uint a, uint b)
+42ce __aeabi_i2f | uint __aeabi_i2f(int a)
+42e4 __aeabi_ui2f | uint __aeabi_ui2f(uint a)
+4314 __aeabi_fmul | uint __aeabi_fmul(uint a, uint b)
+438e __aeabi_fdiv | uint __aeabi_fdiv(uint a, uint b)
+45cc __aeabi_f2iz | int __aeabi_f2iz(uint a)
+45fe __aeabi_f2uiz | uint __aeabi_f2uiz(uint a)
+4626 __aeabi_f2d | ulonglong __aeabi_f2d(uint a)
+46a0 __aeabi_d2f | uint __aeabi_d2f(ulonglong a)
+440c __aeabi_dmul | ulonglong __aeabi_dmul(ulonglong a, ulonglong b)
+40c0 __aeabi_uidivmod | uint __aeabi_uidivmod(uint a, uint b)
+40ec __aeabi_idivmod | int __aeabi_idivmod(int a, int b)
+41f6 get_u32_le | uint get_u32_le(void *p)
+420a put_u32_le | uint put_u32_le(uint v, void *p)
+# I2C bus 1 (bit-bang, SDA=PA7, SCL=PB9): FUSB302 @0x22, accelerometer @0x19
+6534 i2c1_Init
+675c i2c1_Start
+67b4 i2c1_Stop
+66d8 i2c1_WriteByte | void i2c1_WriteByte(uint b)
+680c i2c1_WaitAck | int i2c1_WaitAck(void)
+6628 i2c1_ReadByte | uint i2c1_ReadByte(int ack)
+6878 i2c1_WriteBuf | void i2c1_WriteBuf(uchar *buf, uint len, uint addr7)
+65c4 i2c1_ReadRegs | void i2c1_ReadRegs(uchar *buf, uint len, uint addr7, uint reg)
+6698 acc_ReadReg | uint acc_ReadReg(uint addr8, uint reg)
+68ae acc_WriteReg | void acc_WriteReg(uint addr8, uint reg, uint val)
+631c fusb_WriteReg | void fusb_WriteReg(uint reg, uint val)
+6348 fusb_ReadReg | uint fusb_ReadReg(uint reg)
+636c fusb_Init | int fusb_Init(void)
+6110 fusb_IntPinInit_PB13
+18700 acc_Init
+# I2C bus 2 (bit-bang, SCL=PB16, SDA=PB17): SC8815 buck-boost
+a3f8 i2c2_Stop
+a43c i2c2_Start
+a390 i2c2_WriteByte | void i2c2_WriteByte(uint b)
+a508 i2c2_WaitAck | int i2c2_WaitAck(void)
+a298 i2c2_ReadByte | uint i2c2_ReadByte(int nack)
+a488 sc_ReadReg | int sc_ReadReg(uint reg, uchar *out)
+a570 sc_WriteReg | int sc_WriteReg(uint reg, uint val)
+a5e0 sc_WriteVerify | int sc_WriteVerify(uint reg, uchar *buf, uint n)
+eacc sc_SetVbusRef_Int | int sc_SetVbusRef_Int(uint volts)
+ec4c sc_GpioInit
+ec98 sc_Init | int sc_Init(void)
+ed98 sc_PB14_High
+edac sc_PB14_Low
+eaa4 PB15_High
+eab8 PB15_Low
+ed0c sc_SetMode | int sc_SetMode(int mode, uint p2, uint p3, uint vbus)
+# heater / timers
+5850 heat_TMR0_Off
+585c heat_TMR0_On50
+5f88 heat_Off_wrap
+1a5b4 heat_Stop
+1a950 heat_Tick50us
+1a9d0 heat_Task
+1b3d0 tick_1ms
+f6cc tmr3_SetDuty | void tmr3_SetDuty(int low)
+f6e8 pb8_Arm | void pb8_Arm(int arm)
+f724 pb8_Out | void pb8_Out(int high)
+fdc0 timers_Init
+5f98 tmr3_pb8_Init
+a6dc pwr_HoldPA9 | void pwr_HoldPA9(int on)
+147b8 pwr_EarlyInit
+d310 pwm_Init
+d2dc pwm_Off | void pwm_Off(uint ch)
+d2ee pwm_SetPct | void pwm_SetPct(uint ch, int pct)
+a1f8 hw_Init
+95dc adc_ReadCh5_PA15
+9680 adc_ReadCh0_PA4_NTC
+9638 adc_ReadCh12
+96e0 temp_Compute
+9838 avg_Push | uint avg_Push(short *buf, uint n, short v)
+5c50 table_Lookup | int table_Lookup(ushort *tab, uint n, uint v)
+184b0 delay_ms | void delay_ms(uint ms)
+184cc delay_us | void delay_us(uint us)
+609c delay_loop | void delay_loop(int n)
+1133c wdog_Feed
+10702 adcpins_Init
+44dc __aeabi_ddiv | ulonglong __aeabi_ddiv(ulonglong a, ulonglong b)
+4678 __aeabi_cdrcmple
+9774 tip_MeasureStep | uint tip_MeasureStep(uint step)
+# TMOS / HAL / peripheral-example structure
+fa70 TMOS_ProcessEventRegister | uint TMOS_ProcessEventRegister(void *cb)
+1be9c tmos_start_task | uint tmos_start_task(uint task, uint event, uint time)
+1bbf0 tmos_set_event | uint tmos_set_event(uint task, uint event)
+faac TMOS_SystemProcess
+98cc HAL_Init
+98fc HAL_ProcessEvent | uint HAL_ProcessEvent(uint task, uint events)
+d33c Peripheral_Init
+1a798 app_Init
+1acb4 app_ProcessEvent | uint app_ProcessEvent(uint task, uint events)
+d5a8 Peripheral_ProcessEvent | uint Peripheral_ProcessEvent(uint task, uint events)
+f600 app_srandCB
+185f0 cb_185f0
+189fc cb_189fc
+1454c cb_1454c
+19384 cb_19384
+19204 cb_19204
+e770 cb_e770
+a8e4 cb_a8e4
+148e6 cb_148e6
+148fe cb_148fe
+14942 cb_14942
+15dd4 cb_15dd4
+15ff4 cb_15ff4
+16954 cb_16954
+16f48 cb_16f48
+182a0 cb_182a0
+12204 cb_12204
+12708 cb_12708
+147a4 PA0_IsLow | uint PA0_IsLow(void)
+1a768 app_GetA20 
+d4e4 Peripheral_LinkEstablished
+d558 Peripheral_LinkTerminated
+185f2 Peripheral_StateNotificationCB
+1ae60 app_SetConnected | void app_SetConnected(int c)
+18958 simpleProfileChangeCB
+1a3f0 msg_HandleCmd
+1a450 msg_SendStatus
+1856c ble_NotifyFFE4
+18aa8 simpleProfile_WriteAttrCB
+189fc simpleProfile_ReadAttrCB
+f7a4 SimpleProfile_AddService
+1ab60 sum16 | uint sum16(uchar *p, uint n)
+1b62c uart3_HandleFrame
+e8cc fusb_IrqHandler
+6204 fusb_PollCC
+fe5c usbc_PowerTask
+10f3c dock_PowerTask
+10ee4 power_Task100ms
+1b598 vusb_PA5_Task
+1a5c8 idle_Task250ms
+1a8b0 button_Task80ms
+f60c button_Sample20ms
+1a8ec led_PB12_Task
+1ac74 status_Task230ms
+1a7e8 heat_GetSetpoint
+d670 heat_Controller | uint heat_Controller(uint temp_x10)
+a27c heat_RunController | uint heat_RunController(uint temp_x10, uint setp_x10)
+1b3e8 charge_SetLimits
+edc0 sc_ReadADC
+1865c sc_UpdateADC
+1a4d0 soc_Update
+cf34 ntc2_OvertempCheck
+1af18 status_UpdateFlags
+1aba0 autoOff_Task
+1a484 linkWatchdog_Task
+d854 power_EstimateTask
+1b6b4 status_InitVersion
+1b7a4 status_HeatState
+1a774 boot_GetVersion

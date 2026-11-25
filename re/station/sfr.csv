@@ -1,0 +1,401 @@
+40001008,R32_CLOCK_CONFIG,4,RWA; clock configuration; SAM
+40001008,R16_CLK_SYS_CFG,2,RWA; system clock configuration; SAM
+4000100A,R8_HFCK_PWR_CTRL,1,RWA; high frequency clock module power control; SAM
+4000100C,R32_SLEEP_CONTROL,4,RWA; sleep control; SAM
+4000100C,R8_SLP_CLK_OFF0,1,RWA; sleep clock off control byte 0; SAM
+4000100D,R8_SLP_CLK_OFF1,1,RWA; sleep clock off control byte 1; SAM
+4000100E,R8_SLP_WAKE_CTRL,1,RWA; wake control; SAM
+4000100F,R8_SLP_POWER_CTRL,1,RWA; peripherals power down control; SAM
+40001018,R32_PIN_CONFIG,4,RW; I/O pin configuration
+40001018,R16_PIN_ALTERNATE,2,RW; function pin alternate configuration
+4000101A,R16_PIN_ANALOG_IE,2,RW; analog pin enable and digital input disable
+4000101C,R32_PARA_SLV_CFG,4,RW; parallel slave configuration
+4000101C,R8_SLV_CONFIG,1,RW; parallel slave configuration
+40001020,R32_POWER_MANAG,4,RWA; power management register; SAM
+40001020,R16_POWER_PLAN,2,RWA; power plan before sleep instruction; SAM
+40001022,R8_AUX_POWER_ADJ,1,RWA; aux power adjust control; SAM
+40001024,R32_BATTERY_CTRL,4,RWA; battery voltage detector; SAM
+40001024,R8_BAT_DET_CTRL,1,RWA; battery voltage detector control; SAM
+40001025,R8_BAT_DET_CFG,1,RWA; battery voltage detector configuration; SAM
+40001026,R8_BAT_STATUS,1,RO; battery status
+4000102C,R32_OSC32K_CTRL,4,RWA; 32KHz oscillator control; SAM
+4000102C,R16_INT32K_TUNE,2,RWA; internal 32KHz oscillator tune control; SAM
+4000102E,R8_XT32K_TUNE,1,RWA; external 32KHz oscillator tune control; SAM
+4000102F,R8_CK32K_CONFIG,1,RWA; 32KHz oscillator configure
+40001030,R32_RTC_CTRL,4,RWA; RTC control; SAM
+40001030,R8_RTC_FLAG_CTRL,1,RW; RTC flag and clear control
+40001031,R8_RTC_MODE_CTRL,1,RWA; RTC mode control; SAM
+40001034,R32_RTC_TRIG,4,RWA; RTC trigger value; SAM
+40001038,R32_RTC_CNT_32K,4,RO; RTC count based 32KHz
+40001038,R16_RTC_CNT_32K,2,RO; RTC count based 32KHz
+4000103A,R16_RTC_CNT_2S,2,RO; RTC count based 2 second
+4000103C,R32_RTC_CNT_DAY,4,RO; RTC count based one day; only low 14 bit
+40001040,R32_SAFE_ACCESS,4,RW; safe accessing
+40001040,R8_SAFE_ACCESS_SIG,1,WO; safe accessing sign register; must write SAFE_ACCESS_SIG1 then SAFE_ACCESS_SIG2 to enter safe accessing mode
+40001041,R8_CHIP_ID,1,RF; chip ID register; always is ID_CH57
+40001042,R8_SAFE_ACCESS_ID,1,RF; safe accessing ID register; always 0x04
+40001043,R8_WDOG_COUNT,1,RW; watch-dog count; count by clock frequency Fsys/131072
+40001044,R32_GLOBAL_CONFIG,4,RW; global configuration
+40001044,R8_RESET_STATUS,1,RWA; reset status; SAM
+40001045,R8_GLOB_CFG_INFO,1,RO; global configuration information and status
+40001046,R8_RST_WDOG_CTRL,1,RWA; reset and watch-dog control; SAM
+40001047,R8_GLOB_RESET_KEEP,1,RW; value keeper during global reset
+40001048,R32_MISC_CTRL,4,RWA; miscellaneous control register
+4000104A,R8_CFG_FLASH,1,RWA; Flash ROM configure register
+4000104B,R8_PLL_CONFIG,1,RWA; PLL configuration control; SAM
+4000104C,R32_OSC32M_CTRL,4,RWA; 32MHz oscillator control; SAM
+4000104C,R8_INT32M_CALIB,1,RWA; internal 32MHz oscillator tune control; SAM
+4000104E,R8_XT32M_TUNE,1,RWA; external 32MHz oscillator tune control; SAM
+40001050,R32_OSC_CALIB,4,RWA; oscillator frequency calibration; SAM
+40001050,R16_OSC_CAL_CNT,2,RO; system clock count value for 32KHz 5 cycles
+40001052,R8_OSC_CAL_CTRL,1,RWA; oscillator frequency calibration control; SAM
+40001058,R32_ADC_CTRL,4,RW; ADC control
+40001058,R8_ADC_CHANNEL,1,RW; ADC input channel selection
+40001059,R8_ADC_CFG,1,RW; ADC configure
+4000105A,R8_ADC_CONVERT,1,RW; ADC convert control
+4000105A,R8_TKEY_CTRL,1,RW; Touchkey capacity charge and discharge status
+4000105B,R8_TEM_SENSOR,1,RW; temperature sensor control
+4000105C,R32_ADC_DATA,4,RO; ADC data and status
+4000105C,R16_ADC_DATA,2,RO; ADC data
+4000105E,R8_ADC_INT_FLAG,1,RO; ADC interrupt flag register
+4000105F,R8_TKEY_CNT,1,WO; Touch-key charge and discharge count
+40001090,R32_GPIO_INT_EN,4,RW; GPIO interrupt enable
+40001090,R16_PA_INT_EN,2,RW; GPIO PA interrupt enable
+40001092,R16_PB_INT_EN,2,RW; GPIO PB interrupt enable
+40001094,R32_GPIO_INT_MODE,4,RW; GPIO interrupt mode: 0=level action; 1=edge action
+40001094,R16_PA_INT_MODE,2,RW; GPIO PA interrupt mode: 0=level action; 1=edge action
+40001096,R8_SLV_RD_STAT,1,RW; status for parallel slave read
+40001096,R16_PB_INT_MODE,2,RW; GPIO PB interrupt mode: 0=level action; 1=edge action
+40001097,R8_SLV_WR_DATA,1,RW; data or command from parallel slave write
+4000109C,R32_GPIO_INT_IF,4,RW1; GPIO interrupt flag
+4000109C,R16_PA_INT_IF,2,RW1; GPIO PA interrupt flag
+4000109E,R16_PB_INT_IF,2,RW1; GPIO PB interrupt flag
+400010A0,R32_PA_DIR,4,RW; GPIO PA I/O direction: 0=in; 1=out
+400010A0,R8_PA_DIR_0,1,RW; GPIO PA I/O direction byte 0
+400010A1,R8_PA_DIR_1,1,RW; GPIO PA I/O direction byte 1
+400010A4,R32_PA_PIN,4,RO; GPIO PA input
+400010A4,R8_PA_PIN_0,1,RO; GPIO PA input byte 0
+400010A5,R8_PA_PIN_1,1,RO; GPIO PA input byte 1
+400010A8,R32_PA_OUT,4,RW; GPIO PA output
+400010A8,R8_PA_OUT_0,1,RW; GPIO PA output byte 0
+400010A9,R8_PA_OUT_1,1,RW; GPIO PA output byte 1
+400010AC,R32_PA_CLR,4,WZ; GPIO PA clear output: 0=keep; 1=clear
+400010AC,R8_PA_CLR_0,1,WZ; GPIO PA clear output byte 0
+400010AD,R8_PA_CLR_1,1,WZ; GPIO PA clear output byte 1
+400010B0,R32_PA_PU,4,RW; GPIO PA pullup resistance enable
+400010B0,R8_PA_PU_0,1,RW; GPIO PA pullup resistance enable byte 0
+400010B1,R8_PA_PU_1,1,RW; GPIO PA pullup resistance enable byte 1
+400010B4,R32_PA_PD_DRV,4,RW; PA pulldown for input or PA driving capability for output
+400010B4,R8_PA_PD_DRV_0,1,RW; PA pulldown for input or PA driving capability for output byte 0
+400010B5,R8_PA_PD_DRV_1,1,RW; PA pulldown for input or PA driving capability for output byte 1
+400010C0,R32_PB_DIR,4,RW; GPIO PB I/O direction: 0=in; 1=out
+400010C0,R8_PB_DIR_0,1,RW; GPIO PB I/O direction byte 0
+400010C1,R8_PB_DIR_1,1,RW; GPIO PB I/O direction byte 1
+400010C2,R8_PB_DIR_2,1,RW; GPIO PB I/O direction byte 2
+400010C4,R32_PB_PIN,4,RO; GPIO PB input
+400010C4,R8_PB_PIN_0,1,RO; GPIO PB input byte 0
+400010C5,R8_PB_PIN_1,1,RO; GPIO PB input byte 1
+400010C6,R8_PB_PIN_2,1,RO; GPIO PB input byte 2
+400010C8,R8_SLV_RD_DATA,1,RW; data for parallel slave read
+400010C8,R32_PB_OUT,4,RW; GPIO PB output
+400010C8,R8_PB_OUT_0,1,RW; GPIO PB output byte 0
+400010C9,R8_PB_OUT_1,1,RW; GPIO PB output byte 1
+400010CA,R8_PB_OUT_2,1,RW; GPIO PB output byte 2
+400010CC,R32_PB_CLR,4,WZ; GPIO PB clear output: 0=keep; 1=clear
+400010CC,R8_PB_CLR_0,1,WZ; GPIO PB clear output byte 0
+400010CD,R8_PB_CLR_1,1,WZ; GPIO PB clear output byte 1
+400010CE,R8_PB_CLR_2,1,WZ; GPIO PB clear output byte 2
+400010D0,R32_PB_PU,4,RW; GPIO PB pullup resistance enable
+400010D0,R8_PB_PU_0,1,RW; GPIO PB pullup resistance enable byte 0
+400010D1,R8_PB_PU_1,1,RW; GPIO PB pullup resistance enable byte 1
+400010D2,R8_PB_PU_2,1,RW; GPIO PB pullup resistance enable byte 2
+400010D4,R32_PB_PD_DRV,4,RW; PB pulldown for input or PB driving capability for output
+400010D4,R8_PB_PD_DRV_0,1,RW; PB pulldown for input or PB driving capability for output byte 0
+400010D5,R8_PB_PD_DRV_1,1,RW; PB pulldown for input or PB driving capability for output byte 1
+400010D6,R8_PB_PD_DRV_2,1,RW; PB pulldown for input or PB driving capability for output byte 2
+40001800,R32_FLASH_DATA,4,RW; Flash ROM data
+40001804,R32_FLASH_ADDR,4,RW; Flash ROM address
+40001808,R32_FLASH_CTRL,4,RW; Flash ROM control and status
+40001808,R8_FLASH_COMMAND,1,WO; Flash ROM operation command
+40001809,R8_FLASH_PROTECT,1,RW; Flash ROM protect control
+4000180A,R16_FLASH_STATUS,2,RO; Flash ROM operation status
+4000180A,R8_FLASH_STATUS,1,RO; Flash ROM operation status
+40002000,R32_TMR0_CONTROL,4,RW; TMR0 control
+40002000,R8_TMR0_CTRL_MOD,1,RW; TMR0 mode control
+40002002,R8_TMR0_INTER_EN,1,RW; TMR0 interrupt enable
+40002004,R32_TMR0_STATUS,4,RW; TMR0 status
+40002006,R8_TMR0_INT_FLAG,1,RW1; TMR0 interrupt flag
+40002007,R8_TMR0_FIFO_COUNT,1,RO; TMR0 FIFO count status
+40002008,R32_TMR0_COUNT,4,RO; TMR0 current count
+40002008,R16_TMR0_COUNT,2,RO; TMR0 current count
+40002008,R8_TMR0_COUNT,1,RO; TMR0 current count
+4000200C,R32_TMR0_CNT_END,4,RW; TMR0 end count value; only low 26 bit
+40002010,R32_TMR0_FIFO,4,RO/WO; TMR0 FIFO register; only low 26 bit
+40002010,R16_TMR0_FIFO,2,RO/WO; TMR0 FIFO register
+40002010,R8_TMR0_FIFO,1,RO/WO; TMR0 FIFO register
+40002400,R32_TMR1_CONTROL,4,RW; TMR1 control
+40002400,R8_TMR1_CTRL_MOD,1,RW; TMR1 mode control
+40002401,R8_TMR1_CTRL_DMA,1,RW; TMR1 DMA control
+40002402,R8_TMR1_INTER_EN,1,RW; TMR1 interrupt enable
+40002404,R32_TMR1_STATUS,4,RW; TMR1 status
+40002406,R8_TMR1_INT_FLAG,1,RW1; TMR1 interrupt flag
+40002407,R8_TMR1_FIFO_COUNT,1,RO; TMR1 FIFO count status
+40002408,R32_TMR1_COUNT,4,RO; TMR1 current count
+40002408,R16_TMR1_COUNT,2,RO; TMR1 current count
+40002408,R8_TMR1_COUNT,1,RO; TMR1 current count
+4000240C,R32_TMR1_CNT_END,4,RW; TMR1 end count value; only low 26 bit
+40002410,R32_TMR1_FIFO,4,RO/WO; TMR1 FIFO register; only low 26 bit
+40002410,R16_TMR1_FIFO,2,RO/WO; TMR1 FIFO register
+40002410,R8_TMR1_FIFO,1,RO/WO; TMR1 FIFO register
+40002414,R32_TMR1_DMA_NOW,4,RW; TMR1 DMA current address
+40002414,R16_TMR1_DMA_NOW,2,RW; TMR1 DMA current address
+40002418,R32_TMR1_DMA_BEG,4,RW; TMR1 DMA begin address
+40002418,R16_TMR1_DMA_BEG,2,RW; TMR1 DMA begin address
+4000241C,R32_TMR1_DMA_END,4,RW; TMR1 DMA end address
+4000241C,R16_TMR1_DMA_END,2,RW; TMR1 DMA end address
+40002800,R32_TMR2_CONTROL,4,RW; TMR2 control
+40002800,R8_TMR2_CTRL_MOD,1,RW; TMR2 mode control
+40002801,R8_TMR2_CTRL_DMA,1,RW; TMR2 DMA control
+40002802,R8_TMR2_INTER_EN,1,RW; TMR2 interrupt enable
+40002804,R32_TMR2_STATUS,4,RW; TMR2 status
+40002806,R8_TMR2_INT_FLAG,1,RW1; TMR2 interrupt flag
+40002807,R8_TMR2_FIFO_COUNT,1,RO; TMR2 FIFO count status
+40002808,R32_TMR2_COUNT,4,RO; TMR2 current count
+40002808,R16_TMR2_COUNT,2,RO; TMR2 current count
+40002808,R8_TMR2_COUNT,1,RO; TMR2 current count
+4000280C,R32_TMR2_CNT_END,4,RW; TMR2 end count value; only low 26 bit
+40002810,R32_TMR2_FIFO,4,RO/WO; TMR2 FIFO register; only low 26 bit
+40002810,R16_TMR2_FIFO,2,RO/WO; TMR2 FIFO register
+40002810,R8_TMR2_FIFO,1,RO/WO; TMR2 FIFO register
+40002814,R32_TMR2_DMA_NOW,4,RW; TMR2 DMA current address
+40002814,R16_TMR2_DMA_NOW,2,RW; TMR2 DMA current address
+40002818,R32_TMR2_DMA_BEG,4,RW; TMR2 DMA begin address
+40002818,R16_TMR2_DMA_BEG,2,RW; TMR2 DMA begin address
+4000281C,R32_TMR2_DMA_END,4,RW; TMR2 DMA end address
+4000281C,R16_TMR2_DMA_END,2,RW; TMR2 DMA end address
+40002C00,R32_TMR3_CONTROL,4,RW; TMR3 control
+40002C00,R8_TMR3_CTRL_MOD,1,RW; TMR3 mode control
+40002C02,R8_TMR3_INTER_EN,1,RW; TMR3 interrupt enable
+40002C04,R32_TMR3_STATUS,4,RW; TMR3 status
+40002C06,R8_TMR3_INT_FLAG,1,RW1; TMR3 interrupt flag
+40002C07,R8_TMR3_FIFO_COUNT,1,RO; TMR3 FIFO count status
+40002C08,R32_TMR3_COUNT,4,RO; TMR3 current count
+40002C08,R16_TMR3_COUNT,2,RO; TMR3 current count
+40002C08,R8_TMR3_COUNT,1,RO; TMR3 current count
+40002C0C,R32_TMR3_CNT_END,4,RW; TMR3 end count value; only low 26 bit
+40002C10,R32_TMR3_FIFO,4,RO/WO; TMR3 FIFO register; only low 26 bit
+40002C10,R16_TMR3_FIFO,2,RO/WO; TMR3 FIFO register
+40002C10,R8_TMR3_FIFO,1,RO/WO; TMR3 FIFO register
+40003000,R32_UART0_CTRL,4,RW; UART0 control
+40003000,R8_UART0_MCR,1,RW; UART0 modem control
+40003001,R8_UART0_IER,1,RW; UART0 interrupt enable
+40003002,R8_UART0_FCR,1,RW; UART0 FIFO control
+40003003,R8_UART0_LCR,1,RW; UART0 line control
+40003004,R32_UART0_STAT,4,RO; UART0 status
+40003004,R8_UART0_IIR,1,RO; UART0 interrupt identification
+40003005,R8_UART0_LSR,1,RO; UART0 line status
+40003006,R8_UART0_MSR,1,RO; UART0 modem status
+40003008,R32_UART0_FIFO,4,RW; UART0 data or FIFO port
+40003008,R8_UART0_RBR,1,RO; UART0 receiver buffer; receiving byte
+40003008,R8_UART0_THR,1,WO; UART0 transmitter holding; transmittal byte
+4000300A,R8_UART0_RFC,1,RO; UART0 receiver FIFO count
+4000300B,R8_UART0_TFC,1,RO; UART0 transmitter FIFO count
+4000300C,R32_UART0_SETUP,4,RW; UART0 setup
+4000300C,R16_UART0_DL,2,RW; UART0 divisor latch
+4000300C,R8_UART0_DLL,1,RW; UART0 divisor latch LSB byte
+4000300D,R8_UART0_DLM,1,RW; UART0 divisor latch MSB byte
+4000300E,R8_UART0_DIV,1,RW; UART0 pre-divisor latch byte; only low 7 bit; from 1 to 0/128
+4000300F,R8_UART0_ADR,1,RW; UART0 slave address: 0xFF=disable; other=enable
+40003400,R32_UART1_CTRL,4,RW; UART1 control
+40003400,R8_UART1_MCR,1,RW; UART1 modem control
+40003401,R8_UART1_IER,1,RW; UART1 interrupt enable
+40003402,R8_UART1_FCR,1,RW; UART1 FIFO control
+40003403,R8_UART1_LCR,1,RW; UART1 line control
+40003404,R32_UART1_STAT,4,RO; UART1 status
+40003404,R8_UART1_IIR,1,RO; UART1 interrupt identification
+40003405,R8_UART1_LSR,1,RO; UART1 line status
+40003408,R32_UART1_FIFO,4,RW; UART1 data or FIFO port
+40003408,R8_UART1_RBR,1,RO; UART1 receiver buffer; receiving byte
+40003408,R8_UART1_THR,1,WO; UART1 transmitter holding; transmittal byte
+4000340A,R8_UART1_RFC,1,RO; UART1 receiver FIFO count
+4000340B,R8_UART1_TFC,1,RO; UART1 transmitter FIFO count
+4000340C,R32_UART1_SETUP,4,RW; UART1 setup
+4000340C,R16_UART1_DL,2,RW; UART1 divisor latch
+4000340C,R8_UART1_DLL,1,RW; UART1 divisor latch LSB byte
+4000340D,R8_UART1_DLM,1,RW; UART1 divisor latch MSB byte
+4000340E,R8_UART1_DIV,1,RW; UART1 pre-divisor latch byte; only low 7 bit; from 1 to 0/128
+40003800,R32_UART2_CTRL,4,RW; UART2 control
+40003800,R8_UART2_MCR,1,RW; UART2 modem control
+40003801,R8_UART2_IER,1,RW; UART2 interrupt enable
+40003802,R8_UART2_FCR,1,RW; UART2 FIFO control
+40003803,R8_UART2_LCR,1,RW; UART2 line control
+40003804,R32_UART2_STAT,4,RO; UART2 status
+40003804,R8_UART2_IIR,1,RO; UART2 interrupt identification
+40003805,R8_UART2_LSR,1,RO; UART2 line status
+40003808,R32_UART2_FIFO,4,RW; UART2 data or FIFO port
+40003808,R8_UART2_RBR,1,RO; UART2 receiver buffer; receiving byte
+40003808,R8_UART2_THR,1,WO; UART2 transmitter holding; transmittal byte
+4000380A,R8_UART2_RFC,1,RO; UART2 receiver FIFO count
+4000380B,R8_UART2_TFC,1,RO; UART2 transmitter FIFO count
+4000380C,R32_UART2_SETUP,4,RW; UART2 setup
+4000380C,R16_UART2_DL,2,RW; UART2 divisor latch
+4000380C,R8_UART2_DLL,1,RW; UART2 divisor latch LSB byte
+4000380D,R8_UART2_DLM,1,RW; UART2 divisor latch MSB byte
+4000380E,R8_UART2_DIV,1,RW; UART2 pre-divisor latch byte; only low 7 bit; from 1 to 0/128
+40003C00,R32_UART3_CTRL,4,RW; UART3 control
+40003C00,R8_UART3_MCR,1,RW; UART3 modem control
+40003C01,R8_UART3_IER,1,RW; UART3 interrupt enable
+40003C02,R8_UART3_FCR,1,RW; UART3 FIFO control
+40003C03,R8_UART3_LCR,1,RW; UART3 line control
+40003C04,R32_UART3_STAT,4,RO; UART3 status
+40003C04,R8_UART3_IIR,1,RO; UART3 interrupt identification
+40003C05,R8_UART3_LSR,1,RO; UART3 line status
+40003C08,R32_UART3_FIFO,4,RW; UART3 data or FIFO port
+40003C08,R8_UART3_RBR,1,RO; UART3 receiver buffer; receiving byte
+40003C08,R8_UART3_THR,1,WO; UART3 transmitter holding; transmittal byte
+40003C0A,R8_UART3_RFC,1,RO; UART3 receiver FIFO count
+40003C0B,R8_UART3_TFC,1,RO; UART3 transmitter FIFO count
+40003C0C,R32_UART3_SETUP,4,RW; UART3 setup
+40003C0C,R16_UART3_DL,2,RW; UART3 divisor latch
+40003C0C,R8_UART3_DLL,1,RW; UART3 divisor latch LSB byte
+40003C0D,R8_UART3_DLM,1,RW; UART3 divisor latch MSB byte
+40003C0E,R8_UART3_DIV,1,RW; UART3 pre-divisor latch byte; only low 7 bit; from 1 to 0/128
+40004000,R32_SPI0_CONTROL,4,RW; SPI0 control
+40004000,R8_SPI0_CTRL_MOD,1,RW; SPI0 mode control
+40004001,R8_SPI0_CTRL_CFG,1,RW; SPI0 configuration control
+40004002,R8_SPI0_INTER_EN,1,RW; SPI0 interrupt enable
+40004003,R8_SPI0_CLOCK_DIV,1,RW; SPI0 master clock divisor
+40004003,R8_SPI0_SLAVE_PRE,1,RW; SPI0 slave preset value
+40004004,R32_SPI0_STATUS,4,RW; SPI0 status
+40004004,R8_SPI0_BUFFER,1,RO; SPI0 data buffer
+40004005,R8_SPI0_RUN_FLAG,1,RO; SPI0 work flag
+40004006,R8_SPI0_INT_FLAG,1,RW1; SPI0 interrupt flag
+40004007,R8_SPI0_FIFO_COUNT,1,RO; SPI0 FIFO count status
+4000400C,R32_SPI0_TOTAL_CNT,4,RW; SPI0 total byte count; only low 12 bit
+4000400C,R16_SPI0_TOTAL_CNT,2,RW; SPI0 total byte count; only low 12 bit
+40004010,R32_SPI0_FIFO,4,RW; SPI0 FIFO register
+40004010,R8_SPI0_FIFO,1,RO/WO; SPI0 FIFO register
+40004013,R8_SPI0_FIFO_COUNT1,1,RO; SPI0 FIFO count status
+40004014,R32_SPI0_DMA_NOW,4,RW; SPI0 DMA current address
+40004014,R16_SPI0_DMA_NOW,2,RW; SPI0 DMA current address
+40004018,R32_SPI0_DMA_BEG,4,RW; SPI0 DMA begin address
+40004018,R16_SPI0_DMA_BEG,2,RW; SPI0 DMA begin address
+4000401C,R32_SPI0_DMA_END,4,RW; SPI0 DMA end address
+4000401C,R16_SPI0_DMA_END,2,RW; SPI0 DMA end address
+40004400,R32_SPI1_CONTROL,4,RW; SPI1 control
+40004400,R8_SPI1_CTRL_MOD,1,RW; SPI1 mode control
+40004401,R8_SPI1_CTRL_CFG,1,RW; SPI1 configuration control
+40004402,R8_SPI1_INTER_EN,1,RW; SPI1 interrupt enable
+40004403,R8_SPI1_CLOCK_DIV,1,RW; SPI1 master clock divisor
+40004404,R32_SPI1_STATUS,4,RW; SPI1 status
+40004404,R8_SPI1_BUFFER,1,RO; SPI1 data buffer
+40004405,R8_SPI1_RUN_FLAG,1,RO; SPI1 work flag
+40004406,R8_SPI1_INT_FLAG,1,RW1; SPI1 interrupt flag
+40004407,R8_SPI1_FIFO_COUNT,1,RO; SPI1 FIFO count status
+4000440C,R32_SPI1_TOTAL_CNT,4,RW; SPI1 total byte count; only low 12 bit
+4000440C,R16_SPI1_TOTAL_CNT,2,RW; SPI1 total byte count; only low 12 bit
+40004410,R32_SPI1_FIFO,4,RW; SPI1 FIFO register
+40004410,R8_SPI1_FIFO,1,RO/WO; SPI1 FIFO register
+40004413,R8_SPI1_FIFO_COUNT1,1,RO; SPI1 FIFO count status
+40005000,R32_PWM_CONTROL,4,RW; PWM control
+40005000,R8_PWM_OUT_EN,1,RW; PWM output enable control
+40005001,R8_PWM_POLAR,1,RW; PWM output polarity control
+40005002,R8_PWM_CONFIG,1,RW; PWM configuration
+40005003,R8_PWM_CLOCK_DIV,1,RW; PWM clock divisor
+40005004,R32_PWM4_7_DATA,4,RW; PWM4-7 data holding
+40005004,R8_PWM4_DATA,1,RW; PWM4 data holding
+40005005,R8_PWM5_DATA,1,RW; PWM5 data holding
+40005006,R8_PWM6_DATA,1,RW; PWM6 data holding
+40005007,R8_PWM7_DATA,1,RW; PWM7 data holding
+40005008,R32_PWM8_11_DATA,4,RW; PWM8-11 data holding
+40005008,R8_PWM8_DATA,1,RW; PWM8 data holding
+40005009,R8_PWM9_DATA,1,RW; PWM9 data holding
+4000500A,R8_PWM10_DATA,1,RW; PWM10 data holding
+4000500B,R8_PWM11_DATA,1,RW; PWM11 data holding
+40006000,R32_LCD_CONTROL,4,
+40006000,R8_LCD_CTRL_MOD,1,
+40006004,R32_LCD_RAM0,4,RW; LCD driver data0; address 0-3
+40006008,R32_LCD_RAM1,4,RW; LCD driver data1; address 4-7
+4000600C,R32_LCD_RAM2,4,RW; LCD driver data2; address 8-12
+40006400,R32_LED_CONTROL,4,RW; LED control
+40006400,R8_LED_CTRL_MOD,1,RW; LED mode control
+40006401,R8_LED_CLOCK_DIV,1,RW; LED serial clock divisor
+40006404,R8_LED_STATUS,1,RO; LED status
+40006408,R32_LED_FIFO,4,WO; LED FIFO register; width is half-word; only low 16 bit
+40006408,R16_LED_FIFO,2,WO; LED FIFO register; width is half-word
+40006410,R32_LED_DMA_CNT,4,RW; LED DMA main buffer remainder half-word count; exclude auxiliary buffer; automatic decreasing after DMA; only low 12 bit
+40006410,R16_LED_DMA_CNT,2,RW; LED DMA main buffer remainder half-word count; exclude auxiliary buffer; automatic decreasing after DMA; only low 12 bit
+40006414,R32_LED_DMA_MAIN,4,RW; LED main buffer DMA begin & current address; automatic increasing after DMA
+40006414,R16_LED_DMA_MAIN,2,RW; LED main buffer DMA begin & current address; automatic increasing after DMA
+40006418,R32_LED_DMA_AUX,4,RW; LED auxiliary buffer DMA begin & current address; automatic increasing after DMA
+40006418,R16_LED_DMA_AUX,2,RW; LED auxiliary buffer DMA begin & current address; automatic increasing after DMA
+40008000,R32_USB_CONTROL,4,USB control & interrupt enable & device address
+40008000,R8_USB_CTRL,1,USB base control
+40008001,R8_UDEV_CTRL,1,USB device physical prot control
+40008002,R8_USB_INT_EN,1,USB interrupt enable
+40008003,R8_USB_DEV_AD,1,USB device address
+40008004,R32_USB_STATUS,4,USB miscellaneous status & interrupt flag & interrupt status
+40008005,R8_USB_MIS_ST,1,USB miscellaneous status
+40008006,R8_USB_INT_FG,1,USB interrupt flag
+40008007,R8_USB_INT_ST,1,USB interrupt status
+40008008,R8_USB_RX_LEN,1,USB receiving length
+4000800C,R32_USB_BUF_MODE,4,USB endpoint buffer mode
+4000800C,R8_UEP4_1_MOD,1,endpoint 4/1 mode
+4000800D,R8_UEP2_3_MOD,1,endpoint 2/3 mode
+40008010,R16_UEP0_DMA,2,endpoint 0 DMA buffer address
+40008014,R16_UEP1_DMA,2,endpoint 1 DMA buffer address
+40008018,R16_UEP2_DMA,2,endpoint 2 DMA buffer address
+4000801C,R16_UEP3_DMA,2,endpoint 3 DMA buffer address
+40008020,R32_USB_EP0_CTRL,4,endpoint 0 control & transmittal length
+40008020,R8_UEP0_T_LEN,1,endpoint 0 transmittal length
+40008022,R8_UEP0_CTRL,1,endpoint 0 control
+40008024,R32_USB_EP1_CTRL,4,endpoint 1 control & transmittal length
+40008024,R8_UEP1_T_LEN,1,endpoint 1 transmittal length
+40008026,R8_UEP1_CTRL,1,endpoint 1 control
+40008028,R32_USB_EP2_CTRL,4,endpoint 2 control & transmittal length
+40008028,R8_UEP2_T_LEN,1,endpoint 2 transmittal length
+4000802A,R8_UEP2_CTRL,1,endpoint 2 control
+4000802C,R32_USB_EP3_CTRL,4,endpoint 3 control & transmittal length
+4000802C,R8_UEP3_T_LEN,1,endpoint 3 transmittal length
+4000802E,R8_UEP3_CTRL,1,endpoint 3 control
+40008030,R32_USB_EP4_CTRL,4,endpoint 4 control & transmittal length
+40008030,R8_UEP4_T_LEN,1,endpoint 4 transmittal length
+40008032,R8_UEP4_CTRL,1,endpoint 4 control
+40008038,R8_USB_TYPE_C_CTRL,1,USB type-C control
+40009003,R8_ETH_EIE,1,中断使能寄存器
+40009004,R32_ETH_CON,4,
+40009004,R8_ETH_EIR,1,中断标志寄存器
+40009005,R8_ETH_ESTAT,1,状态寄存器
+40009006,R8_ETH_ECON2,1,ETH PHY模拟模块控制寄存器
+40009007,R8_ETH_ECON1,1,收发控制寄存器
+40009008,R32_ETH_TX,4,发送控制
+40009008,R16_ETH_ETXST,2,RW 发送 DMA 缓冲区起始地址
+4000900A,R16_ETH_ETXLN,2,RW 发送长度
+4000900C,R32_ETH_RX,4,接收控制
+4000900C,R16_ETH_ERXST,2,RW 接收 DMA 缓冲区起始地址
+4000900E,R16_ETH_ERXLN,2,RO 接收长度
+40009010,R32_ETH_HTL,4,
+40009010,R8_ETH_EHT0,1,RW Hash Table Byte0
+40009011,R8_ETH_EHT1,1,RW Hash Table Byte1
+40009012,R8_ETH_EHT2,1,RW Hash Table Byte2
+40009013,R8_ETH_EHT3,1,RW Hash Table Byte3
+40009014,R32_ETH_HTH,4,
+40009014,R8_ETH_EHT4,1,RW Hash Table Byte4
+40009015,R8_ETH_EHT5,1,RW Hash Table Byte5
+40009016,R8_ETH_EHT6,1,RW Hash Table Byte6
+40009017,R8_ETH_EHT7,1,RW Hash Table Byte7
+40009018,R32_ETH_MACON,4,
+40009018,R8_ETH_ERXFCON,1,接收包过滤控制寄存器
+40009019,R8_ETH_MACON1,1,Mac 层流控制寄存器
+4000901A,R8_ETH_MACON2,1,Mac 层封包控制寄存器
+4000901B,R8_ETH_MABBIPG,1,最小包间间隔寄存器
+4000901C,R32_ETH_TIM,4,
+4000901C,R16_ETH_EPAUS,2,RW 流控制暂停帧时间寄存器
+4000901E,R16_ETH_MAMXFL,2,RW 最大接收包长度寄存器
+40009020,R16_ETH_MIRD,2,RW MII 读数据寄存器
+40009024,R32_ETH_MIWR,4,
+40009024,R8_ETH_MIREGADR,1,MII 地址寄存器
+40009025,R8_ETH_MISTAT,1,MII 状态寄存器
+40009026,R16_ETH_MIWR,2,WO MII 写数据寄存器
+40009028,R32_ETH_MAADRL,4,RW MAC 1-4
+4000902C,R16_ETH_MAADRH,2,RW MAC 5-6
