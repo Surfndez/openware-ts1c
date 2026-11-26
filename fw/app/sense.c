@@ -1,13 +1,14 @@
 /*
  * The iron's measurements, see sense.h. Nothing here heats, charges or switches a power path: of the
- * power pins only PSTOP (PB14, kept 1) and /CE (PB15) are driven, and of the SC8815 registers only
- * AD_START in CTRL3 is written. Formulas and constants are the stock firmware's (docs/iron.md 4.2,
- * 1.2, 4.5; addresses there).
+ * power pins only PSTOP (PB14, set to 1 here, released by charge.c) and /CE (PB15) are driven, and
+ * of the SC8815 registers only AD_START in CTRL3 is written (charge.c writes the rest). Formulas and
+ * constants are the stock firmware's (docs/iron.md 4.2, 1.2, 4.5; addresses there).
  *
  * Every source is read once a second, one per main loop tick, so no step blocks the loop for more
  * than a few milliseconds. The log line once a minute carries every value with its raw reading:
  *   vin 4255mV(2:708)    converted value, then (PGA gain code 0..2 : averaged ADC count before calibration)
  *   sc ok vbus ... raw a b c d   the four 10-bit SC8815 ADC codes (VBUS, VBAT, IBUS, IBAT) of the formulas
+ *   chg on               the charge state of charge.c
  */
 
 #if defined(BOARD_IRON)
@@ -16,6 +17,7 @@
 #include <stdint.h>
 
 #include "CH579SFR.h"
+#include "charge.h"
 #include "i2c.h"
 #include "sense.h"
 #include "../common/board.h"
@@ -114,7 +116,7 @@ static struct sense values;
 
 static struct adc_value vin, dock, cj, tc, ntc2;
 static uint16_t chip_raw;
-static int32_t ntc2_dc, chip_dc;
+static int32_t chip_dc;
 static bool pb0_high;
 
 static struct {
@@ -125,7 +127,6 @@ static struct {
 static bool sc_ack_ce_high, sc_ok, sc_logged;
 static uint8_t sc_ratio, sc_ctrl3;
 static uint16_t sc_code[4];
-static int32_t sc_vbus_mv, sc_vbat_mv, sc_ibus_ma, sc_ibat_ma;
 
 static bool fusb_present, fusb_ok;
 static uint8_t fusb_id, fusb_status0, fusb_cc;     /* fusb_cc: the CC line with Rp seen, 0 = none */
@@ -275,13 +276,14 @@ static void adc_step(void)
     e = count_3v3(tc.uv) - TC_OFFSET;
     values.tip_dc = values.handle_dc + (1209 * e - 3 * e * e / 100 - 95008) / 1000;
     values.tip_uv = tc.uv;
-    ntc2_dc = table_pos(ntc2_table, 111, ntc2.uv / 1000) / 10;                  /* adc_ReadCh12 0x9638 */
+    values.ntc2_dc = table_pos(ntc2_table, 111, ntc2.uv / 1000) / 10;           /* adc_ReadCh12 0x9638 */
 }
 
 /*
- * The SC8815's ADC with the converter stopped (standby): AD_START is set again whenever CTRL3 reads it
- * clear; then the codes as sc_ReadADC 0xEDC0 reads and converts them, with RATIO as it reads (the
- * firmware never writes it). Shunts from the stock formulas: RS1 = 5 mOhm, RS2 = 2 mOhm.
+ * The SC8815's ADC, the converter stopped or charging: AD_START is set again whenever CTRL3 reads it
+ * clear; then the codes as sc_ReadADC 0xEDC0 reads and converts them, with RATIO as it reads on every
+ * step: the reset value 0x38 (VBAT_MON 12.5x, IBAT 12x) until charge.c writes 0x2A (5x, 6x). Shunts
+ * from the stock formulas: RS1 = 5 mOhm, RS2 = 2 mOhm.
  */
 static void sc8815_step(void)
 {
@@ -313,10 +315,10 @@ static void sc8815_step(void)
     for (unsigned i = 0; i < 4; i++) {
         sc_code[i] = (uint16_t)(adc[2 * i] * 4u + (adc[2 * i + 1u] >> 6) + 1u);
     }
-    sc_vbus_mv = sc_code[0] * ((sc_ratio & 0x01u) ? 10 : 25);              /* x 5 or 12.5, x 2 mV */
-    sc_vbat_mv = sc_code[1] * ((sc_ratio & 0x02u) ? 10 : 25);
-    sc_ibus_ma = sc_code[2] * ((sc_ratio & 0x0Cu) == 0x08u ? 3 : 6) * 10 / 3;  /* x 2/1200 x ratio x 10/5 A */
-    sc_ibat_ma = sc_code[3] * ((sc_ratio & 0x10u) ? 12 : 6) * 25 / 3;         /* x 2/1200 x ratio x 10/2 A */
+    values.sc_vbus_mv = sc_code[0] * ((sc_ratio & 0x01u) ? 10 : 25);              /* x 5 or 12.5, x 2 mV */
+    values.sc_vbat_mv = sc_code[1] * ((sc_ratio & 0x02u) ? 10 : 25);
+    values.sc_ibus_ma = sc_code[2] * ((sc_ratio & 0x0Cu) == 0x08u ? 3 : 6) * 10 / 3;  /* x 2/1200 x ratio x 10/5 A */
+    values.sc_ibat_ma = sc_code[3] * ((sc_ratio & 0x10u) ? 12 : 6) * 25 / 3;         /* x 2/1200 x ratio x 10/2 A */
 }
 
 /* fusb_PollCC 0x6204: measure CC1, then CC2 if CC1 shows no Rp (BC_LVL 0). */
@@ -341,6 +343,7 @@ static void fusb_step(void)
         fusb_ok = fusb_measure(FUSB_MEAS_CC2);
         fusb_cc = (fusb_status0 & FUSB_BC_LVL) != 0 ? 2 : 0;
     }
+    values.bc_lvl = fusb_ok ? fusb_status0 & FUSB_BC_LVL : 0u;
 }
 
 /* 0x1875C: each output register on its own, 12 bits left-aligned; movement as 0x954C. */
@@ -404,16 +407,16 @@ static void log_line(void)
     log_printf("sense: vin %ldmV(%u:%u) dock %ldmV(%u:%u) cj %sC(%u:%u) tc %sC %lduV(%u:%u) pb0 %u"
                " ntc2 %sC(%u:%u) chip %sC(%u)"
                " | sc %s vbus %ldmV vbat %ldmV ibus %ldmA ibat %ldmA raw %u %u %u %u ratio %02x ctrl3 %02x"
-               " | acc %s %d %d %d | fusb %s cc%u bc %u vbusok %u s0 %02x\n",
+               " | acc %s %d %d %d | fusb %s cc%u bc %u vbusok %u s0 %02x | chg %s\n",
                vin.uv * DIVIDER / 1000, vin.gain, vin.raw, dock.uv * DIVIDER / 1000, dock.gain, dock.raw,
                tenths(t_cj, values.handle_dc), cj.gain, cj.raw,
                tenths(t_tc, values.tip_dc), tc.uv, tc.gain, tc.raw, (unsigned)pb0_high,
-               tenths(t_ntc2, ntc2_dc), ntc2.gain, ntc2.raw, tenths(t_chip, chip_dc), chip_raw,
-               sc_ok ? "ok" : "nack", sc_vbus_mv, sc_vbat_mv, sc_ibus_ma, sc_ibat_ma,
+               tenths(t_ntc2, values.ntc2_dc), ntc2.gain, ntc2.raw, tenths(t_chip, chip_dc), chip_raw,
+               sc_ok ? "ok" : "nack", values.sc_vbus_mv, values.sc_vbat_mv, values.sc_ibus_ma, values.sc_ibat_ma,
                sc_code[0], sc_code[1], sc_code[2], sc_code[3], sc_ratio, sc_ctrl3,
                acc_ok ? "ok" : "nack", acc[0], acc[1], acc[2],
                fusb_ok ? "ok" : "nack", fusb_cc, fusb_status0 & FUSB_BC_LVL, (fusb_status0 & FUSB_VBUSOK) != 0,
-               fusb_status0);
+               fusb_status0, charge_state());
 }
 
 void sense_init(void)

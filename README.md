@@ -42,9 +42,12 @@ reset right before it jumps, so the application must feed it within about 1 s fr
 instruction; after a watchdog reset the loader waits 2 s for a vendor request and then starts the
 application again.
 
-On the iron the loader and the application hold the power (PA9) and release it after USB has been
-suspended for 7 s (no host on the bus, or the host suspended the port); only the next reset sets
-the hold again. The stock firmware switches itself off 7 s after losing external power too. That PA9 alone keeps the iron on is the stock firmware's reading,
+On the iron the loader and the application hold the power (PA9). The loader releases it after USB
+has been suspended for 7 s (no host on the bus, or the host suspended the port); the application
+after 7 s with the USB-C input on PA5 below 3.5 V (the stock's criterion for the USB-C input; the
+stock also stays on with dock voltage on PA12 or a Bluetooth link), so that a charger with no USB
+host keeps the iron on while it charges. Only the next reset sets the hold again. That
+PA9 alone keeps the iron on is the stock firmware's reading,
 not checked on the board. Back to the Miniware updater: unplug the iron, let it switch off, then
 hold BOOST and plug it in.
 
@@ -132,7 +135,16 @@ PineSAM and PineTool clients use, so that a phone can stand in for the station l
   AD_START is written), the FUSB302 (device id, BC_LVL of the connected CC line) and an
   accelerometer if one answers (none does on the bench iron). A `sense:` log line once a minute
   carries every value with its raw reading; it replaces `alive` on the iron. The code never
-  drives the heater, PWM, dock or input-switch pins (PA3, PB1, PA6, PB0, PA2, PB8, PB4).
+  drives the heater, PWM or dock pins (PA3, PB1, PA6, PB0, PA2, PB8) and never sets EN_OTG.
+- The iron charges the supercap from the USB-C input (`fw/app/charge.c`): with PSTOP = 1 it writes
+  the SC8815 charging setup of the stock (VCELL 4.1 V, IBAT_LIM 3.05 A, charging mode) and an
+  IBUS_LIM from the source's BC_LVL (0.5, 1.5 or 3 A), reads every register back, then PB4 = 1
+  and PSTOP = 0. It stops (PSTOP = 1, then PB4 = 0) when the source goes, its BC_LVL changes
+  (started again with the new limit), the supercap NTC passes 50 °C (again below 40 °C) or reads
+  0 °C (open: no charge), or the SC8815 stops answering. Unlike the stock the end of charge is
+  judged by IBUS (CTRL1 0x45, not 0xC5): a 5 V source gives the supercap less than 1/10 of
+  IBAT_LIM, and by IBAT the SC8815 reports the end at once. On the bench port VINREG (4.5 V)
+  holds the input at IBUS 0.2-0.28 A.
 
 USB, the log and the fault handler work as before; everything is polled from the main loop but the
 BLE link layer interrupt (IRQ 5, `LLE_IRQHandler`). The library needs the 32 768 Hz crystal: the
