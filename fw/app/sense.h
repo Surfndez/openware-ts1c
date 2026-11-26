@@ -1,0 +1,41 @@
+/*
+ * What the iron measures, nothing heats or charges (sense.c): the CH579 ADC (USB-C VBUS on PA5, the
+ * dock contacts on PA12, the cold-junction NTC on PA4, the thermocouple on PA15, the supercapacitor
+ * NTC on PA8, the chip's own temperature sensor), the SC8815's ADC with the converter stopped, the
+ * accelerometer and the CC line of the FUSB302. The station builds none of it.
+ */
+
+#ifndef SENSE_H
+#define SENSE_H
+
+#include <stdint.h>
+
+/* The values BulkData carries (ble_iron.c). */
+struct sense {
+    int32_t  tip_dc;                /* tip temperature, 0.1 deg C (stock formula, cold junction added) */
+    int32_t  tip_uv;                /* PA15, the thermocouple amplifier's output, uV */
+    int32_t  vin_mv;                /* USB-C VBUS: PA5 x 11 */
+    int32_t  handle_dc;             /* cold-junction NTC, 0.1 deg C */
+    uint32_t move_ds;               /* main loop time of the last movement, 0.1 s; 0 = none yet */
+};
+
+#if defined(BOARD_IRON)
+
+/*
+ * Once, before ble_init(): probe the SC8815 with /CE as the board leaves it, then PSTOP (PB14) = 1
+ * and /CE (PB15) = 0, so the SC8815 goes to standby (no switching, I2C on); read the FUSB302's
+ * device id and power its measure block; identify and set up the accelerometer as the stock does.
+ */
+void sense_init(void);
+
+/*
+ * Call on every tick of the main loop with the tick count (0.1 s): one measurement step per tick,
+ * each source once a second, and the log line once a minute.
+ */
+void sense_tick(uint32_t ticks);
+
+const struct sense *sense_values(void);
+
+#endif
+
+#endif

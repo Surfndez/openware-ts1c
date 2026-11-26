@@ -9,6 +9,8 @@
  *
  * Bluetooth (ble.c): the iron serves the IronOS GATT services, the station finds the iron and reads
  * them. Everything is polled from the main loop but the BLE link layer interrupt.
+ *
+ * The iron also measures (sense.c) and logs its values once a minute instead of "alive".
  */
 
 #include "../common/board.h"
@@ -16,6 +18,7 @@
 #include "../common/ts1c.h"
 #include "../common/usb.h"
 #include "ble.h"
+#include "sense.h"
 
 #define TICK_HZ             10u
 #define ALIVE_PERIOD_S      5u
@@ -49,6 +52,9 @@ int main(void)
     usb_config.image_id = *(const volatile uint32_t *)APP_IMAGE_ID_ADDR;
     usb_init(&usb_config);
     log_printf("app start: image %lu, reset flag %u\n", usb_config.image_id, (unsigned)reset_flag());
+#if defined(BOARD_IRON)
+    sense_init();
+#endif
 
     SYST_RVR = F_SYS_HZ / TICK_HZ - 1u;
     SYST_CVR = 0;
@@ -64,9 +70,13 @@ int main(void)
         }
         if (SYST_CSR & SYST_CSR_COUNTFLAG) {
             ticks++;
+#if defined(BOARD_IRON)
+            sense_tick(ticks);
+#else
             if (ticks % (ALIVE_PERIOD_S * TICK_HZ) == 0) {
                 log_printf("alive %lu\n", ticks / TICK_HZ);
             }
+#endif
         }
         power_poll(ticks * (1000u / TICK_HZ));
     }

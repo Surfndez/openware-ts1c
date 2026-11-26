@@ -2,7 +2,7 @@
  * The iron as an IronOS peripheral (role of Peripheral/APP/peripheral.c and Profile/gattprofile.c of
  * the WCH SDK, reworked): it advertises as Pinecil-XXXXXXXX with the Bulk service UUID in the scan
  * response, as IronOS does, and serves
- *   - Bulk: BulkData (56 bytes, long reads by offset), Build, DeviceID;
+ *   - Bulk: BulkData (56 bytes, long reads by offset; the measured values of sense.c), Build, DeviceID;
  *   - Settings: SetTemperature (stored only, nothing heats) and save (accepted, nothing is stored).
  * No pairing. One link at a time; advertising restarts after a disconnect.
  */
@@ -15,6 +15,7 @@
 
 #include "ble.h"
 #include "ironos.h"
+#include "sense.h"
 #include "../common/log.h"
 #include "../common/ts1c.h"
 
@@ -87,13 +88,30 @@ static void put_u32(uint8_t *p, uint32_t value)
     p[3] = (uint8_t)(value >> 24);
 }
 
-/* What the application knows so far: the uptime (returned); operating mode 0 and every other word 0. */
+static uint32_t positive(int32_t value)
+{
+    return value > 0 ? (uint32_t)value : 0u;
+}
+
+/*
+ * What the application knows so far, in the units of IronOS (ble_handlers.cpp): the uptime (returned)
+ * and the values of sense.c; operating mode 0 and every other word 0. Word 10 carries the amplifier
+ * output at PA15, not the thermocouple-referred uV of IronOS: the amplifier's gain is not known. The
+ * last movement is in main loop ticks, the uptime in TMOS's: the main loop does not count while
+ * ble_init() waits for the crystal (COUNTFLAG keeps one wrap), so the two start within about one tick.
+ */
 static uint32_t bulk_data_fill(void)
 {
     uint32_t uptime = TMOS_GetSystemClock() / 160u;         /* 625 us ticks to 0.1 s */
+    const struct sense *s = sense_values();
 
     tmos_memset(bulk_data, 0, sizeof(bulk_data));
+    put_u32(&bulk_data[IRONOS_BULK_TIP_C * 4u], positive(s->tip_dc) / 10u);
+    put_u32(&bulk_data[IRONOS_BULK_INPUT_DV * 4u], positive(s->vin_mv + 50) / 100u);
+    put_u32(&bulk_data[IRONOS_BULK_HANDLE_DC * 4u], positive(s->handle_dc));
     put_u32(&bulk_data[IRONOS_BULK_UPTIME_DS * 4u], uptime);
+    put_u32(&bulk_data[IRONOS_BULK_MOVEMENT_DS * 4u], s->move_ds);
+    put_u32(&bulk_data[IRONOS_BULK_TIP_UV * 4u], positive(s->tip_uv));
     return uptime;
 }
 

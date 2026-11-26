@@ -114,7 +114,9 @@ PineSAM and PineTool clients use, so that a phone can stand in for the station l
 - The iron is a peripheral. It advertises as `Pinecil-XXXXXXXX` (the low and high 32 bits of the
   device id XORed, as IronOS; the device id is the MAC) with the IronOS Bulk service UUID
   `9eae1000-9d0d-48c5-aa55-33e27f9bc533` in the scan response, and serves the Bulk service (BulkData,
-  56 bytes, read by offset: the uptime, operating mode 0, everything else 0; Build `v0.0.<image id>`,
+  56 bytes, read by offset: tip temperature, DC input (PA5), handle temperature (the cold
+  junction), uptime, last movement, the thermocouple amplifier output in µV, everything else 0;
+  Build `v0.0.<image id>`,
   dotted numbers like IronOS's `v2.24`, since PineSAM parses them; DeviceID) and the Settings service
   `f6d80000-5a10-4eba-aa55-33e27f9bc533` (SetTemperature is stored and nothing else; save is
   accepted and nothing is stored). No pairing, no bonds in flash. One link at a time.
@@ -123,6 +125,14 @@ PineSAM and PineTool clients use, so that a phone can stand in for the station l
   after a disconnect it scans again.
 - `make log` and `make log BOARD=iron` show both ends: `ble: found ...`, `ble: DeviceID ...`,
   `ble: BulkData ...` on the station, `ble: advertising as ...`, `ble: connected to ...` on the iron.
+- The iron measures without heating (`fw/app/sense.c`, software I2C in `fw/app/i2c.c`), each
+  source once a second: the CH579 ADC (USB-C input on PA5, dock on PA12, cold-junction NTC PA4,
+  thermocouple PA15, supercap NTC PA8, the chip's temperature sensor), the SC8815 ADC (VBUS,
+  VBAT, IBUS, IBAT; the charger is enabled by PB15 = 0 with PSTOP = PB14 held at 1, and only
+  AD_START is written), the FUSB302 (device id, BC_LVL of the connected CC line) and an
+  accelerometer if one answers (none does on the bench iron). A `sense:` log line once a minute
+  carries every value with its raw reading; it replaces `alive` on the iron. The code never
+  drives the heater, PWM, dock or input-switch pins (PA3, PB1, PA6, PB0, PA2, PB8, PB4).
 
 USB, the log and the fault handler work as before; everything is polled from the main loop but the
 BLE link layer interrupt (IRQ 5, `LLE_IRQHandler`). The library needs the 32 768 Hz crystal: the
