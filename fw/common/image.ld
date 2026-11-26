@@ -67,5 +67,32 @@ SECTIONS
     }
 }
 
+/*
+ * Default handlers of the named IRQ vectors in startup.S. Resolved here at link time, so they follow
+ * the Default_Handler that wins the link (the application's fault handler, the loader's loop); an
+ * alias made in startup.S itself would stay bound to the weak copy there. A handler defined by the
+ * image (LLE_IRQHandler of the BLE library glue) replaces its default.
+ */
+PROVIDE(TMR0_IRQHandler = Default_Handler);
+PROVIDE(GPIO_IRQHandler = Default_Handler);
+PROVIDE(SLAVE_IRQHandler = Default_Handler);
+PROVIDE(SPI0_IRQHandler = Default_Handler);
+PROVIDE(BB_IRQHandler = Default_Handler);
+PROVIDE(LLE_IRQHandler = Default_Handler);
+PROVIDE(USB_IRQHandler = Default_Handler);
+PROVIDE(ETH_IRQHandler = Default_Handler);
+PROVIDE(TMR1_IRQHandler = Default_Handler);
+PROVIDE(TMR2_IRQHandler = Default_Handler);
+PROVIDE(UART0_IRQHandler = Default_Handler);
+PROVIDE(UART1_IRQHandler = Default_Handler);
+PROVIDE(RTC_IRQHandler = Default_Handler);
+PROVIDE(ADC_IRQHandler = Default_Handler);
+PROVIDE(SPI1_IRQHandler = Default_Handler);
+PROVIDE(LED_IRQHandler = Default_Handler);
+PROVIDE(TMR3_IRQHandler = Default_Handler);
+PROVIDE(UART2_IRQHandler = Default_Handler);
+PROVIDE(UART3_IRQHandler = Default_Handler);
+PROVIDE(WDT_IRQHandler = Default_Handler);
+
 ASSERT(ADDR(.image) == FLASH_ORIGIN, "vector table must be at the start of the image")
 ASSERT(SIZEOF(.noinit) <= 0x800, "noinit data does not fit")

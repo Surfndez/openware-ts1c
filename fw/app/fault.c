@@ -1,7 +1,8 @@
 /*
- * Fault handler of the application. startup.S marks Default_Handler weak and points every exception
- * vector but Reset at it; this definition replaces it, so HardFault, NMI and every IRQ the application
- * does not handle end up here: the exception state goes to noinit.fault and the chip resets into the
+ * Fault handler of the application. startup.S marks Default_Handler weak and points NMI, HardFault and
+ * the other core vectors at it, image.ld defaults every IRQ vector the image does not handle to it;
+ * this definition replaces it, so HardFault, NMI and every IRQ the application does not handle end up
+ * here: the exception state goes to noinit.fault and the chip resets into the
  * loader, where tools/ts1c.py fault reads it.
  */
 

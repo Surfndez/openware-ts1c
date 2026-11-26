@@ -17,6 +17,9 @@
  * Vector table: 16 core entries + 20 CH579 IRQs, the size of 0x4000-0x408F in
  * the stock image. The stock bootloader forwards every exception through a
  * RAM copy of the first 0x100 bytes of the running image.
+ *
+ * Every IRQ has its own name; an image that does not define one gets
+ * Default_Handler there (PROVIDE in image.ld).
  */
     .section .vectors, "a", %progbits
     .align  2
@@ -26,9 +29,29 @@
     .word   Default_Handler     /* HardFault */
     .word   0, 0, 0             /* reserved */
     .word   IMAGE_ID            /* reserved slot 7: the image id read by REQ_INFO and tools/ts1c.py */
-    .rept   28
+    .rept   8                   /* reserved, SVCall, reserved, PendSV, SysTick */
     .word   Default_Handler
     .endr
+    .word   TMR0_IRQHandler     /* IRQ 0 */
+    .word   GPIO_IRQHandler
+    .word   SLAVE_IRQHandler
+    .word   SPI0_IRQHandler
+    .word   BB_IRQHandler
+    .word   LLE_IRQHandler      /* IRQ 5, the BLE link layer */
+    .word   USB_IRQHandler
+    .word   ETH_IRQHandler
+    .word   TMR1_IRQHandler
+    .word   TMR2_IRQHandler
+    .word   UART0_IRQHandler    /* IRQ 10 */
+    .word   UART1_IRQHandler
+    .word   RTC_IRQHandler
+    .word   ADC_IRQHandler
+    .word   SPI1_IRQHandler
+    .word   LED_IRQHandler
+    .word   TMR3_IRQHandler
+    .word   UART2_IRQHandler
+    .word   UART3_IRQHandler
+    .word   WDT_IRQHandler      /* IRQ 19 */
 
     .section .text.Reset_Handler, "ax", %progbits
     .thumb_func

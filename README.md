@@ -25,7 +25,9 @@ Layout (flash and RAM constants are in `fw/common/ts1c.h`):
 |---|---|
 | 0x0000-0x3FFF | Miniware bootloader, never touched |
 | 0x4000-0x5FFF | loader (`fw/loader/`): vectors at 0x4000, the string at 0x4300 that makes the Miniware bootloader start it (`TS1C Pedestal APP` on the station, `TS1C Controler APP` on the iron), at most 8 KB |
-| 0x6000-0x3E7FF | application (`fw/app/`, now a stub): image id at 0x601C |
+| 0x6000-0xF9FF | application (`fw/app/`, the Bluetooth demo below): image id at 0x601C; the code and data of this repository |
+| 0xFA00-0xFBFF | left out of the image: the bench iron does not program this page (below) |
+| 0xFC00-0x3E7FF | application: the WCH BLE library (`.blelib`) |
 | 0x3E800-0x3EFFF | DataFlash; the loader may write [0x6000, 0x3F000) |
 | RAM 0x20000100-0x20006FFF | data and bss of both images; 0x20000000-0x200000FF belongs to the Miniware bootloader's vector table |
 | RAM 0x20007000-0x200077FF | NOINIT area (`struct noinit`), survives every reset except power-on; the stack is below 0x20008000 |
@@ -103,3 +105,45 @@ saves the registers (`fw/app/fault.c`), logs a `fault:` line and resets into the
 
 Everything survives a software, watchdog, pin and loader reset; a power cycle loses it. The log is
 emptied only when its magic is wrong, so the lines before a reset are still there after it.
+
+## Bluetooth demo
+
+The application runs the WCH BLE library and speaks the IronOS Bluetooth protocol, the one the
+PineSAM and PineTool clients use, so that a phone can stand in for the station later.
+
+- The iron is a peripheral. It advertises as `Pinecil-XXXXXXXX` (the low and high 32 bits of the
+  device id XORed, as IronOS; the device id is the MAC) with the IronOS Bulk service UUID
+  `9eae1000-9d0d-48c5-aa55-33e27f9bc533` in the scan response, and serves the Bulk service (BulkData,
+  56 bytes, read by offset: the uptime, operating mode 0, everything else 0; Build `v0.0.<image id>`,
+  dotted numbers like IronOS's `v2.24`, since PineSAM parses them; DeviceID) and the Settings service
+  `f6d80000-5a10-4eba-aa55-33e27f9bc533` (SetTemperature is stored and nothing else; save is
+  accepted and nothing is stored). No pairing, no bonds in flash. One link at a time.
+- The station is a central. It scans for the Bulk service UUID, connects, reads DeviceID and
+  BulkData once per link (a long read, three reads at the default MTU), logs them and keeps the link;
+  after a disconnect it scans again.
+- `make log` and `make log BOARD=iron` show both ends: `ble: found ...`, `ble: DeviceID ...`,
+  `ble: BulkData ...` on the station, `ble: advertising as ...`, `ble: connected to ...` on the iron.
+
+USB, the log and the fault handler work as before; everything is polled from the main loop but the
+BLE link layer interrupt (IRQ 5, `LLE_IRQHandler`). The library needs the 32 768 Hz crystal: the
+application starts it first and, if the RTC does not count within 3 s, logs it and leaves Bluetooth off.
+The stack (2 KB below 0x20008000) is painted at start; `ts1c.py read 0x20007800 0x800` shows how deep
+it went.
+
+Build plumbing:
+
+- `vendor/wch/ble/CH57xBLE.lib` is the library of WCH SDK V2.10 as shipped (built by armcc). binutils
+  2.46 rejects its members, so `make` rewrites each with `objcopy` and packs them into
+  `build/blelib/libch57xble.a`; the code and relocations stay as they were.
+- armcc names its sections `i.<function>` and `.constdata`; `fw/app/link.ld` puts them into `.blelib`
+  from 0xFC00. After every link `make` fails if the image has an allocatable section other than
+  `.image`, `.blelib`, `.data`, `.bss` or `.noinit`, since objcopy would leave it out of the hex
+  without a word.
+- Every IRQ vector in `fw/common/startup.S` has a name; an image that does not define a handler gets
+  `Default_Handler` there through `PROVIDE` in `fw/common/image.ld` (the loader builds unchanged).
+
+The flash row 0xFA00-0xFAFF of the bench iron does not program: written word by word, 2 to 4 of its
+64 words take, at other places on every try, while the row 0xFB00-0xFBFF takes all 64 and erasing
+works. So the application leaves the page 0xFA00-0xFBFF out on both boards (`fw/app/link.ld`): its
+own code and data go below 0xFA00 (about 39 KB, the link fails when they outgrow it), the library
+from 0xFC00.

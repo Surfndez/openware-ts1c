@@ -1,0 +1,25 @@
+/*
+ * Bluetooth of the application: the WCH BLE library V2.10 (vendor/wch/ble/) with the HAL of the WCH
+ * examples ported here (ble.c), and the board's role on top of it: the iron serves the IronOS GATT
+ * services (ble_iron.c), the station finds the iron and reads them (ble_station.c).
+ */
+
+#ifndef BLE_H
+#define BLE_H
+
+#include <stdbool.h>
+
+/*
+ * Start the 32768 Hz crystal and the RTC from it, initialise the library and its HAL task, then the
+ * board's role. Call once from main() after usb_init() and the SysTick setup; it serves USB and feeds
+ * the watchdog while it waits for the crystal. false (and a log line): Bluetooth stays off.
+ */
+bool ble_init(void);
+
+/* Run the library's pending events; call from the main loop when ble_init() returned true. */
+void ble_poll(void);
+
+/* The board's role, called by ble_init() once the library runs (ble_iron.c, ble_station.c). */
+void ble_role_init(void);
+
+#endif

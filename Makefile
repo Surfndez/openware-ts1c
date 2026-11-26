@@ -2,7 +2,9 @@
 
 CROSS   := /opt/homebrew/bin/arm-none-eabi-
 CC      := $(CROSS)gcc
+AR      := $(CROSS)ar
 OBJCOPY := $(CROSS)objcopy
+OBJDUMP := $(CROSS)objdump
 SIZE    := $(CROSS)size
 
 # The board (BOARD=station or BOARD=iron) sits on USB of this host; tools/ts1c.py runs there.
@@ -27,10 +29,23 @@ CFLAGS  := -mcpu=cortex-m0 -mthumb -Os -Wall -Wextra -ffreestanding -MMD -MP \
            -Ivendor/wch -D__PACKED= -DBOARD_$(if $(filter iron,$(BOARD)),IRON,STATION)
 
 LOADER_OBJ := $(addprefix $(BUILD)/loader/,main.o flash.o board.o usb.o startup.o)
-APP_OBJ    := $(addprefix $(BUILD)/app/,main.o fault.o log.o board.o usb.o startup.o)
+# ble_iron.c and ble_station.c compile to nothing on the other board (BOARD_IRON, BOARD_STATION).
+APP_OBJ    := $(addprefix $(BUILD)/app/,main.o fault.o log.o board.o usb.o mem.o \
+                ble.o ble_iron.o ble_station.o startup.o)
 
 APP_HEX    := $(BUILD)/app/ts1c_app.hex
 INSTALL_HEX := $(BUILD)/ts1c_install.hex
+
+# The WCH BLE library V2.10 (armcc), the same for both boards; see the rule below.
+BLE_LIB_SRC := vendor/wch/ble/CH57xBLE.lib
+BLE_LIB     := build/blelib/libch57xble.a
+
+# Every allocatable section of an image must be one that objcopy copies into the hex (.image, .blelib,
+# .data) or one that takes no flash (.bss, .noinit): a section the link scripts do not name, like
+# armcc's i.* before they were listed, links without complaint and is missing from the hex.
+check_sections = $(OBJDUMP) -h $(1) | awk '/^ *[0-9]+ / { name = $$2; getline; \
+    if (/ALLOC/ && name !~ /^\.(image|blelib|data|bss|noinit)$$/) { print "$(1): stray allocatable section " name; bad = 1 } } \
+    END { exit bad }' || { rm -f $(1); exit 1; }
 
 .DEFAULT_GOAL := help
 
@@ -64,10 +79,21 @@ $(INSTALL_HEX): $(BUILD)/loader/objcopy.hex $(BUILD)/app/objcopy.hex tools/mkhex
 $(BUILD)/loader/ts1c_loader.elf: $(LOADER_OBJ) fw/loader/link.ld fw/common/image.ld
 	$(CC) -mcpu=cortex-m0 -mthumb -nostdlib -Wl,-L,fw/common -T fw/loader/link.ld \
 	    -Wl,--gc-sections -Wl,-Map=$(BUILD)/loader/ts1c_loader.map $(LOADER_OBJ) -lgcc -o $@
+	@$(call check_sections,$@)
 
-$(BUILD)/app/ts1c_app.elf: $(APP_OBJ) fw/app/link.ld fw/common/image.ld
+$(BUILD)/app/ts1c_app.elf: $(APP_OBJ) $(BLE_LIB) fw/app/link.ld fw/common/image.ld
 	$(CC) -mcpu=cortex-m0 -mthumb -nostdlib -Wl,-L,fw/common -T fw/app/link.ld \
-	    -Wl,--gc-sections -Wl,-Map=$(BUILD)/app/ts1c_app.map $(APP_OBJ) -lgcc -o $@
+	    -Wl,--gc-sections -Wl,-Map=$(BUILD)/app/ts1c_app.map $(APP_OBJ) $(BLE_LIB) -lgcc -o $@
+	@$(call check_sections,$@)
+
+# binutils 2.46 rejects the members of the armcc archive ("local symbol at index ... >= sh_info");
+# objcopy rewrites each member without touching its code or relocations, ar packs them again.
+$(BLE_LIB): $(BLE_LIB_SRC)
+	rm -rf build/blelib
+	mkdir -p build/blelib/obj
+	cd build/blelib/obj && $(AR) x $(CURDIR)/$(BLE_LIB_SRC)
+	for m in build/blelib/obj/*.o; do $(OBJCOPY) $$m $$m || exit 1; done
+	$(AR) rcs $@ build/blelib/obj/*.o
 
 # Every image builds its own object files from its own directory and fw/common.
 define image_rules
@@ -78,11 +104,14 @@ $(BUILD)/$(1)/%.o: fw/common/%.c | $(BUILD)/$(1)
 $(BUILD)/$(1)/%.o: fw/common/%.S | $(BUILD)/$(1)
 	$$(CC) $$(CFLAGS) -c $$< -o $$@
 $(BUILD)/$(1)/objcopy.hex: $(BUILD)/$(1)/ts1c_$(1).elf
-	$$(OBJCOPY) -O ihex -j .image -j .data $$< $$@
+	$$(OBJCOPY) -O ihex -j .image -j .blelib -j .data $$< $$@
 $(BUILD)/$(1):
 	mkdir -p $$@
 endef
 $(foreach image,loader app,$(eval $(call image_rules,$(image))))
+
+# The application includes the BLE library header.
+$(BUILD)/app/%.o: CFLAGS += -Ivendor/wch/ble
 
 # The image id is assembled into the vector table: rebuild it on every make.
 $(BUILD)/app/startup.o: CFLAGS += -DIMAGE_ID=$(IMAGE_ID)
