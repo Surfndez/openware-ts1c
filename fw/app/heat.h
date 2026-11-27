@@ -12,8 +12,9 @@
  * Bluetooth (SetTemperature, ble_iron.c): it starts or changes the reg mode in place and, at 0, turns the heat
  * off; the loss of the link stops the heat whose last command came over Bluetooth. Nothing of it runs until
  * commanded; off stops the reverse mode, a pending pulse, the reg mode and the readings after a pulse at
- * once; a pulse of the pulse request already running ends by itself first (charging goes on). The
- * station builds none of it.
+ * once; a pulse of the pulse request already running ends by itself first (charging goes on). Its mode,
+ * source, pulse, duty, power and tip resistance are also read out for the telemetry characteristic
+ * (heat_telemetry(), ble_iron.c). The station builds none of it.
  */
 
 #ifndef HEAT_H
@@ -41,6 +42,26 @@ void heat_ble_link_lost(void);
 
 /* The user's reg setpoint in deg C while reg is the mode or pending, else 0, whichever power source reg is on. */
 uint16_t heat_setpoint_c(void);
+
+/*
+ * Where the reg mode's pulses come from; the TO_ states are the 1-2 s of switching, with no measurement and no pulse
+ * (a pulse running when the switch to cap begins is cut).
+ */
+enum heat_src { HEAT_SRC_CAP, HEAT_SRC_TO_USB, HEAT_SRC_USB, HEAT_SRC_TO_CAP };
+
+/* What the telemetry characteristic carries of the heat (ble_iron.c). Every field but mode and tip_mohm is 0 unless reg runs. */
+struct heat_tel {
+    uint8_t  mode;                  /* HEAT_OFF, HEAT_RTIP, HEAT_OTG or HEAT_REG (a pending request is not yet the mode) */
+    uint8_t  src;                   /* reg's power source, enum heat_src */
+    uint16_t reg_sp_c;              /* the setpoint the controller works to now, deg C (on USB at most the idle one) */
+    uint32_t pulse_us;              /* the last pulse length, us */
+    uint32_t duty_permille;         /* heater on-time over the last full second, per mille */
+    uint32_t power_dw;              /* estimated heater power, 0.1 W */
+    uint32_t tip_mohm;              /* the last tip resistance measured by rtip since the reset, mOhm; 0 if none */
+};
+
+/* Fills t with the values above. */
+void heat_telemetry(struct heat_tel *t);
 
 /* Call on every main loop tick right after charge_tick(): applies a new mode, then the work of the mode. */
 void heat_tick(uint32_t ticks);

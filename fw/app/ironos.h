@@ -2,7 +2,7 @@
  * The IronOS Bluetooth protocol (Pinecil V2, IronOS 2.21 and later), as its clients PineSAM
  * (pinecil_lib) and PineTool use it: two 128-bit services, Bulk and Settings, and the layout of the
  * BulkData characteristic. Shared by the iron's server (ble_iron.c) and the station's client
- * (ble_station.c).
+ * (ble_station.c). The telemetry characteristic is the TS1C firmware's own, not IronOS's.
  */
 
 #ifndef IRONOS_H
@@ -23,6 +23,7 @@
 #define IRONOS_BULK_DATA            0x9eae1001u     /* read: IRONOS_BULK_COUNT x u32 LE */
 #define IRONOS_BULK_BUILD           0x9eae1003u     /* read: build string, no NUL */
 #define IRONOS_BULK_DEVICE_ID       0x9eae1004u     /* read: u64 LE, the MAC in IronOS */
+#define IRONOS_BULK_TELEMETRY       0x9eae1100u     /* read: TS1C_TEL_COUNT x 4 bytes LE, TS1C only (enum ts1c_tel) */
 #define IRONOS_SETTINGS_SERVICE     0xf6d80000u
 #define IRONOS_SET_TEMPERATURE      0xf6d70000u     /* read, write, write without response: u16 LE, deg C */
 #define IRONOS_SETTINGS_SAVE        0xf6d7ffffu     /* write u16 1: store the settings to flash */
@@ -47,5 +48,43 @@ enum ironos_bulk {
 };
 
 #define IRONOS_BULK_SIZE            (IRONOS_BULK_COUNT * 4u)
+
+/*
+ * Words of the telemetry characteristic IRONOS_BULK_TELEMETRY: not IronOS, the TS1C firmware's own, read-only,
+ * refreshed by a read at offset 0. Each is 4 bytes little-endian: int32 two's complement where the value can be
+ * negative (the temperatures), else uint32.
+ */
+enum ts1c_tel {
+    TS1C_TEL_UPTIME_DS,             /* uptime, 0.1 s (as BulkData word 7) */
+    TS1C_TEL_VIN_MV,                /* USB-C VBUS, PA5, mV */
+    TS1C_TEL_DOCK_MV,               /* dock contacts, PA12, mV */
+    TS1C_TEL_VBUS_MV,               /* SC8815 node, mV */
+    TS1C_TEL_VBAT_MV,               /* supercapacitor, mV */
+    /* SC8815 IBUS, the current on the VBUS node side, mA, a magnitude without sign: in while charging, also in reg
+     * from USB; out to the node in the reverse mode (otg, reg from the supercapacitor) */
+    TS1C_TEL_IBUS_MA,
+    TS1C_TEL_IBAT_MA,               /* SC8815 IBAT, the supercapacitor current, mA, a magnitude without sign */
+    TS1C_TEL_SC_OK,                 /* 1 if the SC8815 answered at the last reading, so the four words above are current */
+    TS1C_TEL_TIP_DC,                /* tip temperature, 0.1 deg C, signed */
+    TS1C_TEL_TIP_UV,                /* thermocouple amplifier output at PA15, uV */
+    TS1C_TEL_HANDLE_DC,             /* handle (cold junction), 0.1 deg C */
+    TS1C_TEL_SUPERCAP_DC,           /* NTC on the supercapacitor, 0.1 deg C */
+    TS1C_TEL_CHIP_DC,               /* the chip's own sensor, 0.1 deg C */
+    TS1C_TEL_BC_LVL,                /* FUSB302 BC_LVL of the CC line: the source's advertised current, 0 none */
+    TS1C_TEL_CHARGE_STATE,          /* 0 off, 1 on, 2 eoc, 3 hot, 4 fail, 5 otg */
+    TS1C_TEL_VINREG_MV,             /* SC8815 VINREG, mV; 0 unless the charge is on */
+    TS1C_TEL_IBUS_LIM_MA,           /* SC8815 IBUS limit, mA; 0 unless the charge is on */
+    TS1C_TEL_HEAT_MODE,             /* HEAT_OFF 0, HEAT_RTIP 1, HEAT_OTG 2, HEAT_REG 4 */
+    TS1C_TEL_REG_SRC,               /* reg's power source: 0 cap, 1 to-usb, 2 usb, 3 to-cap; 0 unless reg runs */
+    TS1C_TEL_SETPOINT_C,            /* the user's setpoint, deg C; 0 unless reg is the mode or pending */
+    TS1C_TEL_REG_SP_C,              /* the setpoint the controller works to now, deg C; 0 unless reg runs */
+    TS1C_TEL_PULSE_US,              /* the last pulse length, us; 0 unless reg runs */
+    TS1C_TEL_DUTY_PERMILLE,         /* heater on-time over the last full second, per mille; 0 unless reg runs */
+    TS1C_TEL_POWER_DW,              /* estimated heater power, 0.1 W; 0 unless reg runs */
+    TS1C_TEL_TIP_MOHM,              /* the last tip resistance rtip measured since the reset, mOhm; 0 if none */
+    TS1C_TEL_COUNT
+};
+
+#define TS1C_TEL_SIZE               (TS1C_TEL_COUNT * 4u)
 
 #endif

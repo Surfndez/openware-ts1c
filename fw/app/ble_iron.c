@@ -2,8 +2,9 @@
  * The iron as an IronOS peripheral (role of Peripheral/APP/peripheral.c and Profile/gattprofile.c of
  * the WCH SDK, reworked): it advertises as Pinecil-XXXXXXXX with the Bulk service UUID in the scan
  * response, as IronOS does, and serves
- *   - Bulk: BulkData (56 bytes, long reads by offset; the measured values of sense.c and the reg setpoint of
- *     heat.c), Build, DeviceID;
+ *   - Bulk: BulkData (56 bytes, long reads by offset; the measured values of sense.c, the heat state of heat.c
+ *     in IronOS units), Build, DeviceID, and the TS1C's own read-only Telemetry (TS1C_TEL_COUNT words, long
+ *     reads by offset: every voltage, current, temperature, the charge and heat state; see ironos.h);
  *   - Settings: SetTemperature (written: a setpoint for heat.c, 0 stops the heat, 1..400 deg C holds the tip
  *     there, anything else is refused, and a lost link stops the heat whose last command came from here;
  *     read: the reg setpoint heat.c holds now, 0 unless reg is on or pending) and save (accepted, nothing is
@@ -18,6 +19,7 @@
 #include "CH57xBLE_LIB.H"
 
 #include "ble.h"
+#include "charge.h"
 #include "heat.h"
 #include "ironos.h"
 #include "sense.h"
@@ -30,6 +32,12 @@
 #define NAME_LEN            (sizeof(NAME_PREFIX) - 1u + 8u)
 
 #define START_DEVICE_EVT    0x0001u
+
+/* IronOS OperatingMode values (BulkData word 12) */
+#define IRONOS_MODE_HOME        0u      /* HomeScreen */
+#define IRONOS_MODE_SOLDERING   1u
+#define IRONOS_MODE_SLEEPING    3u
+#define IRONOS_MODE_DEBUG       5u      /* DebugMenuReadout */
 
 static tmosTaskID iron_task;
 static uint8_t mac[B_ADDR_LEN];
@@ -55,6 +63,7 @@ static const uint8_t bulk_service_uuid[ATT_UUID_SIZE] = IRONOS_BULK_UUID(IRONOS_
 static const uint8_t bulk_data_uuid[ATT_UUID_SIZE] = IRONOS_BULK_UUID(IRONOS_BULK_DATA);
 static const uint8_t build_uuid[ATT_UUID_SIZE] = IRONOS_BULK_UUID(IRONOS_BULK_BUILD);
 static const uint8_t device_id_uuid[ATT_UUID_SIZE] = IRONOS_BULK_UUID(IRONOS_BULK_DEVICE_ID);
+static const uint8_t telemetry_uuid[ATT_UUID_SIZE] = IRONOS_BULK_UUID(IRONOS_BULK_TELEMETRY);
 static const uint8_t settings_service_uuid[ATT_UUID_SIZE] = IRONOS_SETTINGS_UUID(IRONOS_SETTINGS_SERVICE);
 static const uint8_t set_temperature_uuid[ATT_UUID_SIZE] = IRONOS_SETTINGS_UUID(IRONOS_SET_TEMPERATURE);
 static const uint8_t save_uuid[ATT_UUID_SIZE] = IRONOS_SETTINGS_UUID(IRONOS_SETTINGS_SAVE);
@@ -65,8 +74,9 @@ static const gattAttrType_t settings_service = { ATT_UUID_SIZE, settings_service
 static uint8_t props_read = GATT_PROP_READ;
 static uint8_t props_setting = GATT_PROP_READ | GATT_PROP_WRITE | GATT_PROP_WRITE_NO_RSP;
 
-/* Values. BulkData is refreshed by a read at offset 0, so a long read sees one snapshot. */
+/* Values. BulkData and Telemetry are refreshed by a read at offset 0, so a long read sees one snapshot. */
 static uint8_t bulk_data[IRONOS_BULK_SIZE];
+static uint8_t telemetry[TS1C_TEL_SIZE];
 static uint8_t build[16];                   /* "v0.0." and the image id in decimal, at most 15 bytes and a NUL */
 static uint16_t build_len;
 static uint8_t device_id[8];                /* the MAC as u64 LE, as IronOS */
@@ -81,6 +91,8 @@ static gattAttribute_t bulk_attrs[] = {
     { { ATT_UUID_SIZE, build_uuid }, GATT_PERMIT_READ, 0, build },
     { { ATT_BT_UUID_SIZE, characterUUID }, GATT_PERMIT_READ, 0, &props_read },
     { { ATT_UUID_SIZE, device_id_uuid }, GATT_PERMIT_READ, 0, device_id },
+    { { ATT_BT_UUID_SIZE, characterUUID }, GATT_PERMIT_READ, 0, &props_read },
+    { { ATT_UUID_SIZE, telemetry_uuid }, GATT_PERMIT_READ, 0, telemetry },
 };
 
 static gattAttribute_t settings_attrs[] = {
@@ -105,26 +117,80 @@ static uint32_t positive(int32_t value)
 }
 
 /*
- * What the application knows so far, in the units of IronOS (ble_handlers.cpp): the uptime (returned),
- * the values of sense.c and the reg setpoint of heat.c; operating mode 0 and every other word 0. Word 10
- * carries the amplifier output at PA15, not the thermocouple-referred uV of IronOS: the amplifier's gain is not known. The
- * last movement is in main loop ticks, the uptime in TMOS's: the main loop does not count while
- * ble_init() waits for the crystal (COUNTFLAG keeps one wrap), so the two start within about one tick.
+ * What the application knows, in the units of IronOS (ble_handlers.cpp): the uptime (returned), the values of
+ * sense.c and the heat state of heat.c: the power level (PWM, 0..255 of the duty over the last full second), the
+ * source (0, DC: there is no PD or QC here), the tip resistance, the maximum temperature, the operating mode
+ * (HomeScreen with the heat off, DebugMenuReadout in rtip and otg, Soldering in reg from the supercapacitor,
+ * Sleeping in reg from USB, where it only holds the idle setpoint) and the estimated power. Only the
+ * Hall sensor word is left 0. Word 10 carries the amplifier output at PA15, not the thermocouple-referred
+ * uV of IronOS: the amplifier's gain is not known. The last movement is in main loop ticks, the uptime in TMOS's:
+ * the main loop does not count while ble_init() waits for the crystal (COUNTFLAG keeps one wrap), so the two
+ * start within about one tick.
  */
 static uint32_t bulk_data_fill(void)
 {
     uint32_t uptime = TMOS_GetSystemClock() / 160u;         /* 625 us ticks to 0.1 s */
     const struct sense *s = sense_values();
+    struct heat_tel h;
+    uint32_t mode;
 
+    heat_telemetry(&h);
+    if (h.mode == HEAT_REG) {
+        mode = h.src == HEAT_SRC_CAP || h.src == HEAT_SRC_TO_CAP ? IRONOS_MODE_SOLDERING : IRONOS_MODE_SLEEPING;
+    } else {
+        mode = h.mode == HEAT_OFF ? IRONOS_MODE_HOME : IRONOS_MODE_DEBUG;
+    }
     tmos_memset(bulk_data, 0, sizeof(bulk_data));
     put_u32(&bulk_data[IRONOS_BULK_TIP_C * 4u], positive(s->tip_dc) / 10u);
     put_u32(&bulk_data[IRONOS_BULK_SETPOINT_C * 4u], heat_setpoint_c());
     put_u32(&bulk_data[IRONOS_BULK_INPUT_DV * 4u], positive(s->vin_mv + 50) / 100u);
     put_u32(&bulk_data[IRONOS_BULK_HANDLE_DC * 4u], positive(s->handle_dc));
+    put_u32(&bulk_data[IRONOS_BULK_PWM * 4u], h.duty_permille * 255u / 1000u);
+    put_u32(&bulk_data[IRONOS_BULK_SOURCE * 4u], 0);
+    put_u32(&bulk_data[IRONOS_BULK_TIP_RES_DOHM * 4u], h.tip_mohm / 100u);
     put_u32(&bulk_data[IRONOS_BULK_UPTIME_DS * 4u], uptime);
     put_u32(&bulk_data[IRONOS_BULK_MOVEMENT_DS * 4u], s->move_ds);
+    put_u32(&bulk_data[IRONOS_BULK_MAX_C * 4u], HEAT_REG_MAX_C);
     put_u32(&bulk_data[IRONOS_BULK_TIP_UV * 4u], positive(s->tip_uv));
+    put_u32(&bulk_data[IRONOS_BULK_MODE * 4u], mode);
+    put_u32(&bulk_data[IRONOS_BULK_POWER_DW * 4u], h.power_dw);
     return uptime;
+}
+
+#define put_tel(word, value)    put_u32(&telemetry[(word) * 4u], (value))
+
+/* Telemetry: every word of enum ts1c_tel, one snapshot. */
+static void telemetry_fill(void)
+{
+    const struct sense *s = sense_values();
+    struct heat_tel h;
+
+    heat_telemetry(&h);
+    put_tel(TS1C_TEL_UPTIME_DS, TMOS_GetSystemClock() / 160u);
+    put_tel(TS1C_TEL_VIN_MV, (uint32_t)s->vin_mv);
+    put_tel(TS1C_TEL_DOCK_MV, (uint32_t)s->dock_mv);
+    put_tel(TS1C_TEL_VBUS_MV, (uint32_t)s->sc_vbus_mv);
+    put_tel(TS1C_TEL_VBAT_MV, (uint32_t)s->sc_vbat_mv);
+    put_tel(TS1C_TEL_IBUS_MA, (uint32_t)s->sc_ibus_ma);
+    put_tel(TS1C_TEL_IBAT_MA, (uint32_t)s->sc_ibat_ma);
+    put_tel(TS1C_TEL_SC_OK, sense_sc_ok());
+    put_tel(TS1C_TEL_TIP_DC, (uint32_t)s->tip_dc);
+    put_tel(TS1C_TEL_TIP_UV, (uint32_t)s->tip_uv);
+    put_tel(TS1C_TEL_HANDLE_DC, (uint32_t)s->handle_dc);
+    put_tel(TS1C_TEL_SUPERCAP_DC, (uint32_t)s->ntc2_dc);
+    put_tel(TS1C_TEL_CHIP_DC, (uint32_t)s->chip_dc);
+    put_tel(TS1C_TEL_BC_LVL, s->bc_lvl);
+    put_tel(TS1C_TEL_CHARGE_STATE, charge_state_code());
+    put_tel(TS1C_TEL_VINREG_MV, charge_vinreg_mv());
+    put_tel(TS1C_TEL_IBUS_LIM_MA, charge_ibus_lim_ma());
+    put_tel(TS1C_TEL_HEAT_MODE, h.mode);
+    put_tel(TS1C_TEL_REG_SRC, h.src);
+    put_tel(TS1C_TEL_SETPOINT_C, heat_setpoint_c());
+    put_tel(TS1C_TEL_REG_SP_C, h.reg_sp_c);
+    put_tel(TS1C_TEL_PULSE_US, h.pulse_us);
+    put_tel(TS1C_TEL_DUTY_PERMILLE, h.duty_permille);
+    put_tel(TS1C_TEL_POWER_DW, h.power_dw);
+    put_tel(TS1C_TEL_TIP_MOHM, h.tip_mohm);
 }
 
 static uint8_t read_attr(uint16_t conn_handle, gattAttribute_t *attr, uint8_t *value, uint16_t *len,
@@ -145,6 +211,11 @@ static uint8_t read_attr(uint16_t conn_handle, gattAttribute_t *attr, uint8_t *v
             }
         }
         size = sizeof(bulk_data);
+    } else if (src == telemetry) {
+        if (offset == 0) {
+            telemetry_fill();
+        }
+        size = sizeof(telemetry);
     } else if (src == build) {
         size = build_len;
     } else if (src == device_id) {

@@ -124,17 +124,25 @@ PineSAM and PineTool clients use, so that a phone can stand in for the station l
   device id XORed, as IronOS; the device id is the MAC) with the IronOS Bulk service UUID
   `9eae1000-9d0d-48c5-aa55-33e27f9bc533` in the scan response, and serves the Bulk service (BulkData,
   56 bytes, read by offset: tip temperature, DC input (PA5), handle temperature (the cold
-  junction), the reg setpoint, uptime, last movement, the thermocouple amplifier output in µV,
-  everything else 0;
+  junction), the reg setpoint, the heater's PWM level 0..255 (the duty of the last second), power
+  source 0 (DC), tip resistance from the last `heat rtip`, maximum 400 °C, uptime, last movement, the
+  thermocouple amplifier output in µV, operating mode (0 off, 1 soldering on the supercap, 3 sleeping
+  on USB, 5 debug in `rtip` and `otg`), estimated heater power; the Hall sensor word is 0;
+  the TS1C telemetry `9eae1100-9d0d-48c5-aa55-33e27f9bc533`, ours, not IronOS: 25 words of 4 bytes
+  little-endian, read by offset — uptime, USB-C input, dock contacts, SC8815 node and supercap
+  voltages, IBUS and IBAT, whether the SC8815 answers, tip, handle, supercap and chip temperatures,
+  tip µV, BC_LVL, charge state, VINREG and IBUS limit, heat mode, `reg` source, the user's and the
+  working setpoints, last pulse, duty, estimated power, tip resistance; the layout with units is
+  `enum ts1c_tel` in `fw/app/ironos.h`;
   Build `v0.0.<image id>`,
   dotted numbers like IronOS's `v2.24`, since PineSAM parses them; DeviceID) and the Settings service
   `f6d80000-5a10-4eba-aa55-33e27f9bc533` (SetTemperature drives heating, see below; save is
   accepted and nothing is stored). No pairing, no bonds in flash. One link at a time.
-- The station is a central. It scans for the Bulk service UUID, connects, reads DeviceID and
-  BulkData once per link (a long read, three reads at the default MTU), logs them and keeps the link;
-  after a disconnect it scans again.
+- The station is a central. It scans for the Bulk service UUID, connects, reads DeviceID, then
+  BulkData and the telemetry once per link (each a long read by offset at the default MTU), logs them
+  and keeps the link; after a disconnect it scans again.
 - `make log` and `make log BOARD=iron` show both ends: `ble: found ...`, `ble: DeviceID ...`,
-  `ble: BulkData ...` on the station, `ble: advertising as ...`, `ble: connected to ...` on the iron.
+  `ble: BulkData ...`, `ble: telemetry ...` on the station, `ble: advertising as ...`, `ble: connected to ...` on the iron.
 - The iron measures without heating (`fw/app/sense.c`, software I2C in `fw/app/i2c.c`), each
   source once a second: the CH579 ADC (USB-C input on PA5, dock on PA12, cold-junction NTC PA4,
   thermocouple PA15, supercap NTC PA8, the chip's temperature sensor), the SC8815 ADC (VBUS,

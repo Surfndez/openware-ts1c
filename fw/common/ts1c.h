@@ -135,5 +135,6 @@ struct info {
 #define HEAT_OTG            2       /* SC8815 in reverse mode, 12 V out of VBUS */
 #define HEAT_PULSE          3       /* one 100 ms heater pulse from the 12 V of the reverse mode; accepted only in it */
 #define HEAT_REG            4       /* hold the tip at wIndex deg C (1..400) from the 12 V of the reverse mode */
+#define HEAT_REG_MAX_C      400     /* the ceiling of the HEAT_REG setpoint and of the tip, deg C */
 
 #endif

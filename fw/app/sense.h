@@ -11,14 +11,16 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-/* The values BulkData carries (ble_iron.c), then those charge.c works from. */
+/* The values BulkData and the telemetry characteristic carry (ble_iron.c), then those charge.c works from. */
 struct sense {
     int32_t  tip_dc;                /* tip temperature, 0.1 deg C (stock formula, cold junction and sense_tip_zero() added) */
     int32_t  tip_uv;                /* PA15, the thermocouple amplifier's output, uV */
     int32_t  vin_mv;                /* USB-C VBUS: PA5 x 11 */
+    int32_t  dock_mv;               /* dock contacts: PA12 x 11 */
     int32_t  handle_dc;             /* cold-junction NTC, 0.1 deg C */
     uint32_t move_ds;               /* main loop time of the last movement, 0.1 s; 0 = none yet */
     int32_t  ntc2_dc;               /* supercapacitor NTC (PA8), 0.1 deg C, within 0..110 deg C */
+    int32_t  chip_dc;               /* the chip's own temperature sensor, 0.1 deg C; 0 without calibration data */
     int32_t  sc_vbus_mv;            /* SC8815 ADC, the last good reading */
     int32_t  sc_vbat_mv;
     int32_t  sc_ibus_ma;

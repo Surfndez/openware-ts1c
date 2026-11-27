@@ -415,11 +415,28 @@ bool charge_input_can_start(void)
     return back == OFF && s->bc_lvl != 0 && s->ntc2_dc > NTC_OPEN_DC && s->ntc2_dc <= NTC_STOP_DC;
 }
 
+uint8_t charge_state_code(void)
+{
+    static const uint8_t code[] = { 0, 1, 3, 4, 5 };    /* by enum state: off, on, hot, fail, otg */
+
+    return state == ON && eoc ? 2u : code[state];
+}
+
 const char *charge_state(void)
 {
-    static const char *const name[] = { "off", "on", "hot", "fail", "otg" };
+    static const char *const name[] = { "off", "on", "eoc", "hot", "fail", "otg" };
 
-    return state == ON && eoc ? "eoc" : name[state];
+    return name[charge_state_code()];
+}
+
+uint32_t charge_vinreg_mv(void)
+{
+    return state == ON ? (vinreg + 1u) * 40u : 0u;
+}
+
+uint32_t charge_ibus_lim_ma(void)
+{
+    return state == ON ? ibus_lim_ma(ibus_lim) : 0u;
 }
 
 #endif

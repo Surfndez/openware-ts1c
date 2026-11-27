@@ -1,8 +1,8 @@
 /*
  * The station as an IronOS central (role of Central/APP/central.c of the WCH SDK, reworked): it scans
  * for a device whose advertising carries the IronOS Bulk service UUID, connects, finds the Bulk
- * service, reads DeviceID and BulkData (a long read, by offset at the default MTU of 23) once per
- * link and logs them, then keeps the link. After a disconnect it scans again. No pairing.
+ * service, reads DeviceID by UUID, then BulkData and the TS1C telemetry characteristic, each a long read by
+ * offset at the default MTU of 23, once per link, and logs them, then keeps the link. After a disconnect it scans again. No pairing.
  */
 
 #if defined(BOARD_STATION)
@@ -28,8 +28,8 @@ enum step {
     STEP_IDLE,
     STEP_SERVICE,           /* finding the Bulk service */
     STEP_DEVICE_ID,         /* reading DeviceID by UUID */
-    STEP_BULK_HANDLE,       /* reading BulkData by UUID, for its handle */
-    STEP_BULK_DATA,         /* long read of BulkData */
+    STEP_READ_HANDLE,       /* reading the current long_reads[] characteristic by UUID, for its handle */
+    STEP_READ_DATA,         /* long read of it */
 };
 
 static tmosTaskID station_task;
@@ -40,15 +40,19 @@ static uint8_t peer_addr_type;
 static int8_t peer_rssi;
 static uint16_t conn_handle = GAP_CONNHANDLE_INIT;
 static enum step step;
-static uint16_t service_start, service_end, bulk_handle;
+static uint16_t service_start, service_end;
 static bool device_id_read;
 static uint8_t bulk[IRONOS_BULK_SIZE];
-static uint16_t bulk_len;
-static uint8_t bulk_reads;                  /* read blob responses of the long read */
+static uint8_t tel[TS1C_TEL_SIZE];
+static unsigned read_index;                 /* the long_reads[] entry being read */
+static uint16_t read_handle;                /* its handle, 0 = not found */
+static uint16_t read_len;                   /* bytes of it received */
+static uint8_t read_count;                  /* read blob responses of the long read */
 
 static const uint8_t bulk_service_uuid[ATT_UUID_SIZE] = IRONOS_BULK_UUID(IRONOS_BULK_SERVICE);
 static const uint8_t bulk_data_uuid[ATT_UUID_SIZE] = IRONOS_BULK_UUID(IRONOS_BULK_DATA);
 static const uint8_t device_id_uuid[ATT_UUID_SIZE] = IRONOS_BULK_UUID(IRONOS_BULK_DEVICE_ID);
+static const uint8_t telemetry_uuid[ATT_UUID_SIZE] = IRONOS_BULK_UUID(IRONOS_BULK_TELEMETRY);
 
 static uint32_t get_u32(const uint8_t *p)
 {
@@ -103,7 +107,7 @@ static void read_by_uuid(const uint8_t *uuid)
     }
 }
 
-static void log_bulk(void)
+static void log_bulk(uint16_t len, uint8_t reads)
 {
     uint32_t v[IRONOS_BULK_COUNT];
 
@@ -111,7 +115,7 @@ static void log_bulk(void)
         v[i] = get_u32(&bulk[i * 4u]);
     }
     log_printf("ble: BulkData %u bytes in %u reads: tip %lu set %lu vin %lu handle %lu pwm %lu src %lu res %lu\n",
-               (unsigned)bulk_len, (unsigned)bulk_reads, v[IRONOS_BULK_TIP_C], v[IRONOS_BULK_SETPOINT_C],
+               (unsigned)len, (unsigned)reads, v[IRONOS_BULK_TIP_C], v[IRONOS_BULK_SETPOINT_C],
                v[IRONOS_BULK_INPUT_DV], v[IRONOS_BULK_HANDLE_DC], v[IRONOS_BULK_PWM], v[IRONOS_BULK_SOURCE],
                v[IRONOS_BULK_TIP_RES_DOHM]);
     log_printf("ble:   uptime %lu x0.1 s, move %lu max %lu uv %lu hall %lu mode %lu power %lu\n",
@@ -119,10 +123,57 @@ static void log_bulk(void)
                v[IRONOS_BULK_HALL], v[IRONOS_BULK_MODE], v[IRONOS_BULK_POWER_DW]);
 }
 
+static void log_tel(uint16_t len, uint8_t reads)
+{
+    int32_t v[TS1C_TEL_COUNT];
+
+    for (unsigned i = 0; i < TS1C_TEL_COUNT; i++) {
+        v[i] = (int32_t)get_u32(&tel[i * 4u]);
+    }
+    log_printf("ble: telemetry %u bytes in %u reads: uptime %ld x0.1 s, vin %ld dock %ld vbus %ld vbat %ld mV, ibus %ld ibat %ld mA"
+               " sc_ok %ld\n", (unsigned)len, (unsigned)reads, v[TS1C_TEL_UPTIME_DS], v[TS1C_TEL_VIN_MV], v[TS1C_TEL_DOCK_MV],
+               v[TS1C_TEL_VBUS_MV], v[TS1C_TEL_VBAT_MV], v[TS1C_TEL_IBUS_MA], v[TS1C_TEL_IBAT_MA],
+               v[TS1C_TEL_SC_OK]);
+    log_printf("ble:   tip %ld handle %ld supercap %ld chip %ld x0.1 C, tip %ld uV, bc %ld, charge state %ld"
+               " vinreg %ld mV ibus_lim %ld mA\n", v[TS1C_TEL_TIP_DC], v[TS1C_TEL_HANDLE_DC],
+               v[TS1C_TEL_SUPERCAP_DC], v[TS1C_TEL_CHIP_DC], v[TS1C_TEL_TIP_UV], v[TS1C_TEL_BC_LVL],
+               v[TS1C_TEL_CHARGE_STATE], v[TS1C_TEL_VINREG_MV], v[TS1C_TEL_IBUS_LIM_MA]);
+    log_printf("ble:   heat mode %ld src %ld set %ld reg_sp %ld C, pulse %ld us duty %ld permille power %ld x0.1 W"
+               " tip_res %ld mOhm\n", v[TS1C_TEL_HEAT_MODE], v[TS1C_TEL_REG_SRC], v[TS1C_TEL_SETPOINT_C],
+               v[TS1C_TEL_REG_SP_C], v[TS1C_TEL_PULSE_US], v[TS1C_TEL_DUTY_PERMILLE], v[TS1C_TEL_POWER_DW],
+               v[TS1C_TEL_TIP_MOHM]);
+}
+
+/* The characteristics read by a long read after DeviceID, in this order; each is logged by its log() once complete. */
+static const struct long_read {
+    const uint8_t *uuid;
+    uint8_t *buf;
+    uint16_t size;
+    const char *name;
+    void (*log)(uint16_t len, uint8_t reads);
+} long_reads[] = {
+    { bulk_data_uuid, bulk, sizeof(bulk), "BulkData", log_bulk },
+    { telemetry_uuid, tel, sizeof(tel), "telemetry", log_tel },
+};
+
+/* Starts the long_reads[] entry i: its handle by UUID first; past the last entry the sequence ends. */
+static void start_read(unsigned i)
+{
+    read_index = i;
+    if (i >= sizeof(long_reads) / sizeof(long_reads[0])) {
+        step = STEP_IDLE;
+        return;
+    }
+    read_handle = 0;
+    step = STEP_READ_HANDLE;
+    read_by_uuid(long_reads[i].uuid);
+}
+
 /*
- * One step of the read sequence per response; every step ends in STEP_IDLE on an error. A read by UUID
- * delivers its data first and then one more ATT_READ_BY_TYPE_RSP without pairs that ends the procedure
- * (bleProcedureComplete); the next request goes out only after that.
+ * One step of the read sequence per response. A step that cannot go on ends in STEP_IDLE, except that a
+ * characteristic that is missing, short or failed in its long read is logged and the next long_reads[] entry
+ * follows. A read by UUID delivers its data first and then one more ATT_READ_BY_TYPE_RSP without pairs that
+ * ends the procedure (bleProcedureComplete); the next request goes out only after that.
  */
 static void gatt_message(gattMsgEvent_t *msg)
 {
@@ -169,29 +220,28 @@ static void gatt_message(gattMsgEvent_t *msg)
                 log_printf("ble: no DeviceID\n");
                 step = STEP_IDLE;
             } else {
-                step = STEP_BULK_HANDLE;
-                read_by_uuid(bulk_data_uuid);
+                start_read(0);
             }
         }
         break;
 
-    case STEP_BULK_HANDLE:
+    case STEP_READ_HANDLE:
         if (has_pairs) {
-            bulk_handle = BUILD_UINT16(msg->msg.readByTypeRsp.pDataList[0], msg->msg.readByTypeRsp.pDataList[1]);
+            read_handle = BUILD_UINT16(msg->msg.readByTypeRsp.pDataList[0], msg->msg.readByTypeRsp.pDataList[1]);
         }
         if (read_by_type_done) {
             attReadBlobReq_t req;
 
-            if (bulk_handle == 0) {
-                log_printf("ble: no BulkData\n");
-                step = STEP_IDLE;
+            if (read_handle == 0) {
+                log_printf("ble: no %s\n", long_reads[read_index].name);
+                start_read(read_index + 1u);
                 break;
             }
-            bulk_len = 0;
-            bulk_reads = 0;
-            req.handle = bulk_handle;
+            read_len = 0;
+            read_count = 0;
+            req.handle = read_handle;
             req.offset = 0;
-            step = STEP_BULK_DATA;
+            step = STEP_READ_DATA;
             if (GATT_ReadLongCharValue(conn_handle, &req, station_task) != SUCCESS) {
                 log_printf("ble: long read could not start\n");
                 step = STEP_IDLE;
@@ -199,28 +249,31 @@ static void gatt_message(gattMsgEvent_t *msg)
         }
         break;
 
-    case STEP_BULK_DATA:
+    case STEP_READ_DATA: {
+        const struct long_read *r = &long_reads[read_index];
+
         if (msg->method == ATT_READ_BLOB_RSP) {
             uint16_t n = msg->msg.readBlobRsp.len;
 
-            if (n > sizeof(bulk) - bulk_len) {
-                n = sizeof(bulk) - bulk_len;
+            if (n > r->size - read_len) {
+                n = r->size - read_len;
             }
-            tmos_memcpy(&bulk[bulk_len], msg->msg.readBlobRsp.pValue, n);
-            bulk_len += n;
+            tmos_memcpy(&r->buf[read_len], msg->msg.readBlobRsp.pValue, n);
+            read_len += n;
             if (msg->msg.readBlobRsp.len != 0) {
-                bulk_reads++;
+                read_count++;
             }
         }
         if (error || (msg->method == ATT_READ_BLOB_RSP && msg->hdr.status != SUCCESS)) {
-            if (bulk_len == sizeof(bulk)) {
-                log_bulk();
+            if (read_len == r->size) {
+                r->log(read_len, read_count);
             } else {
-                log_printf("ble: BulkData short: %u bytes\n", (unsigned)bulk_len);
+                log_printf("ble: %s short: %u bytes\n", r->name, (unsigned)read_len);
             }
-            step = STEP_IDLE;
+            start_read(read_index + 1u);
         }
         break;
+    }
 
     default:
         break;
@@ -267,7 +320,7 @@ static void central_event(gapRoleEvent_t *event)
         searching_logged = false;
         log_printf("ble: connected, handle %u, interval %u x1.25 ms\n", (unsigned)conn_handle,
                    (unsigned)event->linkCmpl.connInterval);
-        service_start = service_end = bulk_handle = 0;
+        service_start = service_end = 0;
         device_id_read = false;
         step = STEP_SERVICE;
         if (GATT_DiscPrimaryServiceByUUID(conn_handle, (uint8_t *)bulk_service_uuid, ATT_UUID_SIZE,

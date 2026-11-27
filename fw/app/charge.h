@@ -8,8 +8,8 @@
  * CTRL0 0x14, without EN_OTG; the converter runs the other way (EN_OTG, 12 V out of VBUS) only when heat.c asks for it with
  * charge_otg(), with the input switch PB4 off. While the input runs the heater node is the USB input itself
  * (~4.4-4.9 V), which heat.c's reg mode uses to hold a low setpoint (charge_input_on()); the two directions exclude
- * each other and a change takes 1-2 s. The heater pins are not touched here. The station builds
- * none of it.
+ * each other and a change takes 1-2 s. The heater pins are not touched here. The state, VINREG and the
+ * IBUS limit are also read out for the telemetry characteristic (ble_iron.c). The station builds none of it.
  */
 
 #ifndef CHARGE_H
@@ -55,6 +55,15 @@ bool charge_input_can_start(void);
 
 /* The state for the sense log line: "off", "on", "eoc", "hot", "fail" or "otg". */
 const char *charge_state(void);
+
+/* The same state as a code: 0 off, 1 on, 2 eoc, 3 hot, 4 fail, 5 otg. */
+uint8_t charge_state_code(void);
+
+/* The VINREG set now, mV; 0 unless the state is on or eoc. */
+uint32_t charge_vinreg_mv(void);
+
+/* The IBUS limit set now, mA; 0 unless the state is on or eoc. */
+uint32_t charge_ibus_lim_ma(void);
 
 #endif
 

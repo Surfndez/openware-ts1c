@@ -116,7 +116,6 @@ static struct sense values;
 
 static struct adc_value vin, dock, cj, tc, ntc2;
 static uint16_t chip_raw;
-static int32_t chip_dc;
 static bool pb0_high;
 static bool tip_held;               /* heat.c feeds the tip values, adc_step leaves PA15 alone */
 static int32_t tip_zero_dc;         /* the cold-junction zero from heat.c, added to every tip reading */
@@ -244,7 +243,7 @@ static void chip_temp_measure(void)
     chip_raw = adc_average(AIN_CHIP_TEMP, RB_ADC_POWER_ON | (uint8_t)(PGA_0DB << 4));
     R8_TEM_SENSOR = sensor;
     uv = chip_raw * TS_VREF_UV_8 / 256;
-    chip_dc = ts_cal.valid ? ts_cal.tem0 * 10 + (uv - ts_cal.vol0_mv * 1000) * 16 / (ts_cal.k * 100) : 0;
+    values.chip_dc = ts_cal.valid ? ts_cal.tem0 * 10 + (uv - ts_cal.vol0_mv * 1000) * 16 / (ts_cal.k * 100) : 0;
 }
 
 /* temp_Compute 0x96E0: T = -3e-6 e^2 + 0.1209 e - 9.5008 + T_cj, e = count - 166; then the zero */
@@ -268,6 +267,7 @@ static void adc_step(void)
     pb0_high = (R32_PB_PIN & PIN_ISRC) != 0;
 
     values.vin_mv = vin.uv * DIVIDER / 1000;
+    values.dock_mv = dock.uv * DIVIDER / 1000;
     values.handle_dc = table_pos(cj_table, 163, count_3v3(cj.uv)) / 20 - 10;    /* 0.5 * i - 1 */
     if (!tip_held) {
         values.tip_dc = sense_tip_dc(tc.uv);
@@ -430,11 +430,11 @@ static void log_line(void)
                " ntc2 %sC(%u:%u) chip %sC(%u)"
                " | sc %s vbus %ldmV vbat %ldmV ibus %ldmA ibat %ldmA raw %u %u %u %u ratio %02x ctrl3 %02x"
                " | acc %s %d %d %d | fusb %s cc%u bc %u vbusok %u s0 %02x | chg %s\n",
-               vin.uv * DIVIDER / 1000, vin.gain, vin.raw, dock.uv * DIVIDER / 1000, dock.gain, dock.raw,
+               values.vin_mv, vin.gain, vin.raw, values.dock_mv, dock.gain, dock.raw,
                tenths(t_cj, values.handle_dc), cj.gain, cj.raw,
                tenths(t_tc, values.tip_dc), values.tip_uv, tip_held ? 0u : tc.gain, tip_held ? 0u : tc.raw,
                (unsigned)pb0_high,
-               tenths(t_ntc2, values.ntc2_dc), ntc2.gain, ntc2.raw, tenths(t_chip, chip_dc), chip_raw,
+               tenths(t_ntc2, values.ntc2_dc), ntc2.gain, ntc2.raw, tenths(t_chip, values.chip_dc), chip_raw,
                sc_ok ? "ok" : "nack", values.sc_vbus_mv, values.sc_vbat_mv, values.sc_ibus_ma, values.sc_ibat_ma,
                sc_code[0], sc_code[1], sc_code[2], sc_code[3], sc_ratio, sc_ctrl3,
                acc_ok ? "ok" : "nack", acc[0], acc[1], acc[2],

@@ -42,6 +42,9 @@
  *     controller, closes the no-rise window and restarts the timing, and takes no new cold-junction zero. Each switch
  *     is logged. off from any of these states just stops: charge_otg(false) is harmless when the converter is not
  *     in reverse mode.
+ *   - telemetry (heat_telemetry()): the mode, source, setpoint, last pulse, duty of the last full second and
+ *     estimated power (duty x V^2 / HEATER_MOHM, V of the SC8815 node) for the Bluetooth characteristic, and the
+ *     last tip resistance rtip measured.
  *   - Bluetooth (step 4, heat_ble_setpoint()): SetTemperature 1..400 deg C is a setpoint for reg, as above;
  *     0 is off; a value above 400 is refused. The heat stops when the link is lost (heat_ble_link_lost()) if its
  *     last command, a start or a setpoint, came over Bluetooth; any USB request but pulse takes it over, and
@@ -70,13 +73,14 @@
 #define AFTER_MS        50u         /* the stock measures ~45 ms after a pulse */
 #define AFTER_N         10u         /* tip readings, one per tick, after that */
 #define OTG_VBUS_MIN_MV 10800       /* 90 % of 12 V: the node must hold at least this for a pulse and in reg */
+#define HEATER_MOHM     4190u       /* the hot heater, measured on the bench (docs/iron.md 1.7) */
 #define STR_(x)         #x
 #define STR(x)          STR_(x)
 #define TMR0_PERIOD     320u        /* 100 kHz at 32 MHz */
 #define TMR0_DUTY       160u        /* 50 % */
 
 #define REG_VBAT_MIN_MV     2600        /* the supercapacitor below this: stop */
-#define REG_MAX_DC          4000        /* 400 deg C, 0.1 deg C units: the stock's ceiling; no pulse from here */
+#define REG_MAX_DC          (HEAT_REG_MAX_C * 10)   /* 0.1 deg C units: the stock's ceiling; no pulse from here */
 #define REG_OUT_MAX         4000u       /* controller output and pulse length, 50 us units */
 #define REG_OUT_STEP_CLK    (F_SYS_HZ / 20000u)     /* one 50 us unit in TMR1 clocks */
 #define REG_AFTER_MS        45u         /* the stock: 5 ms + 4 x 10 ms after a pulse */
@@ -102,6 +106,7 @@ static bool pins_ready;
 static bool isrc_on;                /* PB0 set by this cycle's tick 7 */
 static bool on_taken;
 static int32_t on_uv;
+static uint32_t tip_mohm;           /* the last tip resistance rtip measured since the reset, mOhm; 0 = none */
 static bool otg_seen;               /* charge.c reported the reverse mode running ... */
 static uint32_t otg_since;          /* ... since this tick */
 static bool pulse_req;
@@ -112,18 +117,12 @@ static int32_t tip_after[AFTER_N];
 static bool heated;                 /* a pulse or a reg cycle ran since the reset: the tip may be warm */
 static int32_t zero_dc;             /* the cold-junction zero handed to sense.c, 0.1 deg C */
 
-/*
- * Where the reg mode's pulses come from; the TO_ states are the 1-2 s of switching, with no measurement and no pulse
- * (a pulse running when the switch to cap begins is cut).
- */
-enum reg_src { SRC_CAP, SRC_TO_USB, SRC_USB, SRC_TO_CAP };
-
 static uint32_t tick_s;             /* seconds of the last heat_tick(), for the log lines of the reg switches */
 
 /* The reg mode. */
 static struct {
     int32_t sp_dc;                  /* the user's setpoint, 0.1 deg C, whatever the source */
-    enum reg_src src;
+    enum heat_src src;
     bool on;                        /* begun: the cold-junction zero is taken, it cycles unless in a TO_ state */
     bool pulsing;
     uint32_t clk;                   /* SysTick cycles not yet counted into ms */
@@ -135,6 +134,7 @@ static struct {
     uint32_t next_ms;               /* the next measurement */
     uint32_t out;                   /* the last pulse length, 50 us units */
     uint32_t duty_us;               /* pulse time since the last log line */
+    uint32_t duty_last_us;          /* pulse time of the last full second, kept by reg_log() */
     int32_t pv_dc;                  /* the last measurement */
     int32_t sc[4];                  /* the SC8815 values of the last measurement */
     uint32_t window_ms;             /* full pulse time since the window started */
@@ -153,7 +153,7 @@ static volatile bool tmr1_done;     /* TMR1_IRQHandler: the pulse has ended */
 /* The power source reg is on or switching to. */
 static bool reg_usb_side(void)
 {
-    return reg.src == SRC_USB || reg.src == SRC_TO_USB;
+    return reg.src == HEAT_SRC_USB || reg.src == HEAT_SRC_TO_USB;
 }
 
 /* The setpoint the controller works to, 0.1 deg C: the user's, on USB at most the idle one. */
@@ -169,7 +169,7 @@ static int32_t reg_sp(void)
 /* cap -> usb: no new pulse (the caller checked that none runs), the reverse mode stopped, the input comes back. */
 static void reg_to_usb(void)
 {
-    reg.src = SRC_TO_USB;
+    reg.src = HEAT_SRC_TO_USB;
     reg.switch_ms = reg.ms;
     charge_otg(false);
     log_printf("heat: reg idle from usb at %lus: tip " TIP_FMT ", sp %ldC\n", tick_s, TIP_ARGS(reg.pv_dc),
@@ -185,7 +185,7 @@ static void reg_to_cap(const char *why)
     R8_TMR0_CTRL_MOD = RB_TMR_ALL_CLEAR;
     R8_TMR1_CTRL_MOD = RB_TMR_ALL_CLEAR;
     reg.pulsing = false;
-    reg.src = SRC_TO_CAP;
+    reg.src = HEAT_SRC_TO_CAP;
     reg.switch_ms = reg.ms;
     otg_seen = false;
     charge_otg(true);
@@ -224,7 +224,7 @@ static void reg_abort(void)
 {
     R8_TMR1_CTRL_MOD = RB_TMR_ALL_CLEAR;
     reg.on = false;
-    reg.src = SRC_CAP;
+    reg.src = HEAT_SRC_CAP;
     reg.pulsing = false;
     sense_tip_release();
 }
@@ -275,7 +275,7 @@ bool heat_usb_out(const struct usb_setup *req, const uint8_t *data, uint16_t len
 {
     (void)data;
     if (req->bRequest != REQ_HEAT || len != 0 || req->wValue > HEAT_REG
-        || (req->wValue == HEAT_REG && (req->wIndex < 1u || req->wIndex > REG_MAX_DC / 10))) {
+        || (req->wValue == HEAT_REG && (req->wIndex < 1u || req->wIndex > HEAT_REG_MAX_C))) {
         return false;
     }
     if (req->wValue == HEAT_OFF) {
@@ -300,7 +300,7 @@ bool heat_usb_out(const struct usb_setup *req, const uint8_t *data, uint16_t len
 
 bool heat_ble_setpoint(uint16_t c)
 {
-    if (c > REG_MAX_DC / 10) {
+    if (c > HEAT_REG_MAX_C) {
         return false;
     }
     if (c == 0) {
@@ -324,6 +324,21 @@ void heat_ble_link_lost(void)
 uint16_t heat_setpoint_c(void)
 {
     return reg_is_next() ? (uint16_t)(reg.sp_dc / 10) : 0u;
+}
+
+void heat_telemetry(struct heat_tel *t)
+{
+    uint32_t vbus_mv = (uint32_t)sense_values()->sc_vbus_mv;
+    bool on = reg.on;
+
+    t->mode = (uint8_t)mode;
+    t->src = on ? (uint8_t)reg.src : 0u;
+    t->reg_sp_c = on ? (uint16_t)(reg_sp() / 10) : 0u;
+    t->pulse_us = on ? reg.out * 50u : 0u;
+    t->duty_permille = on ? reg.duty_last_us / 1000u : 0u;
+    /* The heater sits on the SC8815 node; V^2 / R in mW, divided before the duty so that nothing overflows 32 bits. */
+    t->power_dw = t->duty_permille * (vbus_mv * vbus_mv / HEATER_MOHM) / 100000u;
+    t->tip_mohm = tip_mohm;
 }
 
 static void apply(void)
@@ -372,7 +387,10 @@ static void rtip_tick(uint32_t phase)
         off_uv = sense_tc_uv();
         on_taken = false;
         /* dV x 818 / 40950, reduced by 2 so that 3.3 V of dV does not overflow 32 bits */
-        log_printf("heat: rtip on %lduV off %lduV R %ldmOhm\n", on_uv, off_uv, (on_uv - off_uv) * 409 / 20475);
+        int32_t r = (on_uv - off_uv) * 409 / 20475;
+
+        tip_mohm = r > 0 ? (uint32_t)r : 0u;
+        log_printf("heat: rtip on %lduV off %lduV R %ldmOhm\n", on_uv, off_uv, r);
     }
 }
 
@@ -548,7 +566,7 @@ static void reg_measure(void)
         reg_stop("SC8815 does not answer", false);
         return;
     }
-    if (reg.src == SRC_USB) {
+    if (reg.src == HEAT_SRC_USB) {
         /* The tip cools: in hand. No pulse of this cycle, the controller's state is reset on the resume. */
         if (reg.pv_dc < reg_sp() - REG_IDLE_BAND_DC) {
             reg_to_cap("idle cooled");
@@ -568,7 +586,7 @@ static void reg_measure(void)
     if (reg.pv_dc >= REG_MAX_DC) {
         reg.out = 0;
     }
-    if (reg.src == SRC_CAP) {
+    if (reg.src == HEAT_SRC_CAP) {
         if (reg.out >= REG_OUT_MAX / 2 || reg.pv_dc < reg_sp() - REG_WORK_BAND_DC) {
             reg.work_ms = reg.ms;
         }
@@ -609,7 +627,7 @@ void heat_poll(void)
             reg.window_ms += REG_OUT_MAX / 20u;
         }
     }
-    if ((reg.src == SRC_CAP || reg.src == SRC_USB) && (int32_t)(reg.ms - reg.next_ms) >= 0) {
+    if ((reg.src == HEAT_SRC_CAP || reg.src == HEAT_SRC_USB) && (int32_t)(reg.ms - reg.next_ms) >= 0) {
         reg_measure();
     }
 }
@@ -618,7 +636,7 @@ void heat_poll(void)
  * Cycling (re)starts from the source src, at the first cycle and after each switch: the controller's state is
  * reset, the no-rise window closed, the timing restarted, the idle timer too. A switch brings no new zero.
  */
-static void reg_resume(enum reg_src src)
+static void reg_resume(enum heat_src src)
 {
     ctl.e_prev = 0;
     ctl.integral = 0;
@@ -630,6 +648,7 @@ static void reg_resume(enum reg_src src)
     reg.next_ms = 0;
     reg.out = 0;
     reg.duty_us = 0;
+    reg.duty_last_us = 0;
     reg.window_open = false;
     reg.pulsing = false;
     reg.src = src;
@@ -657,7 +676,7 @@ static void reg_begin(uint32_t s_now)
                    tip, handle);
     }
     heated = true;
-    reg_resume(SRC_CAP);
+    reg_resume(HEAT_SRC_CAP);
     reg.begin_s = s_now;
     reg.on = true;
 }
@@ -670,6 +689,7 @@ static void reg_log(uint32_t s_now)
     log_printf("heat: reg %lus src %s sp %ldC pv " TIP_FMT " out %lums duty %u%% vbus %ldmV vbat %ldmV ibat %ldmA\n",
                s_now, src_name[reg.src], reg_sp() / 10, TIP_ARGS(reg.pv_dc), reg.out / 20u,
                (unsigned)(reg.duty_us / 10000u), reg.sc[0], reg.sc[1], reg.sc[3]);
+    reg.duty_last_us = reg.duty_us;
     reg.duty_us = 0;
 }
 
@@ -688,26 +708,26 @@ static void reg_tick(uint32_t ticks, bool reading)
         return;
     }
     switch (reg.src) {
-    case SRC_CAP:
+    case HEAT_SRC_CAP:
         if (!reg.pulsing && charge_input_can_start() && reg.ms - reg.work_ms >= REG_IDLE_AFTER_MS) {
             reg_to_usb();
         }
         break;
-    case SRC_TO_USB:
+    case HEAT_SRC_TO_USB:
         if (charge_input_on()) {
-            reg_resume(SRC_USB);
+            reg_resume(HEAT_SRC_USB);
         } else if (reg.ms - reg.switch_ms >= REG_SWITCH_MAX_MS) {
             reg_to_cap("input did not come back");
         }
         break;
-    case SRC_USB:
+    case HEAT_SRC_USB:
         if (!charge_input_on()) {
             reg_to_cap("input off");
         }
         break;
-    case SRC_TO_CAP:
+    case HEAT_SRC_TO_CAP:
         if (reading) {
-            reg_resume(SRC_CAP);
+            reg_resume(HEAT_SRC_CAP);
         } else if (reg.ms - reg.switch_ms >= REG_SWITCH_MAX_MS) {
             reg_stop("reverse mode did not start", false);
             return;
