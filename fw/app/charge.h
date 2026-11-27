@@ -5,7 +5,7 @@
  * supercapacitor within 3.72-4.48 V (charge.c). From any
  * 5 V source: the input current limit follows what the source advertises on CC (FUSB302 BC_LVL 1, 2, 3
  * -> 2, 1.5, 3 A); when that changes the charge stops and starts again with the new limit. Charging writes
- * CTRL0 0x14, without EN_OTG; the converter runs the other way (EN_OTG, 6 V out of VBUS) only when heat.c asks for it with
+ * CTRL0 0x14, without EN_OTG; the converter runs the other way (EN_OTG, 12 V out of VBUS) only when heat.c asks for it with
  * charge_otg(), with the input switch PB4 off. The heater pins are not touched here. The station builds
  * none of it.
  */
@@ -28,7 +28,7 @@ void charge_init(void);
 void charge_tick(uint32_t ticks);
 
 /*
- * Reverse mode (heat.c): true asks for the SC8815 as a 6 V source on VBUS with PB4 = 0, taken up on the
+ * Reverse mode (heat.c): true asks for the SC8815 as a 12 V source on VBUS with PB4 = 0, taken up on the
  * next charge_tick(); false stops the converter (PSTOP = 1) at once if it runs in that mode, and
  * charging starts again by itself once the node is down below 5 V, unless it was hot or fail before
  * (those stay). Charging itself is not stopped.

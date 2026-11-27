@@ -57,7 +57,7 @@ help:
 	@echo "make app      build $(APP_HEX)"
 	@echo "make flash    build the app and flash it over USB through $(STATION_HOST) (STATION_HOST=user@host to change)"
 	@echo "make info     print what the board reports over USB (loader or app, image id, reset reason)"
-	@echo "make heat     iron only: MODE=off (default), rtip, otg, pulse or reg switches the heating (tip resistance, SC8815 reverse 6 V, one 100 ms heater pulse in otg, hold TEMP=1..150 deg C in reg)"
+	@echo "make heat     iron only: MODE=off (default), rtip, otg, pulse or reg switches the heating (tip resistance, SC8815 reverse 12 V, one 100 ms heater pulse in otg, hold TEMP=1..400 deg C in reg)"
 	@echo "make log      print the application log kept in the board RAM"
 	@echo "make log-follow  follow the application log over USB (Ctrl-C to stop)"
 	@echo "make fault    print the recorded fault of the application, if any"

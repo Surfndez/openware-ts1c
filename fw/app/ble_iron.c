@@ -2,8 +2,12 @@
  * The iron as an IronOS peripheral (role of Peripheral/APP/peripheral.c and Profile/gattprofile.c of
  * the WCH SDK, reworked): it advertises as Pinecil-XXXXXXXX with the Bulk service UUID in the scan
  * response, as IronOS does, and serves
- *   - Bulk: BulkData (56 bytes, long reads by offset; the measured values of sense.c), Build, DeviceID;
- *   - Settings: SetTemperature (stored only, nothing heats) and save (accepted, nothing is stored).
+ *   - Bulk: BulkData (56 bytes, long reads by offset; the measured values of sense.c and the reg setpoint of
+ *     heat.c), Build, DeviceID;
+ *   - Settings: SetTemperature (written: a setpoint for heat.c, 0 stops the heat, 1..400 deg C holds the tip
+ *     there, anything else is refused, and a lost link stops the heat whose last command came from here;
+ *     read: the reg setpoint heat.c holds now, 0 unless reg is on or pending) and save (accepted, nothing is
+ *     stored).
  * No pairing. One link at a time; advertising restarts after a disconnect.
  */
 
@@ -14,6 +18,7 @@
 #include "CH57xBLE_LIB.H"
 
 #include "ble.h"
+#include "heat.h"
 #include "ironos.h"
 #include "sense.h"
 #include "../common/log.h"
@@ -59,7 +64,7 @@ static uint8_t bulk_data[IRONOS_BULK_SIZE];
 static uint8_t build[16];                   /* "v0.0." and the image id in decimal, at most 15 bytes and a NUL */
 static uint16_t build_len;
 static uint8_t device_id[8];                /* the MAC as u64 LE, as IronOS */
-static uint8_t set_temperature[2];          /* u16 LE */
+static uint8_t set_temperature[2];          /* u16 LE, filled from heat_setpoint_c() on every read */
 static uint8_t save[2];                     /* reads as 0 */
 
 static gattAttribute_t bulk_attrs[] = {
@@ -94,9 +99,9 @@ static uint32_t positive(int32_t value)
 }
 
 /*
- * What the application knows so far, in the units of IronOS (ble_handlers.cpp): the uptime (returned)
- * and the values of sense.c; operating mode 0 and every other word 0. Word 10 carries the amplifier
- * output at PA15, not the thermocouple-referred uV of IronOS: the amplifier's gain is not known. The
+ * What the application knows so far, in the units of IronOS (ble_handlers.cpp): the uptime (returned),
+ * the values of sense.c and the reg setpoint of heat.c; operating mode 0 and every other word 0. Word 10
+ * carries the amplifier output at PA15, not the thermocouple-referred uV of IronOS: the amplifier's gain is not known. The
  * last movement is in main loop ticks, the uptime in TMOS's: the main loop does not count while
  * ble_init() waits for the crystal (COUNTFLAG keeps one wrap), so the two start within about one tick.
  */
@@ -107,6 +112,7 @@ static uint32_t bulk_data_fill(void)
 
     tmos_memset(bulk_data, 0, sizeof(bulk_data));
     put_u32(&bulk_data[IRONOS_BULK_TIP_C * 4u], positive(s->tip_dc) / 10u);
+    put_u32(&bulk_data[IRONOS_BULK_SETPOINT_C * 4u], heat_setpoint_c());
     put_u32(&bulk_data[IRONOS_BULK_INPUT_DV * 4u], positive(s->vin_mv + 50) / 100u);
     put_u32(&bulk_data[IRONOS_BULK_HANDLE_DC * 4u], positive(s->handle_dc));
     put_u32(&bulk_data[IRONOS_BULK_UPTIME_DS * 4u], uptime);
@@ -138,6 +144,10 @@ static uint8_t read_attr(uint16_t conn_handle, gattAttribute_t *attr, uint8_t *v
     } else if (src == device_id) {
         size = sizeof(device_id);
     } else if (src == set_temperature) {
+        uint16_t c = heat_setpoint_c();
+
+        set_temperature[0] = (uint8_t)c;
+        set_temperature[1] = (uint8_t)(c >> 8);
         size = sizeof(set_temperature);
     } else if (src == save) {
         size = sizeof(save);
@@ -170,9 +180,13 @@ static uint8_t write_attr(uint16_t conn_handle, gattAttribute_t *attr, uint8_t *
         return ATT_ERR_INVALID_VALUE_SIZE;
     }
     if (attr->pValue == set_temperature) {
-        set_temperature[0] = value[0];
-        set_temperature[1] = value[1];
-        log_printf("ble: SetTemperature %u, stored only\n", (unsigned)(value[0] | value[1] << 8));
+        uint16_t c = (uint16_t)(value[0] | value[1] << 8);
+
+        if (!heat_ble_setpoint(c)) {
+            log_printf("ble: SetTemperature %u refused\n", (unsigned)c);
+            return ATT_ERR_INVALID_VALUE;
+        }
+        log_printf("ble: SetTemperature %u\n", (unsigned)c);
     } else {
         log_printf("ble: save %u, nothing to store\n", (unsigned)(value[0] | value[1] << 8));
     }
@@ -195,6 +209,7 @@ static void state_changed(gapRole_States_t state, gapRoleEvent_t *event)
     case GAPROLE_WAITING:
         if (event->gap.opcode == GAP_LINK_TERMINATED_EVENT) {
             log_printf("ble: disconnected, reason 0x%02x\n", (unsigned)event->linkTerminate.reason);
+            heat_ble_link_lost();
             advertise();
         }
         if (state == GAPROLE_ADVERTISING) {

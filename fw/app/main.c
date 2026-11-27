@@ -13,7 +13,7 @@
  *
  * The iron also measures (sense.c), logs its values once a minute instead of "alive" and charges its
  * supercapacitor from USB-C (charge.c). A vendor request (heat.c) measures the tip resistance, runs the
- * SC8815 in reverse mode at 6 V and, in that mode, fires one 100 ms heater pulse or holds the tip at a setpoint.
+ * SC8815 in reverse mode at 12 V and, in that mode, fires one 100 ms heater pulse or holds the tip at a setpoint.
  */
 
 #include "../common/board.h"

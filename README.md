@@ -119,10 +119,11 @@ PineSAM and PineTool clients use, so that a phone can stand in for the station l
   device id XORed, as IronOS; the device id is the MAC) with the IronOS Bulk service UUID
   `9eae1000-9d0d-48c5-aa55-33e27f9bc533` in the scan response, and serves the Bulk service (BulkData,
   56 bytes, read by offset: tip temperature, DC input (PA5), handle temperature (the cold
-  junction), uptime, last movement, the thermocouple amplifier output in µV, everything else 0;
+  junction), the reg setpoint, uptime, last movement, the thermocouple amplifier output in µV,
+  everything else 0;
   Build `v0.0.<image id>`,
   dotted numbers like IronOS's `v2.24`, since PineSAM parses them; DeviceID) and the Settings service
-  `f6d80000-5a10-4eba-aa55-33e27f9bc533` (SetTemperature is stored and nothing else; save is
+  `f6d80000-5a10-4eba-aa55-33e27f9bc533` (SetTemperature drives heating, see below; save is
   accepted and nothing is stored). No pairing, no bonds in flash. One link at a time.
 - The station is a central. It scans for the Bulk service UUID, connects, reads DeviceID and
   BulkData once per link (a long read, three reads at the default MTU), logs them and keeps the link;
@@ -151,28 +152,33 @@ PineSAM and PineTool clients use, so that a phone can stand in for the station l
   while the ~0.6 Ohm of the lab supply path would cut the current at about 0.7 A. With a fixed 3.72 V
   the SC8815 stopped charging at ~3.6 V on the supercap; following it, a 5.0 V supply limited to 1.9 A
   charges 2.6 to 4.09 V in about 8 minutes.
-- Heating steps 1 to 3 run only when commanded over USB (`fw/app/heat.c`):
-  `make heat BOARD=iron MODE=off|rtip|otg|pulse`, `make heat BOARD=iron MODE=reg TEMP=1..150`
+- Heating (steps 1 to 4) runs only when commanded over USB or by SetTemperature over Bluetooth (`fw/app/heat.c`):
+  `make heat BOARD=iron MODE=off|rtip|otg|pulse`, `make heat BOARD=iron MODE=reg TEMP=1..400`
   (`ts1c.py --board iron heat ...`; MODE defaults to off). `rtip` measures the tip resistance once a second as the stock does: PA15 with the PB0 current
   source on and off, R = ΔV·1000/91/0.45·0.818 Ω, logged as `heat: rtip ...`. `otg` stops the charge,
-  checks that the PB4 pin reads 0 and runs the SC8815 in reverse mode, 6 V on its VBUS node with a
-  1.99 A output limit and 3.05 A out of the supercap (the stock: 12 V, 5 A, 10 A), logging
+  checks that the PB4 pin reads 0 and runs the SC8815 in reverse mode as the stock: 12 V on its VBUS
+  node, 4.99 A output limit and 9.96 A out of the supercap, logging
   `heat: otg ...` once a second. `pulse`, accepted only in `otg` and fired only when the node reads at
-  least 5.5 V right before it, drives the heater once for 100 ms: TMR0 on PA3 at 100 kHz, 50 %, as the
+  least 10.8 V right before it, drives the heater once for 100 ms: TMR0 on PA3 at 100 kHz, 50 %, as the
   stock; `heat: pulse ...` logs the tip and the SC8815 before it, the SC8815 during it (min/avg/max)
   and the tip 50 ms and 0.1-1.0 s after it; the main loop waits ~150 ms for it. `reg TEMP` runs the
-  reverse mode as `otg` and, a second after it starts, holds the tip at TEMP °C (at most 150) with the
-  stock's controller (heat_Controller 0xD670): a pulse of 0-200 ms on PA3 as in `pulse`, ended by the
-  TMR1 interrupt, then the tip measured 45 ms after it; no pulse while the tip reads 150 °C or more.
-  It stops on its own, with a `heat: reg stop` line, when the SC8815 does not answer, the supercap
-  reads below 2.6 V, the node below 5.5 V, or 2 s of full 200 ms pulses warm the tip by less than
+  reverse mode as `otg` and, a second after it starts, holds the tip at TEMP °C (at most 400, the
+  stock's ceiling) with the stock's controller (heat_Controller 0xD670): a pulse of 0-200 ms on PA3 as
+  in `pulse`, ended by the TMR1 interrupt, then the tip measured 45 ms after it; no pulse while the tip
+  reads 400 °C or more. A new TEMP while `reg` runs changes the setpoint in place, without restarting
+  the reverse mode. It stops on its own, with a `heat: reg stop` line, when the SC8815 does not answer, the supercap
+  reads below 2.6 V, the node below 10.8 V, or 2 s of full 200 ms pulses warm the tip by less than
   5 °C. Its first cycle after a reset with nothing heated before sets the thermocouple's zero: if the
   tip reads within 12 °C of the handle, every tip reading is shifted to the handle's temperature until
   the next reset. `heat: reg ...` logs setpoint, tip, pulse, duty and the SC8815 once a second.
   `off` stops TMR0, TMR1, the reverse mode (PSTOP = 1) and the current source (PB0 = 0) in the USB
   request handler itself.
+  Over Bluetooth (PineTool, PineSAM) SetTemperature 1..400 starts `reg` at that setpoint or changes it
+  in place, 0 is `off`, a larger value is refused with an ATT error; when the link is lost the heat
+  stops if its last command (a start or a setpoint) came over Bluetooth, not after a USB command.
+  Reading SetTemperature gives the setpoint held now, 0 unless `reg` runs.
   Charging is not stopped by `off`; after the reverse mode it starts again once the node reads below
-  5 V, so that PB4 never puts 6 V onto the USB input.
+  5 V, so that PB4 never puts 12 V onto the USB input.
   The first `rtip`, `otg` or `reg` makes PA3, PA6, PB1 and PB0 outputs at 0, the stock's idle heater state;
   until then they are left as the reset leaves them.
 

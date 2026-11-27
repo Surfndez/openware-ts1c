@@ -15,8 +15,8 @@
  *   - hot: stopped by the NTC; back to off below 40 deg C, the pair ntc2_OvertempCheck 0xCF34 meant
  *     (docs/iron.md 1.5).
  *   - otg: asked for by charge_otg(true), from any state: the charge stopped as above, the PB4 pin must
- *     read 0, then with PSTOP = 1 otg_table is written and read back, PSTOP = 0: 6 V out of VBUS, limits
- *     for one heater pulse. Nothing else is checked while it runs. charge_otg(false) sets PSTOP = 1, then CTRL0 is
+ *     read 0, then with PSTOP = 1 otg_table is written and read back, PSTOP = 0: 12 V out of VBUS, the stock's
+ *     limits (5 A out of the node, 10 A out of the supercapacitor). Nothing else is checked while it runs. charge_otg(false) sets PSTOP = 1, then CTRL0 is
  *     written to 0x04 (EN_OTG 0) and the state before otg comes back (hot and fail stay what they were).
  *     The charge starts again through its usual setup (CTRL0 0x14 among it), but only once a reading taken after the stop shows the
  *     node below NODE_DRAINED_MV.
@@ -84,19 +84,18 @@ static const struct reg_value setup_table[] = {
 #define SETUP_STEPS     (sizeof(setup_table) / sizeof(setup_table[0]))
 
 /*
- * The reverse mode of the stock: 6 V out of VBUS from the supercapacitor (sc_Init 0xEC98 and
- * sc_SetMode 0xED0C mode 0, sc_SetVbusRef_Int 0xEACC). The limits fit one heater pulse into a 4.1 Ohm
- * tip (~1.46 A out of the node, ~2.4 A out of the supercapacitor) instead of the stock's 10 A and 5 A.
- * The block 0x00..0x0C is written in this order and read back.
+ * The reverse mode of the stock: 12 V out of VBUS from the supercapacitor (sc_Init 0xEC98 and
+ * sc_SetMode 0xED0C mode 0, sc_SetVbusRef_Int 0xEACC), with the stock's limits: 5 A out of the node and
+ * 10 A out of the supercapacitor. The block 0x00..0x0C is written in this order and read back.
  */
 static const struct reg_value otg_table[] = {
     { SC_VBAT_SET, 0x00 },      /* as for charging (sc_Init) */
     { SC_CTRL3, 0x23 },         /* as for charging: AD_START, EOC at 1/10, PFM */
-    { SC_RATIO, 0x2B },         /* as 0x2A with VBUS 5x: sc_SetVbusRef_Int sets RATIO bit 0 for V <= 10.24 V */
+    { SC_RATIO, 0x2A },         /* IBAT 6x, IBUS 3x, VBAT_MON 5x, VBUS 12.5x: sc_SetVbusRef_Int sets RATIO bit 0 only for V <= 10.24 V */
     { SC_CTRL1, 0x45 },         /* as for charging */
-    { SC_IBAT_LIM, 25 },        /* 3.05 A out of the supercapacitor, as for charging; the stock 10 A */
-    { SC_IBUS_LIM, 84 },        /* 1.99 A: (84 + 1) / 256 x 3 x 10 mV / 5 mOhm, the output limit; the stock 5 A */
-    { SC_VBUSREF_I1, 0x95 },    /* 6.0 V as 0xEACC: n = 6 / 5 / 0.002 = 600, VBUSREF_I_SET = (n - 1) >> 2 */
+    { SC_IBAT_LIM, 84 },        /* 9.96 A out of the supercapacitor: (84 + 1) / 256 x 6 x 10 mV / 2 mOhm, the stock's 10 A */
+    { SC_IBUS_LIM, 212 },       /* 4.99 A out of the node: (212 + 1) / 256 x 3 x 10 mV / 5 mOhm, the stock's 5 A */
+    { SC_VBUSREF_I1, 0x77 },    /* 12.0 V as 0xEACC: n = 12 / 12.5 / 0.002 = 480, VBUSREF_I_SET = (n - 1) >> 2 */
     { SC_VBUSREF_I2, 0xC0 },    /* VBUSREF_I_SET2 = ((n - 1) & 3) << 6 */
     { SC_CTRL0, 0x84 },         /* EN_OTG 1 (sc_SetMode mode 0), VINREG 100x, 300 kHz, dead time 20 ns */
 };
@@ -111,7 +110,7 @@ static const struct reg_value otg_table[] = {
 #define NTC_OPEN_DC     0
 
 /*
- * PB4 = 1 puts the node onto the USB-C VBUS: with the 6 V of the reverse mode still on it, the node's
+ * PB4 = 1 puts the node onto the USB-C VBUS: with the 12 V of the reverse mode still on it, the node's
  * capacitors would discharge into the USB source. With PB4 = 0 and the converter stopped the node sits
  * at 4.40-4.48 V (docs/iron.md 1.3), so below this it has come down.
  */
@@ -282,7 +281,7 @@ static void otg_start(const struct sense *s, uint32_t s_now)
     R32_PB_CLR = PIN_PSTOP;
     state = OTG;
     eoc = false;
-    log_printf("charge: otg on at %lus, VBUS 6.0V IBUS_LIM %u (%lumA) IBAT_LIM %u (%lumA);", s_now,
+    log_printf("charge: otg on at %lus, VBUS 12.0V IBUS_LIM %u (%lumA) IBAT_LIM %u (%lumA);", s_now,
                regs[SC_IBUS_LIM], ibus_lim_ma(regs[SC_IBUS_LIM]), regs[SC_IBAT_LIM],
                ibat_lim_ma(regs[SC_IBAT_LIM]));
     log_regs();

@@ -1,30 +1,35 @@
 /*
- * Steps 1 to 3 of heating, see heat.h. PA3, PA6 and PB1 are held at 0; only a pulse request in otg and the
+ * Steps 1 to 4 of heating, see heat.h. PA3, PA6 and PB1 are held at 0; only a pulse request in otg and the
  * reg mode drive PA3, from TMR0.
  *   - off: the reverse mode stopped (PSTOP = 1 through charge_otg(false), if it runs) and PB0 = 0,
- *     written by the USB handler itself; charging goes on as usual.
+ *     written by the USB handler or the Bluetooth callback itself; charging goes on as usual.
  *   - rtip: once a second the current source PB0 is switched on (tick 7), PA15 measured with it on
  *     (tick 8), PB0 off and PA15 measured again (tick 9); the tip resistance is the difference, as the
  *     stock's tip_MeasureStep 0x9774 computes it: R = dV x 1000 / 91 / 0.45 x 0.818 Ohm. sense.c's own
  *     ADC step is tick 1, so it never sees PB0 high.
- *   - otg: the SC8815 as a 6 V source (charge.c), its values logged once a second from the first full
+ *   - otg: the SC8815 as a 12 V source (charge.c), its values logged once a second from the first full
  *     second after it started, so that the first line already holds a reading taken in reverse mode.
- *   - pulse (a request in otg, not a mode): one 100 ms heater pulse out of the 6 V node, PA3 driven by TMR0 at
+ *   - pulse (a request in otg, not a mode): one 100 ms heater pulse out of the 12 V node, PA3 driven by TMR0 at
  *     100 kHz, 50 %, as the stock's heat_TMR0_On50 0x585C (timers_Init 0xFDC0, TMR0_PWMInit 0xFD08); PB1
- *     and PA6 stay 0. The node must read at least PULSE_VBUS_MV right before it. The tip, the SC8815
+ *     and PA6 stay 0. The node must read at least OTG_VBUS_MIN_MV right before it. The tip, the SC8815
  *     voltages and currents are read before, during and after it; the main loop waits for the pulse and
  *     the 50 ms after it, and the tip is then read 0.1 .. 1.0 s after the pulse.
- *   - reg (heat reg TEMP, 1..150 deg C): the SC8815 as in otg; once a reading taken in reverse mode exists,
+ *   - reg (heat reg TEMP, or SetTemperature over Bluetooth, 1..400 deg C): the SC8815 as in otg; once a reading taken in reverse mode exists,
  *     heat_poll() cycles without blocking: tip and SC8815 are measured, the stock's controller (heat_Controller
  *     0xD670, all in 0.1 deg C) gives a pulse length in 50 us units, 0..4000, the pulse is PA3 driven by TMR0 as
  *     in a pulse request, and the next measurement comes 45 ms after the pulse (70 ms after a measurement
  *     with no pulse). TMR1 ends every pulse in its interrupt, so it ends even if the main loop stalls. The
- *     mode stops (off) on: no SC8815 answer, VBAT < 2600 mV, VBUS < 5500 mV, no 5 deg C rise in 2 s of full
- *     pulses. No pulse starts while the tip reads 150 deg C or more; the tip can overshoot past it after the
+ *     mode stops (off) on: no SC8815 answer, VBAT < 2600 mV, VBUS < OTG_VBUS_MIN_MV, no 5 deg C rise in 2 s of full
+ *     pulses. No pulse starts while the tip reads 400 deg C or more; the tip can overshoot past it after the
  *     last pulse. Before the first cycle after the reset the thermocouple's zero is moved to the cold
  *     junction, as IronOS does: if nothing heated since the reset and the tip reads within 12 deg C of the
  *     handle, every tip reading of sense.c is shifted by the difference until the next reset. While it runs
- *     the tip values of sense.c are the ones measured here.
+ *     the tip values of sense.c are the ones measured here. A setpoint for reg while reg is already the mode (or
+ *     pending) changes only the setpoint, in place: no restart of the reverse mode, the controller keeps its state.
+ *   - Bluetooth (step 4, heat_ble_setpoint()): SetTemperature 1..400 deg C is a setpoint for reg, as above;
+ *     0 is off; a value above 400 is refused. The heat stops when the link is lost (heat_ble_link_lost()) if its
+ *     last command, a start or a setpoint, came over Bluetooth; any USB request but pulse takes it over, and
+ *     then the link loss does not stop it.
  * A new mode turns the previous one off first and is applied on the next tick.
  */
 
@@ -48,12 +53,14 @@
 #define PULSE_MS        100u
 #define AFTER_MS        50u         /* the stock measures ~45 ms after a pulse */
 #define AFTER_N         10u         /* tip readings, one per tick, after that */
-#define PULSE_VBUS_MV   5500        /* the node must hold at least this for a pulse */
+#define OTG_VBUS_MIN_MV 10800       /* 90 % of 12 V: the node must hold at least this for a pulse and in reg */
+#define STR_(x)         #x
+#define STR(x)          STR_(x)
 #define TMR0_PERIOD     320u        /* 100 kHz at 32 MHz */
 #define TMR0_DUTY       160u        /* 50 % */
 
 #define REG_VBAT_MIN_MV     2600        /* the supercapacitor below this: stop */
-#define REG_MAX_DC          1500        /* 150 deg C, 0.1 deg C units: no pulse from here */
+#define REG_MAX_DC          4000        /* 400 deg C, 0.1 deg C units: the stock's ceiling; no pulse from here */
 #define REG_OUT_MAX         4000u       /* controller output and pulse length, 50 us units */
 #define REG_OUT_STEP_CLK    (F_SYS_HZ / 20000u)     /* one 50 us unit in TMR1 clocks */
 #define REG_AFTER_MS        45u         /* the stock: 5 ms + 4 x 10 ms after a pulse */
@@ -69,6 +76,7 @@ enum mode { MODE_OFF = HEAT_OFF, MODE_RTIP = HEAT_RTIP, MODE_OTG = HEAT_OTG, MOD
 static enum mode mode;
 static enum mode requested;
 static bool pending;
+static bool ble_owns;               /* the heat was started by Bluetooth: its link loss stops it */
 static bool pins_ready;
 static bool isrc_on;                /* PB0 set by this cycle's tick 7 */
 static bool on_taken;
@@ -156,6 +164,28 @@ static void heat_off(void)
     otg_seen = false;
     mode = MODE_OFF;
     pending = false;
+    ble_owns = false;
+}
+
+/* reg is the mode after the pending request, if there is one. */
+static bool reg_is_next(void)
+{
+    return (pending ? requested : mode) == MODE_REG;
+}
+
+/*
+ * A reg setpoint, deg C. While reg is already the mode (or pending) only the setpoint changes: the stock reads it
+ * every cycle, so the reverse mode and the controller are left alone. Otherwise reg is requested.
+ */
+static void reg_setpoint(uint16_t c)
+{
+    reg.sp_dc = (int32_t)c * 10;
+    if (reg_is_next()) {
+        log_printf("heat: reg sp %ldC\n", reg.sp_dc / 10);
+        return;
+    }
+    requested = MODE_REG;
+    pending = true;
 }
 
 bool heat_usb_out(const struct usb_setup *req, const uint8_t *data, uint16_t len)
@@ -174,13 +204,43 @@ bool heat_usb_out(const struct usb_setup *req, const uint8_t *data, uint16_t len
         }
         pulse_req = true;
     } else {
-        requested = (enum mode)req->wValue;
         if (req->wValue == HEAT_REG) {
-            reg.sp_dc = (int32_t)req->wIndex * 10;
+            reg_setpoint(req->wIndex);
+        } else {
+            requested = (enum mode)req->wValue;
+            pending = true;
         }
-        pending = true;
+        ble_owns = false;
     }
     return true;
+}
+
+bool heat_ble_setpoint(uint16_t c)
+{
+    if (c > REG_MAX_DC / 10) {
+        return false;
+    }
+    if (c == 0) {
+        heat_off();
+        log_printf("heat: mode off (ble)\n");
+        return true;
+    }
+    reg_setpoint(c);
+    ble_owns = true;
+    return true;
+}
+
+void heat_ble_link_lost(void)
+{
+    if (ble_owns && (mode != MODE_OFF || pending)) {
+        heat_off();
+        log_printf("heat: off, Bluetooth link lost\n");
+    }
+}
+
+uint16_t heat_setpoint_c(void)
+{
+    return reg_is_next() ? (uint16_t)(reg.sp_dc / 10) : 0u;
 }
 
 static void apply(void)
@@ -270,9 +330,9 @@ static void pulse(uint32_t s_now)
         before[i] = lo[i] = hi[i] = sum[i] = 0;
     }
     /* The node checked on a reading taken now, not on the last 1 Hz one. */
-    if (!sense_sc_sample(before) || before[0] < PULSE_VBUS_MV) {
+    if (!sense_sc_sample(before) || before[0] < OTG_VBUS_MIN_MV) {
         log_printf("heat: pulse refused at %lus: vbus %ldmV right before it, needs %dmV (0: SC8815 NACK)\n",
-                   s_now, before[0], PULSE_VBUS_MV);
+                   s_now, before[0], OTG_VBUS_MIN_MV);
         return;
     }
     heated = true;
@@ -406,11 +466,11 @@ static void reg_measure(void)
         return;
     }
     if (reg.sc[1] < REG_VBAT_MIN_MV) {
-        reg_stop("VBAT below 2600 mV", true);
+        reg_stop("VBAT below " STR(REG_VBAT_MIN_MV) " mV", true);
         return;
     }
-    if (reg.sc[0] < PULSE_VBUS_MV) {
-        reg_stop("VBUS below 5500 mV", true);
+    if (reg.sc[0] < OTG_VBUS_MIN_MV) {
+        reg_stop("VBUS below " STR(OTG_VBUS_MIN_MV) " mV", true);
         return;
     }
     reg.out = reg_controller(reg.sp_dc, reg.pv_dc);
@@ -528,7 +588,7 @@ void heat_tick(uint32_t ticks)
     } else {
         otg_seen = false;
     }
-    /* 10 ticks after the start hold an SC8815 reading (tick 2) taken in reverse mode, with its RATIO */
+    /* 10 ticks after the start hold an SC8815 reading (tick 2) taken in reverse mode, the node already at 12 V */
     reading = otg_seen && ticks - otg_since >= 10u;
     if (mode == MODE_REG) {
         if (reading && !reg.on) {
