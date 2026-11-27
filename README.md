@@ -90,7 +90,7 @@ Needs `arm-none-eabi-gcc` (`/opt/homebrew/bin`) and Python 3.
   `vendor/miniware/dump/`, and decodes the configuration word at 0x40010.
 
 On the host `tools/ts1c.py` also does `read ADDR LEN [-o FILE]`, `reset [--loader]` and, on the iron,
-`heat off|rtip|otg` (heating step 1 below).
+`heat off|rtip|otg|pulse` (heating steps 1 and 2 below).
 
 ### Debugging
 
@@ -146,15 +146,19 @@ PineSAM and PineTool clients use, so that a phone can stand in for the station l
   judged by IBUS (CTRL1 0x45, not 0xC5): a 5 V source gives the supercap less than 1/10 of
   IBAT_LIM, and by IBAT the SC8815 reports the end at once. On the bench port VINREG (4.5 V)
   holds the input at IBUS 0.2-0.28 A.
-- Heating step 1 heats nothing and runs only when commanded over USB (`fw/app/heat.c`):
-  `make heat BOARD=iron MODE=off|rtip|otg` (`ts1c.py --board iron heat ...`; MODE defaults to off).
-  `rtip` measures the tip resistance once a second as the stock does: PA15 with the PB0 current source
-  on and off, R = ΔV·1000/91/0.45·0.818 Ω, logged as `heat: rtip ...`. `otg` stops the charge, checks
-  that the PB4 pin reads 0 and runs the SC8815 in reverse mode, 6 V on its VBUS node with a 0.49 A
-  output limit and 1.05 A out of the supercap (the stock: 12 V, 5 A, 10 A), logging `heat: otg ...`
-  once a second; `off` stops the reverse mode (PSTOP = 1) and the current source (PB0 = 0) in the USB
-  request handler itself. Charging is not stopped by `off`; after the reverse mode it starts again once
-  the node reads below 5 V, so that PB4 never puts 6 V onto the USB input.
+- Heating steps 1 and 2 run only when commanded over USB (`fw/app/heat.c`):
+  `make heat BOARD=iron MODE=off|rtip|otg|pulse` (`ts1c.py --board iron heat ...`; MODE defaults to
+  off). `rtip` measures the tip resistance once a second as the stock does: PA15 with the PB0 current
+  source on and off, R = ΔV·1000/91/0.45·0.818 Ω, logged as `heat: rtip ...`. `otg` stops the charge,
+  checks that the PB4 pin reads 0 and runs the SC8815 in reverse mode, 6 V on its VBUS node with a
+  1.99 A output limit and 3.05 A out of the supercap (the stock: 12 V, 5 A, 10 A), logging
+  `heat: otg ...` once a second. `pulse`, accepted only in `otg` and fired only when the node reads at
+  least 5.5 V right before it, drives the heater once for 100 ms: TMR0 on PA3 at 100 kHz, 50 %, as the
+  stock; `heat: pulse ...` logs the tip and the SC8815 before it, the SC8815 during it (min/avg/max)
+  and the tip 50 ms and 0.1-1.0 s after it; the main loop waits ~150 ms for it. `off` stops TMR0, the
+  reverse mode (PSTOP = 1) and the current source (PB0 = 0) in the USB request handler itself.
+  Charging is not stopped by `off`; after the reverse mode it starts again once the node reads below
+  5 V, so that PB4 never puts 6 V onto the USB input.
   The first `rtip` or `otg` makes PA3, PA6, PB1 and PB0 outputs at 0, the stock's idle heater state;
   until then they are left as the reset leaves them.
 

@@ -38,6 +38,16 @@ static inline void power_poll(uint32_t now_ms)
 }
 #endif
 
+/* SysTick cycles since *last (a SYST_CVR value); polls must come closer together than one SysTick period. */
+static inline uint32_t systick_elapsed(uint32_t *last)
+{
+    uint32_t now = SYST_CVR;
+    uint32_t delta = *last >= now ? *last - now : *last + SYST_RVR + 1u - now;
+
+    *last = now;
+    return delta;
+}
+
 /* Crude busy wait, never shorter than requested at any clock up to 32 MHz. */
 void spin_ms(uint32_t ms);
 

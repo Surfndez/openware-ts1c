@@ -8,6 +8,7 @@
 #ifndef SENSE_H
 #define SENSE_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 /* The values BulkData carries (ble_iron.c), then those charge.c works from. */
@@ -42,6 +43,12 @@ void sense_init(void);
 void sense_tick(uint32_t ticks);
 
 const struct sense *sense_values(void);
+
+/*
+ * The SC8815 ADC block read now, converted with the RATIO last read by the once-a-second step:
+ * out[] = VBUS mV, VBAT mV, IBUS mA, IBAT mA. False if it does not answer. The values above are left alone.
+ */
+bool sense_sc_sample(int32_t out[4]);
 
 /* PA15 (the thermocouple amplifier's output) measured now, uV; the values above are left alone. */
 int32_t sense_tc_uv(void);

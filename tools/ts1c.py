@@ -6,7 +6,7 @@
   ts1c.py info                       what the board reports
   ts1c.py read ADDR LEN [-o FILE]    read memory (hex dump, or a file)
   ts1c.py reset [--loader]           reset; --loader stays in the loader
-  ts1c.py heat {off,rtip,otg}        iron app: heating step 1 off, tip resistance, SC8815 reverse 6 V
+  ts1c.py heat {off,rtip,otg,pulse}  iron app: heating off, tip resistance, SC8815 reverse 6 V, one 100 ms heater pulse (in otg only)
   ts1c.py flash FILE.hex             flash the application, restart it, check it runs
   ts1c.py log [-f]                   print the application log; -f keeps following it
   ts1c.py fault [--clear]            print the recorded fault; --clear forgets it
@@ -37,7 +37,7 @@ REQ_WRITE = 0x03
 REQ_POKE = 0x04
 REQ_RESET = 0x06
 REQ_HEAT = 0x07
-HEAT_MODES = {"off": 0, "rtip": 1, "otg": 2}
+HEAT_MODES = {"off": 0, "rtip": 1, "otg": 2, "pulse": 3}
 BMREQ_VENDOR_IN = 0xC0
 BMREQ_VENDOR_OUT = 0x40
 CHUNK = 64

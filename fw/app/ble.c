@@ -60,16 +60,6 @@ static inline void safe_write32(volatile uint32_t *reg, uint32_t value)
     R8_SAFE_ACCESS_SIG = SAFE_ACCESS_SIG0;
 }
 
-/* SysTick cycles since *last (a SYST_CVR value); polls must come closer together than one SysTick period. */
-static uint32_t systick_elapsed(uint32_t *last)
-{
-    uint32_t now = SYST_CVR;
-    uint32_t delta = *last >= now ? *last - now : *last + SYST_RVR + 1u - now;
-
-    *last = now;
-    return delta;
-}
-
 /*
  * HAL_TimeInit of the SDK, crystal branch: power the 32768 Hz crystal (PA10/PA11) and the internal RC,
  * clock the RTC from the crystal, as the stock firmware does (R8_CK32K_CONFIG |= 7). RTC_InitTime there

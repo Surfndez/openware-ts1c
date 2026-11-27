@@ -11,8 +11,8 @@
  * them. Everything is polled from the main loop but the BLE link layer interrupt.
  *
  * The iron also measures (sense.c), logs its values once a minute instead of "alive" and charges its
- * supercapacitor from USB-C (charge.c). A vendor request switches it to heating step 1 (heat.c), which
- * heats nothing.
+ * supercapacitor from USB-C (charge.c). A vendor request (heat.c) measures the tip resistance, runs the
+ * SC8815 in reverse mode at 6 V and, in that mode, fires one 100 ms heater pulse.
  */
 
 #include "../common/board.h"

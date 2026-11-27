@@ -280,14 +280,29 @@ static void adc_step(void)
 }
 
 /*
+ * The four 10-bit codes of the block 0x0D..0x14 (VBUS, VBAT, IBUS, IBAT) and their values as sc_ReadADC
+ * 0xEDC0 converts them with RATIO: mV, mV, mA, mA. Shunts from the stock formulas: RS1 = 5 mOhm, RS2 = 2 mOhm.
+ */
+static void sc_convert(const uint8_t adc[8], uint8_t ratio, uint16_t code[4], int32_t out[4])
+{
+    for (unsigned i = 0; i < 4; i++) {
+        code[i] = (uint16_t)(adc[2 * i] * 4u + (adc[2 * i + 1u] >> 6) + 1u);
+    }
+    out[0] = code[0] * ((ratio & 0x01u) ? 10 : 25);                 /* x 5 or 12.5, x 2 mV */
+    out[1] = code[1] * ((ratio & 0x02u) ? 10 : 25);
+    out[2] = code[2] * ((ratio & 0x0Cu) == 0x08u ? 3 : 6) * 10 / 3; /* x 2/1200 x ratio x 10/5 A */
+    out[3] = code[3] * ((ratio & 0x10u) ? 12 : 6) * 25 / 3;         /* x 2/1200 x ratio x 10/2 A */
+}
+
+/*
  * The SC8815's ADC, the converter stopped or charging: AD_START is set again whenever CTRL3 reads it
  * clear; then the codes as sc_ReadADC 0xEDC0 reads and converts them, with RATIO as it reads on every
- * step: the reset value 0x38 (VBAT_MON 12.5x, IBAT 12x) until charge.c writes 0x2A (5x, 6x). Shunts
- * from the stock formulas: RS1 = 5 mOhm, RS2 = 2 mOhm.
+ * step: the reset value 0x38 (VBAT_MON 12.5x, IBAT 12x) until charge.c writes 0x2A (5x, 6x).
  */
 static void sc8815_step(void)
 {
     uint8_t adc[8];
+    int32_t v[4];
     bool started = false;
 
     sc_ok = i2c_read(&i2c_charger, SC8815_ADDR, SC_CTRL3, &sc_ctrl3, 1);
@@ -312,13 +327,23 @@ static void sc8815_step(void)
     if (!sc_ok) {
         return;
     }
-    for (unsigned i = 0; i < 4; i++) {
-        sc_code[i] = (uint16_t)(adc[2 * i] * 4u + (adc[2 * i + 1u] >> 6) + 1u);
+    sc_convert(adc, sc_ratio, sc_code, v);
+    values.sc_vbus_mv = v[0];
+    values.sc_vbat_mv = v[1];
+    values.sc_ibus_ma = v[2];
+    values.sc_ibat_ma = v[3];
+}
+
+bool sense_sc_sample(int32_t out[4])
+{
+    uint8_t adc[8];
+    uint16_t code[4];
+
+    if (!i2c_read(&i2c_charger, SC8815_ADDR, SC_ADC_FIRST, adc, sizeof(adc))) {
+        return false;
     }
-    values.sc_vbus_mv = sc_code[0] * ((sc_ratio & 0x01u) ? 10 : 25);              /* x 5 or 12.5, x 2 mV */
-    values.sc_vbat_mv = sc_code[1] * ((sc_ratio & 0x02u) ? 10 : 25);
-    values.sc_ibus_ma = sc_code[2] * ((sc_ratio & 0x0Cu) == 0x08u ? 3 : 6) * 10 / 3;  /* x 2/1200 x ratio x 10/5 A */
-    values.sc_ibat_ma = sc_code[3] * ((sc_ratio & 0x10u) ? 12 : 6) * 25 / 3;         /* x 2/1200 x ratio x 10/2 A */
+    sc_convert(adc, sc_ratio, code, out);
+    return true;
 }
 
 /* fusb_PollCC 0x6204: measure CC1, then CC2 if CC1 shows no Rp (BC_LVL 0). */
