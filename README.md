@@ -44,9 +44,14 @@ application again.
 
 On the iron the loader and the application hold the power (PA9). The loader releases it after USB
 has been suspended for 7 s (no host on the bus, or the host suspended the port); the application
-after 7 s with the USB-C input on PA5 below 3.5 V (the stock's criterion for the USB-C input; the
-stock also stays on with dock voltage on PA12 or a Bluetooth link), so that a charger with no USB
-host keeps the iron on while it charges. Only the next reset sets the hold again. That
+after 7 s with the USB-C input on PA5 below 3.5 V and no Bluetooth link (the stock's criteria; the
+stock also stays on with dock voltage on PA12), so that a charger with no USB host keeps the iron on
+while it charges, and an iron off USB keeps running (and heating) from its supercap while the station
+or a phone is connected; heating started over USB, a debugging aid, does not hold the power. With the
+link it still goes off 7 s after
+the supercap reads below 2.6 V, the level where `reg` stops too (the supercap's minimum is 2.5 V), or
+after the SC8815 has not answered for 7 s. Only the next reset sets the
+hold again. That
 PA9 alone keeps the iron on is the stock firmware's reading,
 not checked on the board. Back to the Miniware updater: unplug the iron, let it switch off, then
 hold BOOST and plug it in.

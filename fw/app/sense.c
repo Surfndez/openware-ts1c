@@ -521,6 +521,11 @@ int32_t sense_tc_uv(void)
     return v.uv;
 }
 
+bool sense_sc_ok(void)
+{
+    return sc_ok;
+}
+
 void sense_tip_set(int32_t uv)
 {
     tip_held = true;

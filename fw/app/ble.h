@@ -22,4 +22,7 @@ void ble_poll(void);
 /* The board's role, called by ble_init() once the library runs (ble_iron.c, ble_station.c). */
 void ble_role_init(void);
 
+/* Iron only (ble_iron.c): a central (the station, a phone) is connected now. */
+bool ble_iron_linked(void);
+
 #endif

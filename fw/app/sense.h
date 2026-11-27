@@ -50,6 +50,9 @@ const struct sense *sense_values(void);
  */
 bool sense_sc_sample(int32_t out[4]);
 
+/* The SC8815 answered at sense_tick()'s last reading of it, so the sc_ values are current, not left from before. */
+bool sense_sc_ok(void);
+
 /* PA15 (the thermocouple amplifier's output) measured now, uV; the values above are left alone. */
 int32_t sense_tc_uv(void);
 

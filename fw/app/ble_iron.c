@@ -35,6 +35,12 @@ static tmosTaskID iron_task;
 static uint8_t mac[B_ADDR_LEN];
 static char name[GAP_DEVICE_NAME_LEN + 1];  /* zero-padded, as GGS_SetParameter wants GAP_DEVICE_NAME_LEN bytes */
 static bool bulk_read_logged;               /* the first BulkData read of a link goes to the log */
+static bool linked;                         /* a central is connected */
+
+bool ble_iron_linked(void)
+{
+    return linked;
+}
 
 /* Advertising: flags, complete name. Scan response: the Bulk service UUID. */
 static uint8_t adv_data[3 + 2 + NAME_LEN] = {
@@ -209,6 +215,7 @@ static void state_changed(gapRole_States_t state, gapRoleEvent_t *event)
     case GAPROLE_WAITING:
         if (event->gap.opcode == GAP_LINK_TERMINATED_EVENT) {
             log_printf("ble: disconnected, reason 0x%02x\n", (unsigned)event->linkTerminate.reason);
+            linked = false;
             heat_ble_link_lost();
             advertise();
         }
@@ -221,6 +228,7 @@ static void state_changed(gapRole_States_t state, gapRoleEvent_t *event)
             const gapEstLinkReqEvent_t *link = &event->linkCmpl;
 
             bulk_read_logged = false;
+            linked = true;
             log_printf("ble: connected to %02X:%02X:%02X:%02X:%02X:%02X, interval %u x1.25 ms\n",
                        link->devAddr[5], link->devAddr[4], link->devAddr[3], link->devAddr[2],
                        link->devAddr[1], link->devAddr[0], (unsigned)link->connInterval);
