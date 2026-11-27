@@ -8,11 +8,12 @@
  * time) is in the vector table, see startup.S.
  *
  * Bluetooth (ble.c): the iron serves the IronOS GATT services, the station finds the iron and reads
- * them. Everything is polled from the main loop but the BLE link layer interrupt.
+ * them. Everything is polled from the main loop but the BLE link layer interrupt and, on the iron in the
+ * reg mode of heat.c, the TMR1 interrupt that ends each heater pulse.
  *
  * The iron also measures (sense.c), logs its values once a minute instead of "alive" and charges its
  * supercapacitor from USB-C (charge.c). A vendor request (heat.c) measures the tip resistance, runs the
- * SC8815 in reverse mode at 6 V and, in that mode, fires one 100 ms heater pulse.
+ * SC8815 in reverse mode at 6 V and, in that mode, fires one 100 ms heater pulse or holds the tip at a setpoint.
  */
 
 #include "../common/board.h"
@@ -115,6 +116,7 @@ int main(void)
 #endif
         }
 #if defined(BOARD_IRON)
+        heat_poll();
         power_hold_poll(ticks * (1000u / TICK_HZ));
 #else
         power_poll(ticks * (1000u / TICK_HZ));

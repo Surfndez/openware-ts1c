@@ -38,6 +38,20 @@ static inline void power_poll(uint32_t now_ms)
 }
 #endif
 
+/* Interrupts off, returning the previous PRIMASK for irq_restore(). */
+static inline uint32_t irq_save(void)
+{
+    uint32_t primask;
+
+    __asm__ volatile("mrs %0, primask\n\tcpsid i" : "=r"(primask) : : "memory");
+    return primask;
+}
+
+static inline void irq_restore(uint32_t primask)
+{
+    __asm__ volatile("msr primask, %0" : : "r"(primask) : "memory");
+}
+
 /* SysTick cycles since *last (a SYST_CVR value); polls must come closer together than one SysTick period. */
 static inline uint32_t systick_elapsed(uint32_t *last)
 {

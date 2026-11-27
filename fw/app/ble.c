@@ -142,8 +142,8 @@ static tmosEvents hal_process_event(tmosTaskID task_id, tmosEvents events)
 }
 
 /*
- * The only interrupt of the application (IRQ 5): the library enables it in the NVIC when advertising
- * or scanning first starts (LL_Init), the loader has
+ * The interrupt of the BLE library (IRQ 5; the only other one is heat.c's TMR1, iron only): the library
+ * enables it in the NVIC when advertising or scanning first starts (LL_Init), the loader has
  * unmasked interrupts (cpsie i) before starting the application.
  */
 void LLE_IRQHandler(void)

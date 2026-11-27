@@ -7,6 +7,7 @@
   ts1c.py read ADDR LEN [-o FILE]    read memory (hex dump, or a file)
   ts1c.py reset [--loader]           reset; --loader stays in the loader
   ts1c.py heat {off,rtip,otg,pulse}  iron app: heating off, tip resistance, SC8815 reverse 6 V, one 100 ms heater pulse (in otg only)
+  ts1c.py heat reg TEMP              iron app: hold the tip at TEMP deg C (1..150) from the reverse 6 V; heat off stops it
   ts1c.py flash FILE.hex             flash the application, restart it, check it runs
   ts1c.py log [-f]                   print the application log; -f keeps following it
   ts1c.py fault [--clear]            print the recorded fault; --clear forgets it
@@ -37,7 +38,8 @@ REQ_WRITE = 0x03
 REQ_POKE = 0x04
 REQ_RESET = 0x06
 REQ_HEAT = 0x07
-HEAT_MODES = {"off": 0, "rtip": 1, "otg": 2, "pulse": 3}
+HEAT_MODES = {"off": 0, "rtip": 1, "otg": 2, "pulse": 3, "reg": 4}
+HEAT_REG_MAX = 150
 BMREQ_VENDOR_IN = 0xC0
 BMREQ_VENDOR_OUT = 0x40
 CHUNK = 64
@@ -303,9 +305,14 @@ def cmd_read(args):
 
 
 def cmd_heat(args):
+    if args.mode == "reg":
+        if args.temp is None or not 1 <= args.temp <= HEAT_REG_MAX:
+            sys.exit(f"heat reg needs TEMP, 1..{HEAT_REG_MAX} deg C")
+    elif args.temp is not None:
+        sys.exit(f"heat {args.mode} takes no TEMP")
     dev = require_device()
-    dev.ctrl_transfer(BMREQ_VENDOR_OUT, REQ_HEAT, HEAT_MODES[args.mode], 0, None)
-    print(f"heat: {args.mode}")
+    dev.ctrl_transfer(BMREQ_VENDOR_OUT, REQ_HEAT, HEAT_MODES[args.mode], args.temp or 0, None)
+    print(f"heat: {args.mode}" + (f" {args.temp} C" if args.mode == "reg" else ""))
 
 
 def cmd_reset(args):
@@ -417,6 +424,7 @@ def main():
     reset.set_defaults(func=cmd_reset)
     heat = sub.add_parser("heat")
     heat.add_argument("mode", choices=sorted(HEAT_MODES, key=HEAT_MODES.get))
+    heat.add_argument("temp", nargs="?", type=int, help="setpoint in deg C, for reg only")
     heat.set_defaults(func=cmd_heat)
     flash = sub.add_parser("flash")
     flash.add_argument("file")

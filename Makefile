@@ -57,7 +57,7 @@ help:
 	@echo "make app      build $(APP_HEX)"
 	@echo "make flash    build the app and flash it over USB through $(STATION_HOST) (STATION_HOST=user@host to change)"
 	@echo "make info     print what the board reports over USB (loader or app, image id, reset reason)"
-	@echo "make heat     iron only: MODE=off (default), rtip, otg or pulse switches the heating (tip resistance, SC8815 reverse 6 V, one 100 ms heater pulse in otg)"
+	@echo "make heat     iron only: MODE=off (default), rtip, otg, pulse or reg switches the heating (tip resistance, SC8815 reverse 6 V, one 100 ms heater pulse in otg, hold TEMP=1..150 deg C in reg)"
 	@echo "make log      print the application log kept in the board RAM"
 	@echo "make log-follow  follow the application log over USB (Ctrl-C to stop)"
 	@echo "make fault    print the recorded fault of the application, if any"
@@ -140,10 +140,11 @@ info: station-env
 	$(SSH) $(STATION_HOST) 'cd $(REMOTE_DIR) && .venv/bin/python tools/ts1c.py --board $(BOARD) info'
 
 MODE ?= off
+TEMP ?=
 
 heat: station-env
 	rsync -aR -e '$(SSH)' tools/ts1c.py $(STATION_HOST):$(REMOTE_DIR)/
-	$(SSH) $(STATION_HOST) 'cd $(REMOTE_DIR) && .venv/bin/python tools/ts1c.py --board $(BOARD) heat $(MODE)'
+	$(SSH) $(STATION_HOST) 'cd $(REMOTE_DIR) && .venv/bin/python tools/ts1c.py --board $(BOARD) heat $(MODE) $(TEMP)'
 
 log: station-env
 	rsync -aR -e '$(SSH)' tools/ts1c.py $(STATION_HOST):$(REMOTE_DIR)/

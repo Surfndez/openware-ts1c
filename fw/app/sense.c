@@ -118,6 +118,8 @@ static struct adc_value vin, dock, cj, tc, ntc2;
 static uint16_t chip_raw;
 static int32_t chip_dc;
 static bool pb0_high;
+static bool tip_held;               /* heat.c feeds the tip values, adc_step leaves PA15 alone */
+static int32_t tip_zero_dc;         /* the cold-junction zero from heat.c, added to every tip reading */
 
 static struct {
     int32_t tem0, vol0_mv, k;       /* T = tem0 + (V - vol0) * 16 / k, as ADC_GetCurrentTS */
@@ -134,19 +136,6 @@ static uint8_t fusb_id, fusb_status0, fusb_cc;     /* fusb_cc: the CC line with 
 static bool acc_present, acc_ok, acc_have_prev;
 static uint8_t acc_id;
 static int16_t acc[3];
-
-static inline uint32_t irq_save(void)
-{
-    uint32_t primask;
-
-    __asm__ volatile("mrs %0, primask\n\tcpsid i" : "=r"(primask) : : "memory");
-    return primask;
-}
-
-static inline void irq_restore(uint32_t primask)
-{
-    __asm__ volatile("msr primask, %0" : : "r"(primask) : "memory");
-}
 
 /*
  * One conversion. The BLE library samples the temperature sensor from its interrupt (ll_hw_temp_sample
@@ -258,24 +247,32 @@ static void chip_temp_measure(void)
     chip_dc = ts_cal.valid ? ts_cal.tem0 * 10 + (uv - ts_cal.vol0_mv * 1000) * 16 / (ts_cal.k * 100) : 0;
 }
 
+/* temp_Compute 0x96E0: T = -3e-6 e^2 + 0.1209 e - 9.5008 + T_cj, e = count - 166; then the zero */
+int32_t sense_tip_dc(int32_t uv)
+{
+    int32_t e = count_3v3(uv) - TC_OFFSET;
+
+    return values.handle_dc + (1209 * e - 3 * e * e / 100 - 95008) / 1000 + tip_zero_dc;
+}
+
 static void adc_step(void)
 {
-    int32_t e;
-
     adc_measure(AIN_VIN, &vin);
     adc_measure(AIN_DOCK, &dock);
     adc_measure(AIN_CJ, &cj);
-    adc_measure(AIN_TC, &tc);
+    if (!tip_held) {
+        adc_measure(AIN_TC, &tc);
+    }
     adc_measure(AIN_NTC2, &ntc2);
     chip_temp_measure();
     pb0_high = (R32_PB_PIN & PIN_ISRC) != 0;
 
     values.vin_mv = vin.uv * DIVIDER / 1000;
     values.handle_dc = table_pos(cj_table, 163, count_3v3(cj.uv)) / 20 - 10;    /* 0.5 * i - 1 */
-    /* temp_Compute 0x96E0: T = -3e-6 e^2 + 0.1209 e - 9.5008 + T_cj, e = count - 166 */
-    e = count_3v3(tc.uv) - TC_OFFSET;
-    values.tip_dc = values.handle_dc + (1209 * e - 3 * e * e / 100 - 95008) / 1000;
-    values.tip_uv = tc.uv;
+    if (!tip_held) {
+        values.tip_dc = sense_tip_dc(tc.uv);
+        values.tip_uv = tc.uv;
+    }
     values.ntc2_dc = table_pos(ntc2_table, 111, ntc2.uv / 1000) / 10;           /* adc_ReadCh12 0x9638 */
 }
 
@@ -435,7 +432,8 @@ static void log_line(void)
                " | acc %s %d %d %d | fusb %s cc%u bc %u vbusok %u s0 %02x | chg %s\n",
                vin.uv * DIVIDER / 1000, vin.gain, vin.raw, dock.uv * DIVIDER / 1000, dock.gain, dock.raw,
                tenths(t_cj, values.handle_dc), cj.gain, cj.raw,
-               tenths(t_tc, values.tip_dc), tc.uv, tc.gain, tc.raw, (unsigned)pb0_high,
+               tenths(t_tc, values.tip_dc), values.tip_uv, tip_held ? 0u : tc.gain, tip_held ? 0u : tc.raw,
+               (unsigned)pb0_high,
                tenths(t_ntc2, values.ntc2_dc), ntc2.gain, ntc2.raw, tenths(t_chip, chip_dc), chip_raw,
                sc_ok ? "ok" : "nack", values.sc_vbus_mv, values.sc_vbat_mv, values.sc_ibus_ma, values.sc_ibat_ma,
                sc_code[0], sc_code[1], sc_code[2], sc_code[3], sc_ratio, sc_ctrl3,
@@ -521,6 +519,23 @@ int32_t sense_tc_uv(void)
 
     adc_measure(AIN_TC, &v);
     return v.uv;
+}
+
+void sense_tip_set(int32_t uv)
+{
+    tip_held = true;
+    values.tip_uv = uv;
+    values.tip_dc = sense_tip_dc(uv);
+}
+
+void sense_tip_release(void)
+{
+    tip_held = false;
+}
+
+void sense_tip_zero(int32_t dc)
+{
+    tip_zero_dc = dc;
 }
 
 const struct sense *sense_values(void)

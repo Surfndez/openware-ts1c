@@ -13,7 +13,7 @@
 
 /* The values BulkData carries (ble_iron.c), then those charge.c works from. */
 struct sense {
-    int32_t  tip_dc;                /* tip temperature, 0.1 deg C (stock formula, cold junction added) */
+    int32_t  tip_dc;                /* tip temperature, 0.1 deg C (stock formula, cold junction and sense_tip_zero() added) */
     int32_t  tip_uv;                /* PA15, the thermocouple amplifier's output, uV */
     int32_t  vin_mv;                /* USB-C VBUS: PA5 x 11 */
     int32_t  handle_dc;             /* cold-junction NTC, 0.1 deg C */
@@ -52,6 +52,23 @@ bool sense_sc_sample(int32_t out[4]);
 
 /* PA15 (the thermocouple amplifier's output) measured now, uV; the values above are left alone. */
 int32_t sense_tc_uv(void);
+
+/*
+ * The tip temperature, 0.1 deg C, of a PA15 reading in uV: the stock formula with the cold junction last measured,
+ * plus the zero of sense_tip_zero().
+ */
+int32_t sense_tip_dc(int32_t uv);
+
+/* The cold-junction zero, 0.1 deg C, added to every tip reading from now on (heat.c, once after the reset). */
+void sense_tip_zero(int32_t dc);
+
+/*
+ * heat.c takes over the tip values while it heats: the once-a-second step no longer reads PA15 (it would land
+ * inside a heater pulse) and the tip values are those of the last uv set here, until sense_tip_release(); the
+ * sense: line then shows 0 for the gain and raw code of PA15.
+ */
+void sense_tip_set(int32_t uv);
+void sense_tip_release(void);
 
 #endif
 

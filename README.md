@@ -90,7 +90,7 @@ Needs `arm-none-eabi-gcc` (`/opt/homebrew/bin`) and Python 3.
   `vendor/miniware/dump/`, and decodes the configuration word at 0x40010.
 
 On the host `tools/ts1c.py` also does `read ADDR LEN [-o FILE]`, `reset [--loader]` and, on the iron,
-`heat off|rtip|otg|pulse` (heating steps 1 and 2 below).
+`heat off|rtip|otg|pulse` and `heat reg TEMP` (heating steps 1 to 3 below).
 
 ### Debugging
 
@@ -146,24 +146,33 @@ PineSAM and PineTool clients use, so that a phone can stand in for the station l
   judged by IBUS (CTRL1 0x45, not 0xC5): a 5 V source gives the supercap less than 1/10 of
   IBAT_LIM, and by IBAT the SC8815 reports the end at once. On the bench port VINREG (4.5 V)
   holds the input at IBUS 0.2-0.28 A.
-- Heating steps 1 and 2 run only when commanded over USB (`fw/app/heat.c`):
-  `make heat BOARD=iron MODE=off|rtip|otg|pulse` (`ts1c.py --board iron heat ...`; MODE defaults to
-  off). `rtip` measures the tip resistance once a second as the stock does: PA15 with the PB0 current
+- Heating steps 1 to 3 run only when commanded over USB (`fw/app/heat.c`):
+  `make heat BOARD=iron MODE=off|rtip|otg|pulse`, `make heat BOARD=iron MODE=reg TEMP=1..150`
+  (`ts1c.py --board iron heat ...`; MODE defaults to off). `rtip` measures the tip resistance once a second as the stock does: PA15 with the PB0 current
   source on and off, R = ΔV·1000/91/0.45·0.818 Ω, logged as `heat: rtip ...`. `otg` stops the charge,
   checks that the PB4 pin reads 0 and runs the SC8815 in reverse mode, 6 V on its VBUS node with a
   1.99 A output limit and 3.05 A out of the supercap (the stock: 12 V, 5 A, 10 A), logging
   `heat: otg ...` once a second. `pulse`, accepted only in `otg` and fired only when the node reads at
   least 5.5 V right before it, drives the heater once for 100 ms: TMR0 on PA3 at 100 kHz, 50 %, as the
   stock; `heat: pulse ...` logs the tip and the SC8815 before it, the SC8815 during it (min/avg/max)
-  and the tip 50 ms and 0.1-1.0 s after it; the main loop waits ~150 ms for it. `off` stops TMR0, the
-  reverse mode (PSTOP = 1) and the current source (PB0 = 0) in the USB request handler itself.
+  and the tip 50 ms and 0.1-1.0 s after it; the main loop waits ~150 ms for it. `reg TEMP` runs the
+  reverse mode as `otg` and, a second after it starts, holds the tip at TEMP °C (at most 150) with the
+  stock's controller (heat_Controller 0xD670): a pulse of 0-200 ms on PA3 as in `pulse`, ended by the
+  TMR1 interrupt, then the tip measured 45 ms after it; no pulse while the tip reads 150 °C or more.
+  It stops on its own, with a `heat: reg stop` line, when the SC8815 does not answer, the supercap
+  reads below 2.6 V, the node below 5.5 V, or 2 s of full 200 ms pulses warm the tip by less than
+  5 °C. Its first cycle after a reset with nothing heated before sets the thermocouple's zero: if the
+  tip reads within 12 °C of the handle, every tip reading is shifted to the handle's temperature until
+  the next reset. `heat: reg ...` logs setpoint, tip, pulse, duty and the SC8815 once a second.
+  `off` stops TMR0, TMR1, the reverse mode (PSTOP = 1) and the current source (PB0 = 0) in the USB
+  request handler itself.
   Charging is not stopped by `off`; after the reverse mode it starts again once the node reads below
   5 V, so that PB4 never puts 6 V onto the USB input.
-  The first `rtip` or `otg` makes PA3, PA6, PB1 and PB0 outputs at 0, the stock's idle heater state;
+  The first `rtip`, `otg` or `reg` makes PA3, PA6, PB1 and PB0 outputs at 0, the stock's idle heater state;
   until then they are left as the reset leaves them.
 
 USB, the log and the fault handler work as before; everything is polled from the main loop but the
-BLE link layer interrupt (IRQ 5, `LLE_IRQHandler`). The library needs the 32 768 Hz crystal: the
+BLE link layer interrupt (IRQ 5, `LLE_IRQHandler`) and, in `heat reg` on the iron, TMR1 (IRQ 8). The library needs the 32 768 Hz crystal: the
 application starts it first and, if the RTC does not count within 3 s, logs it and leaves Bluetooth off.
 The stack (2 KB below 0x20008000) is painted at start; `ts1c.py read 0x20007800 0x800` shows how deep
 it went.

@@ -1,6 +1,6 @@
 /*
- * Steps 1 and 2 of heating, see heat.h. PA3, PA6 and PB1 are held at 0; only a pulse request in otg drives
- * PA3, from TMR0, for one 100 ms pulse.
+ * Steps 1 to 3 of heating, see heat.h. PA3, PA6 and PB1 are held at 0; only a pulse request in otg and the
+ * reg mode drive PA3, from TMR0.
  *   - off: the reverse mode stopped (PSTOP = 1 through charge_otg(false), if it runs) and PB0 = 0,
  *     written by the USB handler itself; charging goes on as usual.
  *   - rtip: once a second the current source PB0 is switched on (tick 7), PA15 measured with it on
@@ -14,6 +14,17 @@
  *     and PA6 stay 0. The node must read at least PULSE_VBUS_MV right before it. The tip, the SC8815
  *     voltages and currents are read before, during and after it; the main loop waits for the pulse and
  *     the 50 ms after it, and the tip is then read 0.1 .. 1.0 s after the pulse.
+ *   - reg (heat reg TEMP, 1..150 deg C): the SC8815 as in otg; once a reading taken in reverse mode exists,
+ *     heat_poll() cycles without blocking: tip and SC8815 are measured, the stock's controller (heat_Controller
+ *     0xD670, all in 0.1 deg C) gives a pulse length in 50 us units, 0..4000, the pulse is PA3 driven by TMR0 as
+ *     in a pulse request, and the next measurement comes 45 ms after the pulse (70 ms after a measurement
+ *     with no pulse). TMR1 ends every pulse in its interrupt, so it ends even if the main loop stalls. The
+ *     mode stops (off) on: no SC8815 answer, VBAT < 2600 mV, VBUS < 5500 mV, no 5 deg C rise in 2 s of full
+ *     pulses. No pulse starts while the tip reads 150 deg C or more; the tip can overshoot past it after the
+ *     last pulse. Before the first cycle after the reset the thermocouple's zero is moved to the cold
+ *     junction, as IronOS does: if nothing heated since the reset and the tip reads within 12 deg C of the
+ *     handle, every tip reading of sense.c is shifted by the difference until the next reset. While it runs
+ *     the tip values of sense.c are the ones measured here.
  * A new mode turns the previous one off first and is applied on the next tick.
  */
 
@@ -41,7 +52,19 @@
 #define TMR0_PERIOD     320u        /* 100 kHz at 32 MHz */
 #define TMR0_DUTY       160u        /* 50 % */
 
-enum mode { MODE_OFF = HEAT_OFF, MODE_RTIP = HEAT_RTIP, MODE_OTG = HEAT_OTG };
+#define REG_VBAT_MIN_MV     2600        /* the supercapacitor below this: stop */
+#define REG_MAX_DC          1500        /* 150 deg C, 0.1 deg C units: no pulse from here */
+#define REG_OUT_MAX         4000u       /* controller output and pulse length, 50 us units */
+#define REG_OUT_STEP_CLK    (F_SYS_HZ / 20000u)     /* one 50 us unit in TMR1 clocks */
+#define REG_AFTER_MS        45u         /* the stock: 5 ms + 4 x 10 ms after a pulse */
+#define REG_IDLE_MS         70u         /* the next measurement after one with no pulse */
+#define REG_WINDOW_MS       2000u       /* full pulses of this total must warm the tip by ... */
+#define REG_RISE_DC         50          /* ... this much, 0.1 deg C */
+#define REG_COLD_DC         120         /* the largest tip - handle difference taken as a cold tip, 0.1 deg C */
+#define NVIC_ISER           (*(volatile uint32_t *)0xE000E100u)
+#define NVIC_ICPR           (*(volatile uint32_t *)0xE000E280u)
+
+enum mode { MODE_OFF = HEAT_OFF, MODE_RTIP = HEAT_RTIP, MODE_OTG = HEAT_OTG, MODE_REG = HEAT_REG };
 
 static enum mode mode;
 static enum mode requested;
@@ -57,6 +80,34 @@ static unsigned after_left;         /* tip readings still to take after a pulse;
 static bool after_late;             /* the first tick after a pulse comes right after it: skipped */
 static int32_t tip_after50;
 static int32_t tip_after[AFTER_N];
+static bool heated;                 /* a pulse or a reg cycle ran since the reset: the tip may be warm */
+static int32_t zero_dc;             /* the cold-junction zero handed to sense.c, 0.1 deg C */
+
+/* The reg mode. */
+static struct {
+    int32_t sp_dc;                  /* setpoint, 0.1 deg C */
+    bool on;                        /* cycling */
+    bool pulsing;
+    uint32_t clk;                   /* SysTick cycles not yet counted into ms */
+    uint32_t last;                  /* SYST_CVR at the last count */
+    uint32_t ms;                    /* since cycling started */
+    uint32_t next_ms;               /* the next measurement */
+    uint32_t out;                   /* the last pulse length, 50 us units */
+    uint32_t duty_us;               /* pulse time since the last log line */
+    int32_t pv_dc;                  /* the last measurement */
+    int32_t sc[4];                  /* the SC8815 values of the last measurement */
+    uint32_t window_ms;             /* full pulse time since the window started */
+    int32_t window_dc;              /* tip at its start */
+    bool window_open;
+} reg;
+
+/* The stock controller's state; reg_begin() resets it as 0xD64C does, and the overshoot count (0x20000180, a
+ * byte in the stock) too, which 0xD64C leaves. */
+static struct {
+    int32_t e_prev, integral, over;
+} ctl;
+
+static volatile bool tmr1_done;     /* TMR1_IRQHandler: the pulse has ended */
 
 /*
  * Push-pull 20 mA at 0: the stock's idle heater state (GPIOA_ModeCfg(PA3, 4), GPIOA_ModeCfg(PA6, 4),
@@ -85,21 +136,37 @@ static void pulse_abort(void)
     after_late = false;
 }
 
+/* The reg mode ended or never ran: TMR1 cleared, the tip values back to sense.c. */
+static void reg_abort(void)
+{
+    R8_TMR1_CTRL_MOD = RB_TMR_ALL_CLEAR;
+    reg.on = false;
+    reg.pulsing = false;
+    sense_tip_release();
+}
+
+static void heat_off(void)
+{
+    pulse_abort();
+    reg_abort();
+    charge_otg(false);
+    R32_PB_CLR = PIN_ISRC;
+    isrc_on = false;
+    on_taken = false;
+    otg_seen = false;
+    mode = MODE_OFF;
+    pending = false;
+}
+
 bool heat_usb_out(const struct usb_setup *req, const uint8_t *data, uint16_t len)
 {
     (void)data;
-    if (req->bRequest != REQ_HEAT || len != 0 || req->wValue > HEAT_PULSE) {
+    if (req->bRequest != REQ_HEAT || len != 0 || req->wValue > HEAT_REG
+        || (req->wValue == HEAT_REG && (req->wIndex < 1u || req->wIndex > REG_MAX_DC / 10))) {
         return false;
     }
     if (req->wValue == HEAT_OFF) {
-        pulse_abort();
-        charge_otg(false);
-        R32_PB_CLR = PIN_ISRC;
-        isrc_on = false;
-        on_taken = false;
-        otg_seen = false;
-        mode = MODE_OFF;
-        pending = false;
+        heat_off();
         log_printf("heat: mode off\n");
     } else if (req->wValue == HEAT_PULSE) {
         if (mode != MODE_OTG) {
@@ -108,6 +175,9 @@ bool heat_usb_out(const struct usb_setup *req, const uint8_t *data, uint16_t len
         pulse_req = true;
     } else {
         requested = (enum mode)req->wValue;
+        if (req->wValue == HEAT_REG) {
+            reg.sp_dc = (int32_t)req->wIndex * 10;
+        }
         pending = true;
     }
     return true;
@@ -117,7 +187,8 @@ static void apply(void)
 {
     pending = false;
     pulse_abort();
-    if (mode == MODE_OTG) {
+    reg_abort();
+    if (mode == MODE_OTG || mode == MODE_REG) {
         charge_otg(false);
     }
     R32_PB_CLR = PIN_ISRC;
@@ -128,10 +199,18 @@ static void apply(void)
         pins_init();
     }
     mode = requested;
-    if (mode == MODE_OTG) {
+    if (mode == MODE_REG) {
+        NVIC_ICPR = 1u << TMR1_IRQn;
+        NVIC_ISER = 1u << TMR1_IRQn;
+    }
+    if (mode == MODE_OTG || mode == MODE_REG) {
         charge_otg(true);
     }
-    log_printf("heat: mode %s\n", mode == MODE_RTIP ? "rtip" : "otg");
+    if (mode == MODE_REG) {
+        log_printf("heat: mode reg, sp %ldC\n", reg.sp_dc / 10);
+    } else {
+        log_printf("heat: mode %s\n", mode == MODE_RTIP ? "rtip" : "otg");
+    }
 }
 
 static void rtip_tick(uint32_t phase)
@@ -170,6 +249,15 @@ static int32_t mean(int32_t sum, unsigned n)
     return n != 0 ? sum / (int32_t)n : 0;
 }
 
+/* PA3 driven by TMR0, 100 kHz, 50 %; the datasheet's PWM steps from the cleared state pulse_abort() or the reset leaves. */
+static void pwm_start(void)
+{
+    R32_TMR0_CNT_END = TMR0_PERIOD;
+    R8_TMR0_CTRL_MOD = 0;
+    R32_TMR0_FIFO = TMR0_DUTY;
+    R8_TMR0_CTRL_MOD = RB_TMR_OUT_EN | RB_TMR_COUNT_EN;
+}
+
 /* The pulse: the tip and the SC8815 before, the SC8815 as often as it answers while PA3 is driven, the tip after. */
 static void pulse(uint32_t s_now)
 {
@@ -187,12 +275,9 @@ static void pulse(uint32_t s_now)
                    s_now, before[0], PULSE_VBUS_MV);
         return;
     }
-    /* The datasheet's PWM steps from the cleared state pulse_abort() or the reset leaves. */
-    R32_TMR0_CNT_END = TMR0_PERIOD;
-    R8_TMR0_CTRL_MOD = 0;
-    R32_TMR0_FIFO = TMR0_DUTY;
+    heated = true;
+    pwm_start();
     last = SYST_CVR;
-    R8_TMR0_CTRL_MOD = RB_TMR_OUT_EN | RB_TMR_COUNT_EN;
     while (elapsed < PULSE_MS * (F_SYS_HZ / 1000u)) {
         wdog_feed();
         if (sense_sc_sample(now)) {
@@ -231,6 +316,194 @@ static void after_tick(void)
     }
 }
 
+/*
+ * The pulse's end: TMR1 counted REG_OUT_STEP_CLK x out clocks. Both timers are put back to the cleared state, which
+ * drops PA3 to its GPIO level 0, whatever the main loop is doing.
+ */
+void TMR1_IRQHandler(void)
+{
+    R8_TMR0_CTRL_MOD = RB_TMR_ALL_CLEAR;
+    R8_TMR1_CTRL_MOD = RB_TMR_ALL_CLEAR;
+    R8_TMR1_INT_FLAG = RB_TMR_IF_CYC_END;
+    tmr1_done = true;
+}
+
+/*
+ * A pulse of out x 50 us: TMR1 and TMR0 started with interrupts off, so that no interrupt between the two can
+ * let TMR1 end the pulse before PA3 is driven and leave PA3 driven with no end armed.
+ */
+static void reg_pulse(uint32_t out)
+{
+    uint32_t primask = irq_save();
+
+    tmr1_done = false;
+    R8_TMR1_CTRL_MOD = RB_TMR_ALL_CLEAR;
+    R32_TMR1_CNT_END = out * REG_OUT_STEP_CLK;
+    R8_TMR1_INT_FLAG = RB_TMR_IF_CYC_END;
+    R8_TMR1_INTER_EN = RB_TMR_IE_CYC_END;
+    R8_TMR1_CTRL_MOD = RB_TMR_COUNT_EN;
+    pwm_start();
+    irq_restore(primask);
+}
+
+/* heat_Controller 0xD670, its state reset in reg_begin(): the pulse length, 50 us units. */
+static uint32_t reg_controller(int32_t sp, int32_t pv)
+{
+    int32_t e = sp - pv, de, i_en, d_en, out;
+
+    if (pv > sp + 30) {
+        ctl.over++;
+    }
+    if (ctl.over > 10) {
+        ctl.integral = 0;
+    }
+    if (pv > sp + 120 || pv < sp) {
+        ctl.over = 0;
+    }
+    i_en = 0;
+    if (e < 300) {
+        i_en = 1;
+        if (ctl.over == 0) {
+            ctl.integral += e;
+        }
+    }
+    if (pv > sp && pv - sp > 50) {
+        ctl.integral = 0;
+        i_en = 0;
+    }
+    de = e - ctl.e_prev;
+    d_en = (e < 31 && e > -31) ? 0 : 1;
+    if ((e > 30 && de < 0) || (e < -30 && de > 0)) {
+        d_en = 0;
+    }
+    ctl.e_prev = e;
+    out = 15 * e + 2 * ctl.integral * i_en + 20 * d_en * de + 50;
+    return out < 1 ? 0u : out > (int32_t)REG_OUT_MAX ? REG_OUT_MAX : (uint32_t)out;
+}
+
+/* sc: reg.sc holds this measurement's SC8815 values (not after a NACK). */
+static void reg_stop(const char *why, bool sc)
+{
+    if (sc) {
+        log_printf("heat: reg stop after %lus of reg: %s; pv %ld sp %ld (0.1C) vbus %ld vbat %ld mV ibat %ld mA\n",
+                   reg.ms / 1000u, why, reg.pv_dc, reg.sp_dc, reg.sc[0], reg.sc[1], reg.sc[3]);
+    } else {
+        log_printf("heat: reg stop after %lus of reg: %s; pv %ld sp %ld (0.1C)\n", reg.ms / 1000u, why, reg.pv_dc,
+                   reg.sp_dc);
+    }
+    heat_off();
+}
+
+/* One cycle: measure, check, control, start the pulse. */
+static void reg_measure(void)
+{
+    int32_t uv = sense_tc_uv();
+
+    sense_tip_set(uv);
+    reg.pv_dc = sense_tip_dc(uv);
+    if (!sense_sc_sample(reg.sc)) {
+        reg_stop("SC8815 does not answer", false);
+        return;
+    }
+    if (reg.sc[1] < REG_VBAT_MIN_MV) {
+        reg_stop("VBAT below 2600 mV", true);
+        return;
+    }
+    if (reg.sc[0] < PULSE_VBUS_MV) {
+        reg_stop("VBUS below 5500 mV", true);
+        return;
+    }
+    reg.out = reg_controller(reg.sp_dc, reg.pv_dc);
+    if (reg.pv_dc >= REG_MAX_DC) {
+        reg.out = 0;
+    }
+    if (!reg.window_open || reg.pv_dc - reg.window_dc >= REG_RISE_DC || reg.out < REG_OUT_MAX) {
+        reg.window_open = true;
+        reg.window_dc = reg.pv_dc;
+        reg.window_ms = 0;
+    } else if (reg.window_ms >= REG_WINDOW_MS) {
+        reg_stop("heating, tip does not warm", true);
+        return;
+    }
+    if (reg.out == 0) {
+        reg.next_ms = reg.ms + REG_IDLE_MS;
+        return;
+    }
+    reg_pulse(reg.out);
+    reg.pulsing = true;
+    reg.next_ms = reg.ms + reg.out / 20u + REG_AFTER_MS;
+}
+
+void heat_poll(void)
+{
+    if (!reg.on) {
+        return;
+    }
+    reg.clk += systick_elapsed(&reg.last);
+    for (; reg.clk >= F_SYS_HZ / 1000u; reg.clk -= F_SYS_HZ / 1000u) {
+        reg.ms++;
+    }
+    if (reg.pulsing) {
+        if (!tmr1_done) {
+            return;
+        }
+        reg.pulsing = false;
+        reg.duty_us += reg.out * 50u;
+        if (reg.out == REG_OUT_MAX) {
+            reg.window_ms += REG_OUT_MAX / 20u;
+        }
+    }
+    if ((int32_t)(reg.ms - reg.next_ms) >= 0) {
+        reg_measure();
+    }
+}
+
+/*
+ * The first cycle, at least a second after the mode was applied: PB0 off since then and no pulse yet. The
+ * stock's cold-junction zero: with nothing heated since the reset the tip is at the handle's temperature, so
+ * sense.c shifts every tip reading by the difference when it is below REG_COLD_DC, until the next reset. The
+ * controller's state is reset.
+ */
+static void reg_begin(uint32_t s_now)
+{
+    int32_t tip = sense_tip_dc(sense_tc_uv());
+    int32_t handle = sense_values()->handle_dc;
+
+    if (heated) {
+        log_printf("heat: reg %lus zero %ld (0.1C) kept: tip %ld handle %ld (0.1C)\n", s_now, zero_dc, tip, handle);
+    } else if (tip - handle < REG_COLD_DC && handle - tip < REG_COLD_DC) {
+        zero_dc = handle - tip;
+        sense_tip_zero(zero_dc);
+        log_printf("heat: reg %lus zero %ld (0.1C): cold tip %ld handle %ld (0.1C)\n", s_now, zero_dc, tip, handle);
+    } else {
+        log_printf("heat: reg %lus zero 0: tip %ld and handle %ld (0.1C) differ too much for a cold tip\n", s_now,
+                   tip, handle);
+    }
+    heated = true;
+    ctl.e_prev = 0;
+    ctl.integral = 0;
+    ctl.over = 0;
+    reg.clk = 0;
+    reg.last = SYST_CVR;
+    reg.ms = 0;
+    reg.next_ms = 0;
+    reg.out = 0;
+    reg.duty_us = 0;
+    reg.window_open = false;
+    reg.pulsing = false;
+    reg.on = true;
+}
+
+static void reg_log(uint32_t s_now)
+{
+    int32_t pv = reg.pv_dc;
+
+    log_printf("heat: reg %lus sp %ldC pv %ld.%ldC out %lums duty %u%% vbus %ldmV vbat %ldmV ibat %ldmA\n", s_now,
+               reg.sp_dc / 10, pv / 10, (pv < 0 ? -pv : pv) % 10, reg.out / 20u, (unsigned)(reg.duty_us / 10000u),
+               reg.sc[0], reg.sc[1], reg.sc[3]);
+    reg.duty_us = 0;
+}
+
 void heat_tick(uint32_t ticks)
 {
     const struct sense *s = sense_values();
@@ -243,7 +516,7 @@ void heat_tick(uint32_t ticks)
         rtip_tick(ticks % 10u);
         return;
     }
-    if (mode != MODE_OTG) {
+    if (mode != MODE_OTG && mode != MODE_REG) {
         otg_seen = false;
         return;
     }
@@ -257,6 +530,15 @@ void heat_tick(uint32_t ticks)
     }
     /* 10 ticks after the start hold an SC8815 reading (tick 2) taken in reverse mode, with its RATIO */
     reading = otg_seen && ticks - otg_since >= 10u;
+    if (mode == MODE_REG) {
+        if (reading && !reg.on) {
+            reg_begin(ticks / 10u);
+        }
+        if (reg.on && ticks % 10u == 7u) {
+            reg_log(ticks / 10u);
+        }
+        return;
+    }
     if (after_left != 0) {
         if (after_late) {
             after_late = false;
