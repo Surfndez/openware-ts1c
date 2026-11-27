@@ -1,7 +1,8 @@
 /*
  * The iron charges its supercapacitor from the USB-C input (charge.c), with the SC8815 set up as the
  * stock firmware sets it up for charging (sc_Init 0xEC98, sc_SetMode 0xED0C: 1S at 4.1 V, IBAT_LIM
- * 3.05 A) except CTRL1, the end of charge judged by IBUS, and VINREG, 3.72 V at 40x (charge.c). From any
+ * 3.05 A) except CTRL1, the end of charge judged by IBUS, and VINREG at 40x, kept 0.3 V above the
+ * supercapacitor within 3.72-4.48 V (charge.c). From any
  * 5 V source: the input current limit follows what the source advertises on CC (FUSB302 BC_LVL 1, 2, 3
  * -> 2, 1.5, 3 A); when that changes the charge stops and starts again with the new limit. Charging writes
  * CTRL0 0x14, without EN_OTG; the converter runs the other way (EN_OTG, 6 V out of VBUS) only when heat.c asks for it with
@@ -22,7 +23,7 @@ void charge_init(void);
 
 /*
  * Call on every main loop tick after sense_tick(): once a second, after that second's measurements,
- * start, keep or stop the charge, and log every change.
+ * start, keep or stop the charge, move VINREG after VBAT, and log every change of state.
  */
 void charge_tick(uint32_t ticks);
 

@@ -6,11 +6,12 @@
  *     then PB4 = 1 (the input onto the SC8815's VBUS node) and PSTOP = 0, the order of usbc_PowerTask
  *     0xFE5C and charge_SetLimits 0x1B3E8. A NACK or a register that reads back otherwise leaves the
  *     charger stopped until reset (fail).
- *   - on / eoc: STATUS bit 1 (EOC) is followed and logged; the SC8815 ends the charge at EOC and starts
- *     it again below 95 % of 4.1 V by itself (DIS_TERM = 0); EOC needs both VBAT above 98 % of 4.1 V
- *     and the charging current below 1/10 of its limit. BC_LVL 0 (the source gone) or another BC_LVL
- *     (off, then started again with its limit), the NTC above 50 deg C or at 0 (open), or an SC8815
- *     that stops answering stop it: PSTOP = 1 first, then PB4 = 0.
+ *   - on / eoc: VINREG is moved to follow VBAT (vinreg_set()); STATUS bit 1 (EOC) is followed and
+ *     logged; the SC8815 ends the charge at EOC and starts it again below 95 % of 4.1 V by itself
+ *     (DIS_TERM = 0); EOC needs both VBAT above 98 % of 4.1 V and the charging current below 1/10 of
+ *     its limit. BC_LVL 0 (the source gone) or another BC_LVL (off, then started again with its limit),
+ *     the NTC above 50 deg C or at 0 (open), an SC8815 that stops answering, or a NACK writing VINREG
+ *     stop it: PSTOP = 1 first, then PB4 = 0.
  *   - hot: stopped by the NTC; back to off below 40 deg C, the pair ntc2_OvertempCheck 0xCF34 meant
  *     (docs/iron.md 1.5).
  *   - otg: asked for by charge_otg(true), from any state: the charge stopped as above, the PB4 pin must
@@ -54,9 +55,11 @@
  * The charging setup of the stock, in its order (sc_Init 0xEC98, then sc_SetMode(1, ...) 0xED0C; the
  * EN_OTG write and VBUSREF of sc_Init are for discharging and left out). Every bit marked "internal
  * use, don't overwrite" in the datasheet keeps its reset value. IBUS_LIM is set from BC_LVL. VINREG,
- * which the stock leaves at its reset value 4.5 V, is lowered: the converter steps up as well as down, so
- * the input may sag, and on the bench a 5.0 V supply reaches the node 0.3 V lower at 0.5 A (~0.6 Ohm of
- * cable, connectors and PB4), so 4.5 V would cut the current at about 0.7 A (docs/iron.md 1.7).
+ * which the stock leaves at its reset value 4.5 V, follows the supercapacitor (vinreg_set()): low while
+ * the supercapacitor is low, so that a sagging 5 V source keeps its current (on the bench a 5.0 V supply
+ * reaches the node 0.3 V lower at 0.5 A, ~0.6 Ohm of cable, connectors and PB4, so 4.5 V would cut the
+ * current at about 0.7 A), and higher further on, as the SC8815 stopped charging with the node held only
+ * ~0.1 V above the supercapacitor (docs/iron.md 1.7).
  */
 struct reg_value {
     uint8_t reg, value;
@@ -75,7 +78,7 @@ static const struct reg_value setup_table[] = {
     { SC_CTRL1, 0x45 },
     { SC_IBAT_LIM, 25 },    /* the stock's 3.1322 A through 0xEF58: (25 + 1) / 256 x 6 x 10 mV / 2 mOhm = 3.05 A */
     { SC_IBUS_LIM, 0 },     /* replaced by ibus_set() */
-    { SC_VINREG, 92 },      /* (92 + 1) x 40 mV = 3.72 V with VINREG_RATIO 40x below */
+    { SC_VINREG, 0 },       /* replaced by vinreg_set(), at VINREG_RATIO 40x below */
     { SC_CTRL0, 0x14 },     /* EN_OTG 0 (charging), VINREG 40x (the datasheet's choice below 12 V), 300 kHz, dead time 20 ns */
 };
 #define SETUP_STEPS     (sizeof(setup_table) / sizeof(setup_table[0]))
@@ -123,14 +126,14 @@ static enum otg_request otg_req;
 static enum state otg_prev;         /* the state otg_stop() goes back to: off, hot or fail */
 static bool draining;               /* after otg: no charge until the node has come down */
 static uint32_t otg_stop_ticks;
-static uint8_t ibus_lim, status, status_before, status_after;    /* the last two: around the setup, PSTOP = 1 */
+static uint8_t ibus_lim, vinreg, status, status_before, status_after;    /* the last two: around the setup, PSTOP = 1 */
 static uint8_t regs[SC_BLOCK];      /* the last read-back of 0x00..0x0C, also for ts1c.py read */
 
 /*
  * By BC_LVL 1..3 (default USB, 1.5 A, 3 A): mA. Default USB is taken as 2 A, not 0.5 A: a USB-A to USB-C
  * cable announces it through the resistor in its plug whatever the port can give (docs/SPEC.md). Any
- * other default USB source gets 2 A too: one that cannot give it either sags, and VINREG holds the node
- * at 3.72 V, or cuts its output on overcurrent.
+ * other default USB source gets 2 A too: one that cannot give it either sags, and VINREG holds the node,
+ * or cuts its output on overcurrent.
  */
 static const uint16_t source_ma[4] = { 0, 2000, 1500, 3000 };
 
@@ -138,6 +141,28 @@ static const uint16_t source_ma[4] = { 0, 2000, 1500, 3000 };
 static uint8_t ibus_set(uint8_t bc_lvl)
 {
     return (uint8_t)(source_ma[bc_lvl] * 128u / 3000u - 1u);
+}
+
+#define VINREG_MIN_MV   3720        /* SET 92 */
+#define VINREG_MAX_MV   4480        /* SET 111, the datasheet's 0x6F at 40x */
+#define VINREG_ABOVE_MV 300
+
+/*
+ * VINREG at 40x: SET = mV / 40 - 1, rounded up, for VINREG_ABOVE_MV over the supercapacitor within
+ * VINREG_MIN_MV..VINREG_MAX_MV. With the node held at a fixed 3.72 V the SC8815 stopped charging once
+ * the supercapacitor reached ~3.6 V and did not start again; after a reset it stopped again within
+ * seconds (docs/iron.md 1.7).
+ */
+static uint8_t vinreg_set(int32_t vbat_mv)
+{
+    int32_t mv = vbat_mv + VINREG_ABOVE_MV;
+
+    if (mv < VINREG_MIN_MV) {
+        mv = VINREG_MIN_MV;
+    } else if (mv > VINREG_MAX_MV) {
+        mv = VINREG_MAX_MV;
+    }
+    return (uint8_t)((mv + 39) / 40 - 1);
 }
 
 /* (SET + 1) / 256 x 3 x 10 mV / 5 mOhm, in mA. */
@@ -164,7 +189,7 @@ static void stop(enum state next, const char *why, uint32_t s_now, const struct 
     R32_PB_CLR = PIN_VIN_SWITCH;
     state = next;
     eoc = false;
-    log_printf("charge: stop at %lus, %s;", s_now, why);
+    log_printf("charge: stop at %lus, %s, VINREG %umV;", s_now, why, (vinreg + 1u) * 40u);
     log_values(s);
 }
 
@@ -209,10 +234,12 @@ static void start(const struct sense *s, uint32_t s_now)
 {
     struct reg_value table[SETUP_STEPS];
     uint8_t ibus = ibus_set(s->bc_lvl);
+    uint8_t vin = vinreg_set(s->sc_vbat_mv);
 
     for (unsigned i = 0; i < SETUP_STEPS; i++) {
         table[i].reg = setup_table[i].reg;
-        table[i].value = setup_table[i].reg == SC_IBUS_LIM ? ibus : setup_table[i].value;
+        table[i].value = setup_table[i].reg == SC_IBUS_LIM ? ibus
+                       : setup_table[i].reg == SC_VINREG ? vin : setup_table[i].value;
     }
     if (!setup(table, SETUP_STEPS)) {
         state = FAIL;
@@ -220,6 +247,7 @@ static void start(const struct sense *s, uint32_t s_now)
         return;
     }
     ibus_lim = ibus;
+    vinreg = vin;
     R32_PB_OUT |= PIN_VIN_SWITCH;   /* the input once the charging mode is set, then the converter */
     R32_PB_CLR = PIN_PSTOP;
     state = ON;
@@ -325,11 +353,22 @@ void charge_tick(uint32_t ticks)
             stop(OFF, "supercap NTC reads 0C, open", s_now, s);
         } else if (!i2c_read(&i2c_charger, SC8815_ADDR, SC_STATUS, &status, 1)) {
             stop(OFF, "SC8815 NACK reading STATUS", s_now, s);
-        } else if (((status & SC_EOC) != 0) != eoc) {
-            eoc = !eoc;
-            log_printf("charge: %s at %lus, STATUS 0x%02x;", eoc ? "EOC" : "EOC cleared, charging again",
-                       s_now, status);
-            log_values(s);
+        } else {
+            uint8_t vin = vinreg_set(s->sc_vbat_mv);
+
+            if (((status & SC_EOC) != 0) != eoc) {
+                eoc = !eoc;
+                log_printf("charge: %s at %lus, STATUS 0x%02x, VINREG %umV;",
+                           eoc ? "EOC" : "EOC cleared, charging again", s_now, status, (vinreg + 1u) * 40u);
+                log_values(s);
+            }
+            if (vin != vinreg) {
+                if (i2c_write(&i2c_charger, SC8815_ADDR, SC_VINREG, vin)) {
+                    vinreg = vin;
+                } else {
+                    stop(OFF, "SC8815 NACK writing VINREG", s_now, s);
+                }
+            }
         }
         break;
     case HOT:
