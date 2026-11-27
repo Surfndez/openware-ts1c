@@ -1,6 +1,7 @@
 /*
  * The station's home screen on its display (oled.c): the iron's telemetry from ble_station.c as the status bar,
- * the tip temperature, the setpoint, the supercapacitor voltage and the heater power. Station only.
+ * the tip temperature, the setpoint, the supercapacitor voltage and the heater power; and the encoder and the
+ * buttons: the encoder sets the iron's temperature, button A turns its heat on and off. Station only.
  */
 
 #ifndef UI_STATION_H
@@ -8,11 +9,27 @@
 
 #if defined(BOARD_STATION)
 
-/* Initialise the display and show the screen of no link. Call once from main() after board_init(). */
+#include <stdbool.h>
+
+#include "../common/usb.h"
+
+/*
+ * Set the buttons (PA0, PA1) and the encoder (PA5, PA6) as inputs with pull-ups, initialise the display and show the
+ * screen of no link. Call once from main() after board_init().
+ */
 void ui_station_init(void);
 
-/* Redraw and send the screen if the iron's state has changed since the last one; call from the main loop. */
+/*
+ * Poll the encoder and the buttons, send the setpoint or the heat on/off to the iron when due, and redraw and send the
+ * screen if it has changed since the last one; call from the main loop.
+ */
 void ui_station_poll(void);
+
+/*
+ * usb_config.extra_out: REQ_INPUT with no data, wValue INPUT_ENC (wIndex the signed number of encoder steps),
+ * INPUT_A or INPUT_B; feeds the same code as the real encoder and buttons. Anything else STALLs.
+ */
+bool ui_station_usb_out(const struct usb_setup *req, const uint8_t *data, uint16_t len);
 
 #endif
 

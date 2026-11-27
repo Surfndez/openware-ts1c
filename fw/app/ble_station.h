@@ -19,10 +19,21 @@ struct station_link {
     uint32_t seq;
     /* The telemetry words of the last reading, enum ts1c_tel in ironos.h; meaningful while linked. */
     int32_t tel[TS1C_TEL_COUNT];
+    /* A SetTemperature write is queued or on its way, or the telemetry read after it has not come yet: tel[] does not show it. */
+    bool write_busy;
+    /* The value of the last ble_station_set_temperature(); meaningful while write_busy. */
+    uint16_t write_c;
 };
 
 /* The state; ble_poll() writes it, so read it from the main loop. */
 const struct station_link *ble_station_link(void);
+
+/*
+ * Writes c (deg C, 0 = heat off) to the iron's SetTemperature. false if the link is not up or the iron has no such
+ * characteristic; otherwise the value is queued (a newer one replaces a queued one) and goes out when no other GATT
+ * procedure runs, after which the telemetry is read at once.
+ */
+bool ble_station_set_temperature(uint16_t c);
 
 #endif
 

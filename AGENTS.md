@@ -63,7 +63,11 @@
   телеметрии 9eae1100 (25 слов, `enum ts1c_tel`; паяльник отдаёт, станция читает при связи и пишет в лог, потом
   перечитывает через 1 с после каждого чтения для экрана, `ble_station.h`); `mem.c` — `__aeabi_memcpy` для библиотеки
 - `fw/app/oled.c` (только станция) — SSD1306 128×64 на SPI0 (PA13 SCK, PA14 MOSI, PA12 RES#, PB17 D/C, PB18 CS), кадр
-  `oled_fb` 1 КБ, примитивы и шрифт перенесены из GyverOLED (MIT); `ui_station.c` — главный экран из телеметрии паяльника.
+  `oled_fb` 1 КБ, примитивы и шрифт перенесены из GyverOLED (MIT); `ui_station.c` — главный экран из телеметрии паяльника
+  и управление: энкодер (PA5/PA6) меняет уставку на 1 °C; если паяльник греет, через 0.5 с после последнего щелчка
+  станция пишет её паяльнику (`ble_station_set_temperature`), при выключенном нагреве уставка только показывается 2 с;
+  короткое A — нагрев вкл/выкл, B ничего; запрос USB `REQ_INPUT`
+  подставляет щелчки и нажатия (`ts1c.py input enc+N|enc-N|a|b`).
   Код IronOS (GPL-3.0) не брать: прошивка собирается с закрытой библиотекой WCH
 - `fw/app/sense.c` (только паяльник) — замеры без нагрева раз в секунду: АЦП CH579, АЦП SC8815
   (включён PB15 = 0 при PSTOP = PB14 = 1, пишется только AD_START), FUSB302, акселерометр; значения —
@@ -101,7 +105,7 @@
   нет. До первой команды rtip,
   otg или reg выводы нагрева не тронуты, после неё PA3, PA6, PB1, PB0 — выходы в 0. Включать rtip, otg,
   pulse и reg на паяльнике — только по слову владельца
-- `tools/ts1c.py [--board station|iron]` — `info`, `read`, `reset`, `heat`, `flash FILE.hex`, `log [-f]`, `fault [--clear]`,
+- `tools/ts1c.py [--board station|iron]` — `info`, `read`, `reset`, `heat`, `input`, `flash FILE.hex`, `log [-f]`, `fault [--clear]`,
   `screen ADDR OUT.png` (кадр экрана станции в PNG) по USB; `tools/dump.py` — снимает флеш; `tools/mkhex.py` — переписывает hex от objcopy в форму
   родного файла (и склеивает несколько)
 - Обе платы — на USB acetone.lc, проброшены по физическому порту в ВМ 302 airzone-build
@@ -112,7 +116,7 @@
 - `Makefile` — плата выбирается `BOARD=station` (по умолчанию) или `BOARD=iron`, выход в `build/<board>/`;
   `make loader` (hex для разовой установки через USB-диск Miniware: `build/<board>/ts1c_install.hex`), `make app`,
   `make flash` (собрать приложение и прошить по USB), `make info`, `make heat MODE=off|rtip|otg|pulse`,
-  `make heat MODE=reg TEMP=...` (только паяльник), `make log` (лог разом),
+  `make heat MODE=reg TEMP=...` (только паяльник), `make input KEY=enc+N|enc-N|a|b` (только станция), `make log` (лог разом),
   `make log-follow` (следить), `make fault` (запись падения), `make dump` (только станция),
   `make screen` (только станция: кадр экрана в `build/station/screen.png`, на плате должна быть последняя сборка), `make clean`;
   тулчейн — `arm-none-eabi-gcc` из `/opt/homebrew/bin`; хост станции — `STATION_HOST`; после каждой

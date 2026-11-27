@@ -98,7 +98,8 @@ Needs `arm-none-eabi-gcc` (`/opt/homebrew/bin`) and Python 3.
   128×64, lit pixels white.
 
 On the host `tools/ts1c.py` also does `read ADDR LEN [-o FILE]`, `reset [--loader]`,
-`screen ADDR OUT.png` and, on the iron,
+`screen ADDR OUT.png`, on the station `input enc+N|enc-N|a|b` (`make input KEY=...`: the encoder's steps or a
+short press of A or B, as if on the board) and, on the iron,
 `heat off|rtip|otg|pulse` and `heat reg TEMP` (heating steps 1 to 3 below).
 
 ### Debugging
@@ -151,6 +152,10 @@ PineSAM and PineTool clients use, so that a phone can stand in for the station l
   setpoint (`OFF` at 0) and the supercap voltage at the right, a power bar (40 W full), and icons for
   the supercap level, charging, idle on USB, heating and the link; `---` until the first telemetry of a
   link.
+- The station's encoder and buttons (`fw/app/ui_station.c`): a turn changes the target temperature by 1 °C a
+  step (100-400 °C, 300 at start; it follows the iron's setpoint while the iron heats), shown in the setpoint box for 2 s; 0.5 s after the last step,
+  if the iron heats, the station writes the target to the iron's SetTemperature over Bluetooth (the iron's `reg`).
+  A short press of A (released before 525 ms) turns the heat off (writes 0) or on (writes the target); B does nothing yet.
 - `make log` and `make log BOARD=iron` show both ends: `ble: found ...`, `ble: DeviceID ...`,
   `ble: BulkData ...`, `ble: telemetry ...` on the station, `ble: advertising as ...`, `ble: connected to ...` on the iron.
 - The iron measures without heating (`fw/app/sense.c`, software I2C in `fw/app/i2c.c`), each

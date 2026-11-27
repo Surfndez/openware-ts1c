@@ -126,6 +126,7 @@ struct info {
 #define REQ_POKE            0x04u   /* OUT 0x40: RAM 0x20000000-0x20007FFF or peripherals 0x40000000-0x4000FFFF except the flash controller */
 #define REQ_RESET           0x06u   /* OUT 0x40, wValue RESET_NORMAL or RESET_LOADER */
 #define REQ_HEAT            0x07u   /* OUT 0x40, no data, iron app only: wValue HEAT_OFF, HEAT_RTIP, HEAT_OTG, HEAT_PULSE or HEAT_REG; wIndex the setpoint for HEAT_REG */
+#define REQ_INPUT           0x08u   /* OUT 0x40, no data, station app only: wValue INPUT_ENC (wIndex the encoder steps as int16, + up), INPUT_A or INPUT_B (a short press and release) */
 
 #define RESET_NORMAL        0       /* the loader starts the application */
 #define RESET_LOADER        1       /* stay in the loader */
@@ -136,5 +137,9 @@ struct info {
 #define HEAT_PULSE          3       /* one 100 ms heater pulse from the 12 V of the reverse mode; accepted only in it */
 #define HEAT_REG            4       /* hold the tip at wIndex deg C (1..400) from the 12 V of the reverse mode */
 #define HEAT_REG_MAX_C      400     /* the ceiling of the HEAT_REG setpoint and of the tip, deg C */
+
+#define INPUT_ENC           0       /* REQ_INPUT: encoder steps */
+#define INPUT_A             1       /* REQ_INPUT: button A, a short press */
+#define INPUT_B             2       /* REQ_INPUT: button B, a short press */
 
 #endif

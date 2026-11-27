@@ -1,9 +1,11 @@
 /*
  * The station as an IronOS central (role of Central/APP/central.c of the WCH SDK, reworked): it scans
  * for a device whose advertising carries the IronOS Bulk service UUID, connects, finds the Bulk
- * service, reads DeviceID by UUID, then BulkData and the TS1C telemetry characteristic, each a long read by
- * offset at the default MTU of 23, once per link, and logs them, then keeps the link and reads the telemetry again,
- * 1 s after each read ends, without a log line, for the user interface (ble_station.h). After a disconnect it scans again. No pairing.
+ * service, reads DeviceID by UUID, finds the SetTemperature characteristic, then reads BulkData and the TS1C
+ * telemetry characteristic, each a long read by offset at the default MTU of 23, once per link, and logs them, then
+ * keeps the link and reads the telemetry again, 1 s after each read ends, without a log line, for the user interface
+ * (ble_station.h). SetTemperature is written on the user interface's request, between the reads. After a disconnect
+ * it scans again. No pairing.
  */
 
 #if defined(BOARD_STATION)
@@ -27,11 +29,14 @@
 #define START_DEVICE_EVT    0x0001u
 #define LINK_TIMEOUT_EVT    0x0002u
 #define TEL_READ_EVT        0x0004u
+#define WRITE_EVT           0x0008u
 
 enum step {
     STEP_IDLE,
     STEP_SERVICE,           /* finding the Bulk service */
     STEP_DEVICE_ID,         /* reading DeviceID by UUID */
+    STEP_SET_HANDLE,        /* finding the SetTemperature characteristic by UUID */
+    STEP_WRITE,             /* writing SetTemperature */
     STEP_READ_HANDLE,       /* reading the current long_reads[] characteristic by UUID, for its handle */
     STEP_READ_DATA,         /* long read of it */
 };
@@ -52,6 +57,11 @@ static struct station_link link_state;
 static unsigned read_index;                 /* the long_reads[] entry being read */
 static uint16_t read_handle;                /* its handle, 0 = not found */
 static uint16_t tel_handle;                 /* the telemetry's, found by the first pass of the link, 0 = not yet */
+static uint16_t set_handle;                 /* SetTemperature's, found by the first pass of the link, 0 = none */
+static bool write_pending;                  /* a SetTemperature value waits for the GATT procedures to be idle */
+static uint16_t write_value;                /* the value waiting */
+static uint16_t written_value;              /* the one being written */
+static bool write_done;                     /* a write has ended; the next telemetry stored shows its result */
 static uint16_t read_len;                   /* bytes of it received */
 static uint8_t read_count;                  /* read blob responses of the long read */
 
@@ -59,18 +69,22 @@ static const uint8_t bulk_service_uuid[ATT_UUID_SIZE] = IRONOS_BULK_UUID(IRONOS_
 static const uint8_t bulk_data_uuid[ATT_UUID_SIZE] = IRONOS_BULK_UUID(IRONOS_BULK_DATA);
 static const uint8_t device_id_uuid[ATT_UUID_SIZE] = IRONOS_BULK_UUID(IRONOS_BULK_DEVICE_ID);
 static const uint8_t telemetry_uuid[ATT_UUID_SIZE] = IRONOS_BULK_UUID(IRONOS_BULK_TELEMETRY);
+static const uint8_t set_temperature_uuid[ATT_UUID_SIZE] = IRONOS_SETTINGS_UUID(IRONOS_SET_TEMPERATURE);
 
 static uint32_t get_u32(const uint8_t *p)
 {
     return p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
 }
 
-/* The read sequence is over, or could not go on: while the telemetry is being read at all, it is read again in a second. */
-static void read_idle(void)
+/* The GATT procedures are over, or could not go on: a waiting write goes out at once, the telemetry is read again in a second. */
+static void gatt_idle(void)
 {
     step = STEP_IDLE;
     if (link_state.linked) {
         tmos_start_task(station_task, TEL_READ_EVT, TEL_PERIOD);
+        if (write_pending) {
+            tmos_set_event(station_task, WRITE_EVT);
+        }
     }
 }
 
@@ -108,17 +122,18 @@ static bool adv_has_bulk_service(const gapDeviceInfoEvent_t *info)
     return has;
 }
 
-static void read_by_uuid(const uint8_t *uuid)
+/* Reads the characteristic of the UUID found between the handles start and end. */
+static void read_by_uuid(const uint8_t *uuid, uint16_t start, uint16_t end)
 {
     attReadByTypeReq_t req;
 
-    req.startHandle = service_start;
-    req.endHandle = service_end;
+    req.startHandle = start;
+    req.endHandle = end;
     req.type.len = ATT_UUID_SIZE;
     tmos_memcpy(req.type.uuid, uuid, ATT_UUID_SIZE);
     if (GATT_ReadUsingCharUUID(conn_handle, &req, station_task) != SUCCESS) {
         log_printf("ble: read by UUID could not start\n");
-        read_idle();
+        gatt_idle();
     }
 }
 
@@ -159,12 +174,19 @@ static void log_tel(uint16_t len, uint8_t reads)
                v[TS1C_TEL_TIP_MOHM]);
 }
 
-/* Decodes tel into the state the user interface reads; the first reading of a link makes it linked. */
+/*
+ * Decodes tel into the state the user interface reads; the first reading of a link makes it linked. A reading after a
+ * write has ended shows its result, so the write is no longer busy unless another one waits.
+ */
 static void store_tel(void)
 {
     for (unsigned i = 0; i < TS1C_TEL_COUNT; i++) {
         link_state.tel[i] = (int32_t)get_u32(&tel[i * 4u]);
     }
+    if (write_done && !write_pending) {
+        link_state.write_busy = false;
+    }
+    write_done = false;
     link_state.linked = true;
     link_state.seq++;
 }
@@ -199,7 +221,7 @@ static void long_read(uint16_t handle)
     step = STEP_READ_DATA;
     if (GATT_ReadLongCharValue(conn_handle, &req, station_task) != SUCCESS) {
         log_printf("ble: long read could not start\n");
-        read_idle();
+        gatt_idle();
     }
 }
 
@@ -208,12 +230,39 @@ static void start_read(unsigned i)
 {
     read_index = i;
     if (i >= sizeof(long_reads) / sizeof(long_reads[0])) {
-        read_idle();
+        gatt_idle();
         return;
     }
     read_handle = 0;
     step = STEP_READ_HANDLE;
-    read_by_uuid(long_reads[i].uuid);
+    read_by_uuid(long_reads[i].uuid, service_start, service_end);
+}
+
+/* Sends the waiting SetTemperature if the link is up and idle; otherwise, or if it cannot start, it stays waiting. */
+static void write_start(void)
+{
+    attWriteReq_t req;
+
+    if (!write_pending || conn_handle == GAP_CONNHANDLE_INIT || step != STEP_IDLE) {
+        return;
+    }
+    req.cmd = FALSE;
+    req.sig = FALSE;
+    req.handle = set_handle;
+    req.len = 2;
+    req.pValue = GATT_bm_alloc(conn_handle, ATT_WRITE_REQ, req.len, NULL, 0);
+    if (req.pValue == NULL) {
+        return;
+    }
+    req.pValue[0] = write_value & 0xFFu;
+    req.pValue[1] = write_value >> 8;
+    if (GATT_WriteCharValue(conn_handle, &req, station_task) == SUCCESS) {
+        write_pending = false;
+        written_value = write_value;
+        step = STEP_WRITE;
+    } else {
+        GATT_bm_free((gattMsg_t *)&req, ATT_WRITE_REQ);
+    }
 }
 
 /*
@@ -250,7 +299,7 @@ static void gatt_message(gattMsgEvent_t *msg)
             } else {
                 log_printf("ble: Bulk service, handles 0x%04x-0x%04x\n", service_start, service_end);
                 step = STEP_DEVICE_ID;
-                read_by_uuid(device_id_uuid);
+                read_by_uuid(device_id_uuid, service_start, service_end);
             }
         }
         break;
@@ -267,8 +316,33 @@ static void gatt_message(gattMsgEvent_t *msg)
                 log_printf("ble: no DeviceID\n");
                 step = STEP_IDLE;
             } else {
-                start_read(READ_BULK);
+                set_handle = 0;
+                step = STEP_SET_HANDLE;
+                read_by_uuid(set_temperature_uuid, 0x0001u, 0xFFFFu);   /* the Settings service is another one */
             }
+        }
+        break;
+
+    case STEP_SET_HANDLE:
+        if (has_pairs) {
+            set_handle = BUILD_UINT16(msg->msg.readByTypeRsp.pDataList[0], msg->msg.readByTypeRsp.pDataList[1]);
+        }
+        if (read_by_type_done) {
+            if (set_handle == 0) {
+                log_printf("ble: no SetTemperature, writes refused\n");
+            }
+            start_read(READ_BULK);
+        }
+        break;
+
+    case STEP_WRITE:
+        if (msg->method == ATT_WRITE_RSP) {
+            log_printf("ble: SetTemperature %u written\n", (unsigned)written_value);
+        }
+        if (error || msg->method == ATT_WRITE_RSP) {
+            write_done = true;
+            read_index = READ_TEL;      /* the screen shows the result */
+            long_read(tel_handle);
         }
         break;
 
@@ -381,6 +455,10 @@ static void central_event(gapRoleEvent_t *event)
         step = STEP_IDLE;
         tmos_stop_task(station_task, TEL_READ_EVT);
         tel_handle = 0;
+        set_handle = 0;
+        write_pending = false;
+        write_done = false;
+        link_state.write_busy = false;
         link_state.linked = false;
         link_state.seq++;
         scan();
@@ -428,7 +506,12 @@ static tmosEvents station_process_event(tmosTaskID task_id, tmosEvents events)
         GAPRole_CentralStartDevice(station_task, &bond_cbs, &role_cbs);
         return events ^ START_DEVICE_EVT;
     }
+    if (events & WRITE_EVT) {
+        write_start();
+        return events ^ WRITE_EVT;
+    }
     if (events & TEL_READ_EVT) {
+        write_start();                  /* a write goes first; the telemetry is read after it, or now if it could not start */
         if (conn_handle != GAP_CONNHANDLE_INIT && step == STEP_IDLE && tel_handle != 0) {
             read_index = READ_TEL;      /* the handle does not change during a link: no read by UUID */
             long_read(tel_handle);
@@ -446,6 +529,19 @@ static tmosEvents station_process_event(tmosTaskID task_id, tmosEvents events)
 const struct station_link *ble_station_link(void)
 {
     return &link_state;
+}
+
+bool ble_station_set_temperature(uint16_t c)
+{
+    if (!link_state.linked || set_handle == 0) {
+        return false;
+    }
+    write_value = c;
+    write_pending = true;
+    link_state.write_busy = true;
+    link_state.write_c = c;
+    tmos_set_event(station_task, WRITE_EVT);
+    return true;
 }
 
 void ble_role_init(void)

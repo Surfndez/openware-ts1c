@@ -91,6 +91,8 @@ int main(void)
     usb_config.image_id = *(const volatile uint32_t *)APP_IMAGE_ID_ADDR;
 #if defined(BOARD_IRON)
     usb_config.extra_out = heat_usb_out;
+#else
+    usb_config.extra_out = ui_station_usb_out;
 #endif
     usb_init(&usb_config);
     log_printf("app start: image %lu, reset flag %u\n", usb_config.image_id, (unsigned)reset_flag());
