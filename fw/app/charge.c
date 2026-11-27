@@ -16,8 +16,8 @@
  *   - otg: asked for by charge_otg(true), from any state: the charge stopped as above, the PB4 pin must
  *     read 0, then with PSTOP = 1 otg_table is written and read back, PSTOP = 0: 6 V out of VBUS, limits
  *     for one heater pulse. Nothing else is checked while it runs. charge_otg(false) sets PSTOP = 1, then CTRL0 is
- *     written back to 0x04 and the state before otg comes back (hot and fail stay what they were). The
- *     charge starts again through its usual setup, but only once a reading taken after the stop shows the
+ *     written to 0x04 (EN_OTG 0) and the state before otg comes back (hot and fail stay what they were).
+ *     The charge starts again through its usual setup (CTRL0 0x14 among it), but only once a reading taken after the stop shows the
  *     node below NODE_DRAINED_MV.
  */
 
@@ -41,6 +41,7 @@
 #define SC_VBUSREF_I2   0x02u
 #define SC_IBUS_LIM     0x05u
 #define SC_IBAT_LIM     0x06u
+#define SC_VINREG       0x07u
 #define SC_RATIO        0x08u
 #define SC_CTRL0        0x09u
 #define SC_CTRL1        0x0Au
@@ -52,7 +53,10 @@
 /*
  * The charging setup of the stock, in its order (sc_Init 0xEC98, then sc_SetMode(1, ...) 0xED0C; the
  * EN_OTG write and VBUSREF of sc_Init are for discharging and left out). Every bit marked "internal
- * use, don't overwrite" in the datasheet keeps its reset value. IBUS_LIM is set from BC_LVL.
+ * use, don't overwrite" in the datasheet keeps its reset value. IBUS_LIM is set from BC_LVL. VINREG,
+ * which the stock leaves at its reset value 4.5 V, is lowered: the converter steps up as well as down, so
+ * the input may sag, and on the bench a 5.0 V supply reaches the node 0.3 V lower at 0.5 A (~0.6 Ohm of
+ * cable, connectors and PB4), so 4.5 V would cut the current at about 0.7 A (docs/iron.md 1.7).
  */
 struct reg_value {
     uint8_t reg, value;
@@ -64,14 +68,15 @@ static const struct reg_value setup_table[] = {
     { SC_RATIO, 0x2A },     /* reserved bit 5 kept, IBAT 6x, IBUS 3x, VBAT_MON 5x, VBUS 12.5x */
     /*
      * EOC by IBUS, no trickle, auto-termination, internal FB, OVP off, reserved bit 0 kept. The stock
-     * writes 0xC5, EOC by IBAT: below 1/10 of IBAT_LIM (0.3 A) the charge ends. A 5 V source gives the
-     * supercapacitor less: on the bench port VINREG holds the input at 4.5 V and IBAT is 0.1-0.2 A, so
-     * with 0xC5 the SC8815 reports EOC at once. By IBUS the end is 1/10 of the source's limit.
+     * writes 0xC5, EOC by IBAT: below 1/10 of IBAT_LIM (0.3 A) the charge ends. A weak 5 V source gives the
+     * supercapacitor less: on the bench port VINREG 4.5 V held IBAT at 0.1-0.2 A, so with 0xC5 the SC8815
+     * reported EOC at once. By IBUS the end is 1/10 of the source's limit.
      */
     { SC_CTRL1, 0x45 },
     { SC_IBAT_LIM, 25 },    /* the stock's 3.1322 A through 0xEF58: (25 + 1) / 256 x 6 x 10 mV / 2 mOhm = 3.05 A */
     { SC_IBUS_LIM, 0 },     /* replaced by ibus_set() */
-    { SC_CTRL0, 0x04 },     /* EN_OTG 0 (charging), VINREG 100x, 300 kHz, dead time 20 ns */
+    { SC_VINREG, 92 },      /* (92 + 1) x 40 mV = 3.72 V with VINREG_RATIO 40x below */
+    { SC_CTRL0, 0x14 },     /* EN_OTG 0 (charging), VINREG 40x (the datasheet's choice below 12 V), 300 kHz, dead time 20 ns */
 };
 #define SETUP_STEPS     (sizeof(setup_table) / sizeof(setup_table[0]))
 
@@ -121,10 +126,15 @@ static uint32_t otg_stop_ticks;
 static uint8_t ibus_lim, status, status_before, status_after;    /* the last two: around the setup, PSTOP = 1 */
 static uint8_t regs[SC_BLOCK];      /* the last read-back of 0x00..0x0C, also for ts1c.py read */
 
-/* By BC_LVL 1..3 (default USB, 1.5 A, 3 A): mA. */
-static const uint16_t source_ma[4] = { 0, 500, 1500, 3000 };
+/*
+ * By BC_LVL 1..3 (default USB, 1.5 A, 3 A): mA. Default USB is taken as 2 A, not 0.5 A: a USB-A to USB-C
+ * cable announces it through the resistor in its plug whatever the port can give (docs/SPEC.md). Any
+ * other default USB source gets 2 A too: one that cannot give it either sags, and VINREG holds the node
+ * at 3.72 V, or cuts its output on overcurrent.
+ */
+static const uint16_t source_ma[4] = { 0, 2000, 1500, 3000 };
 
-/* 0xF01C at 3x with RS1 = 5 mOhm: SET = I x 128 / 3 A - 1; 0.5, 1.5, 3 A -> 20, 63, 127. */
+/* 0xF01C at 3x with RS1 = 5 mOhm: SET = I x 128 / 3 A - 1; 2, 1.5, 3 A -> 84, 63, 127. */
 static uint8_t ibus_set(uint8_t bc_lvl)
 {
     return (uint8_t)(source_ma[bc_lvl] * 128u / 3000u - 1u);

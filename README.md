@@ -139,13 +139,15 @@ PineSAM and PineTool clients use, so that a phone can stand in for the station l
   drive the heater, PWM or dock pins (PA3, PB1, PA6, PB0, PA2, PB8).
 - The iron charges the supercap from the USB-C input (`fw/app/charge.c`): with PSTOP = 1 it writes
   the SC8815 charging setup of the stock (VCELL 4.1 V, IBAT_LIM 3.05 A, charging mode) and an
-  IBUS_LIM from the source's BC_LVL (0.5, 1.5 or 3 A), reads every register back, then PB4 = 1
+  IBUS_LIM from the source's BC_LVL (2, 1.5 or 3 A: default USB is taken as 2 A, since a USB-A to
+  USB-C cable announces it whatever the port gives) and VINREG 3.72 V, reads every register back, then PB4 = 1
   and PSTOP = 0. It stops (PSTOP = 1, then PB4 = 0) when the source goes, its BC_LVL changes
   (started again with the new limit), the supercap NTC passes 50 °C (again below 40 °C) or reads
   0 °C (open: no charge), or the SC8815 stops answering. Unlike the stock the end of charge is
   judged by IBUS (CTRL1 0x45, not 0xC5): a 5 V source gives the supercap less than 1/10 of
-  IBAT_LIM, and by IBAT the SC8815 reports the end at once. On the bench port VINREG (4.5 V)
-  holds the input at IBUS 0.2-0.28 A.
+  IBAT_LIM, and by IBAT the SC8815 reports the end at once. VINREG is lowered from the stock 4.5 V:
+  the converter steps up as well as down, and at 4.5 V the bench port was held at IBUS 0.2-0.28 A,
+  while the ~0.6 Ohm of the lab supply path would cut the current at about 0.7 A.
 - Heating steps 1 to 3 run only when commanded over USB (`fw/app/heat.c`):
   `make heat BOARD=iron MODE=off|rtip|otg|pulse`, `make heat BOARD=iron MODE=reg TEMP=1..150`
   (`ts1c.py --board iron heat ...`; MODE defaults to off). `rtip` measures the tip resistance once a second as the stock does: PA15 with the PB0 current

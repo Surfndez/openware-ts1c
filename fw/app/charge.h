@@ -1,10 +1,10 @@
 /*
  * The iron charges its supercapacitor from the USB-C input (charge.c), with the SC8815 set up as the
  * stock firmware sets it up for charging (sc_Init 0xEC98, sc_SetMode 0xED0C: 1S at 4.1 V, IBAT_LIM
- * 3.05 A) except CTRL1: the end of charge is judged by IBUS (charge.c). From any 5 V source: the input
- * current limit is what the source advertises on CC (FUSB302 BC_LVL 1, 2, 3 -> 0.5, 1.5, 3 A); when
- * that changes the charge stops and starts again with the new limit. Charging writes CTRL0 0x04, without
- * EN_OTG; the converter runs the other way (EN_OTG, 6 V out of VBUS) only when heat.c asks for it with
+ * 3.05 A) except CTRL1, the end of charge judged by IBUS, and VINREG, 3.72 V at 40x (charge.c). From any
+ * 5 V source: the input current limit follows what the source advertises on CC (FUSB302 BC_LVL 1, 2, 3
+ * -> 2, 1.5, 3 A); when that changes the charge stops and starts again with the new limit. Charging writes
+ * CTRL0 0x14, without EN_OTG; the converter runs the other way (EN_OTG, 6 V out of VBUS) only when heat.c asks for it with
  * charge_otg(), with the input switch PB4 off. The heater pins are not touched here. The station builds
  * none of it.
  */
