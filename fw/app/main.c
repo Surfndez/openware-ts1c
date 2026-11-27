@@ -11,7 +11,8 @@
  * them. Everything is polled from the main loop but the BLE link layer interrupt.
  *
  * The iron also measures (sense.c), logs its values once a minute instead of "alive" and charges its
- * supercapacitor from USB-C (charge.c).
+ * supercapacitor from USB-C (charge.c). A vendor request switches it to heating step 1 (heat.c), which
+ * heats nothing.
  */
 
 #include "../common/board.h"
@@ -20,6 +21,7 @@
 #include "../common/usb.h"
 #include "ble.h"
 #include "charge.h"
+#include "heat.h"
 #include "sense.h"
 
 #define TICK_HZ             10u
@@ -78,6 +80,9 @@ int main(void)
     stack_paint();
     log_init();
     usb_config.image_id = *(const volatile uint32_t *)APP_IMAGE_ID_ADDR;
+#if defined(BOARD_IRON)
+    usb_config.extra_out = heat_usb_out;
+#endif
     usb_init(&usb_config);
     log_printf("app start: image %lu, reset flag %u\n", usb_config.image_id, (unsigned)reset_flag());
 #if defined(BOARD_IRON)
@@ -102,6 +107,7 @@ int main(void)
 #if defined(BOARD_IRON)
             sense_tick(ticks);
             charge_tick(ticks);
+            heat_tick(ticks);
 #else
             if (ticks % (ALIVE_PERIOD_S * TICK_HZ) == 0) {
                 log_printf("alive %lu\n", ticks / TICK_HZ);

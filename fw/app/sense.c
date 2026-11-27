@@ -25,7 +25,7 @@
 
 #define PIN_PSTOP       (1u << 14)  /* PB14: SC8815 PSTOP, 1 = converter stopped */
 #define PIN_CE          (1u << 15)  /* PB15: SC8815 /CE, 0 = chip on */
-#define PIN_ISRC        (1u << 0)   /* PB0: the tip resistance current source; only read here, never driven */
+#define PIN_ISRC        (1u << 0)   /* PB0: the tip resistance current source, driven by heat.c; only read here */
 
 /* ADC inputs, all on port A: AIN0 PA4, AIN1 PA5, AIN12 PA8, AIN2 PA12, AIN5 PA15. */
 #define ADC_PINS        ((1u << 4) | (1u << 5) | (1u << 8) | (1u << 12) | (1u << 15))
@@ -488,6 +488,14 @@ void sense_tick(uint32_t ticks)
     default:
         break;
     }
+}
+
+int32_t sense_tc_uv(void)
+{
+    struct adc_value v;
+
+    adc_measure(AIN_TC, &v);
+    return v.uv;
 }
 
 const struct sense *sense_values(void)

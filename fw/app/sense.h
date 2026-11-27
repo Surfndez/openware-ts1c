@@ -43,6 +43,9 @@ void sense_tick(uint32_t ticks);
 
 const struct sense *sense_values(void);
 
+/* PA15 (the thermocouple amplifier's output) measured now, uV; the values above are left alone. */
+int32_t sense_tc_uv(void);
+
 #endif
 
 #endif

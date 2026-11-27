@@ -125,8 +125,13 @@ struct info {
 #define REQ_WRITE           0x03u   /* OUT 0x40, loader only: words into the writable range, read back and compared */
 #define REQ_POKE            0x04u   /* OUT 0x40: RAM 0x20000000-0x20007FFF or peripherals 0x40000000-0x4000FFFF except the flash controller */
 #define REQ_RESET           0x06u   /* OUT 0x40, wValue RESET_NORMAL or RESET_LOADER */
+#define REQ_HEAT            0x07u   /* OUT 0x40, no data, iron app only: wValue HEAT_OFF, HEAT_RTIP or HEAT_OTG */
 
 #define RESET_NORMAL        0       /* the loader starts the application */
 #define RESET_LOADER        1       /* stay in the loader */
+
+#define HEAT_OFF            0       /* reverse mode stopped, current source off; charging goes on */
+#define HEAT_RTIP           1       /* measure the tip resistance once a second */
+#define HEAT_OTG            2       /* SC8815 in reverse mode, 6 V out of VBUS */
 
 #endif

@@ -31,7 +31,7 @@ CFLAGS  := -mcpu=cortex-m0 -mthumb -Os -Wall -Wextra -ffreestanding -MMD -MP \
 LOADER_OBJ := $(addprefix $(BUILD)/loader/,main.o flash.o board.o usb.o startup.o)
 # ble_iron.c, sense.c, i2c.c, charge.c and ble_station.c compile to nothing on the other board (BOARD_IRON, BOARD_STATION).
 APP_OBJ    := $(addprefix $(BUILD)/app/,main.o fault.o log.o board.o usb.o mem.o \
-                ble.o ble_iron.o ble_station.o sense.o i2c.o charge.o startup.o)
+                ble.o ble_iron.o ble_station.o sense.o i2c.o charge.o heat.o startup.o)
 
 APP_HEX    := $(BUILD)/app/ts1c_app.hex
 INSTALL_HEX := $(BUILD)/ts1c_install.hex
@@ -49,7 +49,7 @@ check_sections = $(OBJDUMP) -h $(1) | awk '/^ *[0-9]+ / { name = $$2; getline; \
 
 .DEFAULT_GOAL := help
 
-.PHONY: help loader app flash info log log-follow fault dump station-env clean FORCE
+.PHONY: help loader app flash info heat log log-follow fault dump station-env clean FORCE
 
 help:
 	@echo "BOARD=station (default) or BOARD=iron selects the board for every target below, e.g. make loader BOARD=iron"
@@ -57,6 +57,7 @@ help:
 	@echo "make app      build $(APP_HEX)"
 	@echo "make flash    build the app and flash it over USB through $(STATION_HOST) (STATION_HOST=user@host to change)"
 	@echo "make info     print what the board reports over USB (loader or app, image id, reset reason)"
+	@echo "make heat     iron only: MODE=off (default), rtip or otg switches the heating step 1 (tip resistance, SC8815 reverse 6 V)"
 	@echo "make log      print the application log kept in the board RAM"
 	@echo "make log-follow  follow the application log over USB (Ctrl-C to stop)"
 	@echo "make fault    print the recorded fault of the application, if any"
@@ -137,6 +138,12 @@ flash: $(APP_HEX) station-env
 info: station-env
 	rsync -aR -e '$(SSH)' tools/ts1c.py $(STATION_HOST):$(REMOTE_DIR)/
 	$(SSH) $(STATION_HOST) 'cd $(REMOTE_DIR) && .venv/bin/python tools/ts1c.py --board $(BOARD) info'
+
+MODE ?= off
+
+heat: station-env
+	rsync -aR -e '$(SSH)' tools/ts1c.py $(STATION_HOST):$(REMOTE_DIR)/
+	$(SSH) $(STATION_HOST) 'cd $(REMOTE_DIR) && .venv/bin/python tools/ts1c.py --board $(BOARD) heat $(MODE)'
 
 log: station-env
 	rsync -aR -e '$(SSH)' tools/ts1c.py $(STATION_HOST):$(REMOTE_DIR)/

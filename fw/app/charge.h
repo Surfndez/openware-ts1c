@@ -3,8 +3,10 @@
  * stock firmware sets it up for charging (sc_Init 0xEC98, sc_SetMode 0xED0C: 1S at 4.1 V, IBAT_LIM
  * 3.05 A) except CTRL1: the end of charge is judged by IBUS (charge.c). From any 5 V source: the input
  * current limit is what the source advertises on CC (FUSB302 BC_LVL 1, 2, 3 -> 0.5, 1.5, 3 A); when
- * that changes the charge stops and starts again with the new limit. The converter only ever charges: CTRL0 is written 0x04,
- * never with EN_OTG, and the heater pins are not touched. The station builds none of it.
+ * that changes the charge stops and starts again with the new limit. Charging writes CTRL0 0x04, without
+ * EN_OTG; the converter runs the other way (EN_OTG, 6 V out of VBUS) only when heat.c asks for it with
+ * charge_otg(), with the input switch PB4 off. The heater pins are not touched here. The station builds
+ * none of it.
  */
 
 #ifndef CHARGE_H
@@ -12,6 +14,7 @@
 
 #if defined(BOARD_IRON)
 
+#include <stdbool.h>
 #include <stdint.h>
 
 /* Once, after sense_init() (which leaves PSTOP = 1): the input switch PB4 an output at 0. */
@@ -23,7 +26,18 @@ void charge_init(void);
  */
 void charge_tick(uint32_t ticks);
 
-/* The state for the sense log line: "off", "on", "eoc", "hot" or "fail". */
+/*
+ * Reverse mode (heat.c): true asks for the SC8815 as a 6 V source on VBUS with PB4 = 0, taken up on the
+ * next charge_tick(); false stops the converter (PSTOP = 1) at once if it runs in that mode, and
+ * charging starts again by itself once the node is down below 5 V, unless it was hot or fail before
+ * (those stay). Charging itself is not stopped.
+ */
+void charge_otg(bool on);
+
+/* True while the converter runs in reverse mode. */
+bool charge_otg_active(void);
+
+/* The state for the sense log line: "off", "on", "eoc", "hot", "fail" or "otg". */
 const char *charge_state(void);
 
 #endif

@@ -89,7 +89,8 @@ Needs `arm-none-eabi-gcc` (`/opt/homebrew/bin`) and Python 3.
 - `make dump` (station only: the iron's bootloader is not dumped) reads the whole flash (the Miniware bootloader included) into
   `vendor/miniware/dump/`, and decodes the configuration word at 0x40010.
 
-On the host `tools/ts1c.py` also does `read ADDR LEN [-o FILE]` and `reset [--loader]`.
+On the host `tools/ts1c.py` also does `read ADDR LEN [-o FILE]`, `reset [--loader]` and, on the iron,
+`heat off|rtip|otg` (heating step 1 below).
 
 ### Debugging
 
@@ -134,8 +135,8 @@ PineSAM and PineTool clients use, so that a phone can stand in for the station l
   VBAT, IBUS, IBAT; the charger is enabled by PB15 = 0 with PSTOP = PB14 held at 1, and only
   AD_START is written), the FUSB302 (device id, BC_LVL of the connected CC line) and an
   accelerometer if one answers (none does on the bench iron). A `sense:` log line once a minute
-  carries every value with its raw reading; it replaces `alive` on the iron. The code never
-  drives the heater, PWM or dock pins (PA3, PB1, PA6, PB0, PA2, PB8) and never sets EN_OTG.
+  carries every value with its raw reading; it replaces `alive` on the iron. The measurements never
+  drive the heater, PWM or dock pins (PA3, PB1, PA6, PB0, PA2, PB8).
 - The iron charges the supercap from the USB-C input (`fw/app/charge.c`): with PSTOP = 1 it writes
   the SC8815 charging setup of the stock (VCELL 4.1 V, IBAT_LIM 3.05 A, charging mode) and an
   IBUS_LIM from the source's BC_LVL (0.5, 1.5 or 3 A), reads every register back, then PB4 = 1
@@ -145,6 +146,17 @@ PineSAM and PineTool clients use, so that a phone can stand in for the station l
   judged by IBUS (CTRL1 0x45, not 0xC5): a 5 V source gives the supercap less than 1/10 of
   IBAT_LIM, and by IBAT the SC8815 reports the end at once. On the bench port VINREG (4.5 V)
   holds the input at IBUS 0.2-0.28 A.
+- Heating step 1 heats nothing and runs only when commanded over USB (`fw/app/heat.c`):
+  `make heat BOARD=iron MODE=off|rtip|otg` (`ts1c.py --board iron heat ...`; MODE defaults to off).
+  `rtip` measures the tip resistance once a second as the stock does: PA15 with the PB0 current source
+  on and off, R = ΔV·1000/91/0.45·0.818 Ω, logged as `heat: rtip ...`. `otg` stops the charge, checks
+  that the PB4 pin reads 0 and runs the SC8815 in reverse mode, 6 V on its VBUS node with a 0.49 A
+  output limit and 1.05 A out of the supercap (the stock: 12 V, 5 A, 10 A), logging `heat: otg ...`
+  once a second; `off` stops the reverse mode (PSTOP = 1) and the current source (PB0 = 0) in the USB
+  request handler itself. Charging is not stopped by `off`; after the reverse mode it starts again once
+  the node reads below 5 V, so that PB4 never puts 6 V onto the USB input.
+  The first `rtip` or `otg` makes PA3, PA6, PB1 and PB0 outputs at 0, the stock's idle heater state;
+  until then they are left as the reset leaves them.
 
 USB, the log and the fault handler work as before; everything is polled from the main loop but the
 BLE link layer interrupt (IRQ 5, `LLE_IRQHandler`). The library needs the 32 768 Hz crystal: the

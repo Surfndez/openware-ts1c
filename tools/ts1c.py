@@ -6,6 +6,7 @@
   ts1c.py info                       what the board reports
   ts1c.py read ADDR LEN [-o FILE]    read memory (hex dump, or a file)
   ts1c.py reset [--loader]           reset; --loader stays in the loader
+  ts1c.py heat {off,rtip,otg}        iron app: heating step 1 off, tip resistance, SC8815 reverse 6 V
   ts1c.py flash FILE.hex             flash the application, restart it, check it runs
   ts1c.py log [-f]                   print the application log; -f keeps following it
   ts1c.py fault [--clear]            print the recorded fault; --clear forgets it
@@ -35,6 +36,8 @@ REQ_ERASE = 0x02
 REQ_WRITE = 0x03
 REQ_POKE = 0x04
 REQ_RESET = 0x06
+REQ_HEAT = 0x07
+HEAT_MODES = {"off": 0, "rtip": 1, "otg": 2}
 BMREQ_VENDOR_IN = 0xC0
 BMREQ_VENDOR_OUT = 0x40
 CHUNK = 64
@@ -299,6 +302,12 @@ def cmd_read(args):
         print(f"{args.addr + offset:08X}  {row.hex(' '):<47}  {text}")
 
 
+def cmd_heat(args):
+    dev = require_device()
+    dev.ctrl_transfer(BMREQ_VENDOR_OUT, REQ_HEAT, HEAT_MODES[args.mode], 0, None)
+    print(f"heat: {args.mode}")
+
+
 def cmd_reset(args):
     dev = require_device()
     send_reset(dev, to_loader=args.loader)
@@ -406,6 +415,9 @@ def main():
     reset = sub.add_parser("reset")
     reset.add_argument("--loader", action="store_true", help="stay in the loader")
     reset.set_defaults(func=cmd_reset)
+    heat = sub.add_parser("heat")
+    heat.add_argument("mode", choices=sorted(HEAT_MODES, key=HEAT_MODES.get))
+    heat.set_defaults(func=cmd_heat)
     flash = sub.add_parser("flash")
     flash.add_argument("file")
     flash.set_defaults(func=cmd_flash)

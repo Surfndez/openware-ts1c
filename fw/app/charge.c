@@ -13,6 +13,12 @@
  *     that stops answering stop it: PSTOP = 1 first, then PB4 = 0.
  *   - hot: stopped by the NTC; back to off below 40 deg C, the pair ntc2_OvertempCheck 0xCF34 meant
  *     (docs/iron.md 1.5).
+ *   - otg: asked for by charge_otg(true), from any state: the charge stopped as above, the PB4 pin must
+ *     read 0, then with PSTOP = 1 otg_table is written and read back, PSTOP = 0: 6 V out of VBUS, low
+ *     limits. Nothing else is checked while it runs. charge_otg(false) sets PSTOP = 1, then CTRL0 is
+ *     written back to 0x04 and the state before otg comes back (hot and fail stay what they were). The
+ *     charge starts again through its usual setup, but only once a reading taken after the stop shows the
+ *     node below NODE_DRAINED_MV.
  */
 
 #if defined(BOARD_IRON)
@@ -31,6 +37,8 @@
 
 #define SC8815_ADDR     0x74u
 #define SC_VBAT_SET     0x00u
+#define SC_VBUSREF_I1   0x01u
+#define SC_VBUSREF_I2   0x02u
 #define SC_IBUS_LIM     0x05u
 #define SC_IBAT_LIM     0x06u
 #define SC_RATIO        0x08u
@@ -46,9 +54,11 @@
  * EN_OTG write and VBUSREF of sc_Init are for discharging and left out). Every bit marked "internal
  * use, don't overwrite" in the datasheet keeps its reset value. IBUS_LIM is set from BC_LVL.
  */
-static const struct {
+struct reg_value {
     uint8_t reg, value;
-} setup_table[] = {
+};
+
+static const struct reg_value setup_table[] = {
     { SC_VBAT_SET, 0x00 },  /* no IR compensation, internal, 1S, VCELL 4.1 V */
     { SC_CTRL3, 0x23 },     /* AD_START, EOC at 1/10 of the limit, PFM (discharging only) */
     { SC_RATIO, 0x2A },     /* reserved bit 5 kept, IBAT 6x, IBUS 3x, VBAT_MON 5x, VBUS 12.5x */
@@ -65,6 +75,24 @@ static const struct {
 };
 #define SETUP_STEPS     (sizeof(setup_table) / sizeof(setup_table[0]))
 
+/*
+ * The reverse mode of the stock: 6 V out of VBUS from the supercapacitor (sc_Init 0xEC98 and
+ * sc_SetMode 0xED0C mode 0, sc_SetVbusRef_Int 0xEACC). Step 1 of heating uses low limits instead of the
+ * stock's 10 A and 5 A. The block 0x00..0x0C is written in this order and read back.
+ */
+static const struct reg_value otg_table[] = {
+    { SC_VBAT_SET, 0x00 },      /* as for charging (sc_Init) */
+    { SC_CTRL3, 0x23 },         /* as for charging: AD_START, EOC at 1/10, PFM */
+    { SC_RATIO, 0x2B },         /* as 0x2A with VBUS 5x: sc_SetVbusRef_Int sets RATIO bit 0 for V <= 10.24 V */
+    { SC_CTRL1, 0x45 },         /* as for charging */
+    { SC_IBAT_LIM, 8 },         /* 1.05 A out of the supercapacitor: (8 + 1) / 256 x 6 x 10 mV / 2 mOhm; the stock 10 A */
+    { SC_IBUS_LIM, 20 },        /* 0.49 A, the output current limit in reverse mode; the stock 5 A */
+    { SC_VBUSREF_I1, 0x95 },    /* 6.0 V as 0xEACC: n = 6 / 5 / 0.002 = 600, VBUSREF_I_SET = (n - 1) >> 2 */
+    { SC_VBUSREF_I2, 0xC0 },    /* VBUSREF_I_SET2 = ((n - 1) & 3) << 6 */
+    { SC_CTRL0, 0x84 },         /* EN_OTG 1 (sc_SetMode mode 0), VINREG 100x, 300 kHz, dead time 20 ns */
+};
+#define OTG_STEPS       (sizeof(otg_table) / sizeof(otg_table[0]))
+
 #define NTC_STOP_DC     500         /* above 50 deg C: stop */
 #define NTC_RESUME_DC   400         /* below 40 deg C: may start again */
 /*
@@ -73,10 +101,22 @@ static const struct {
  */
 #define NTC_OPEN_DC     0
 
-enum state { OFF, ON, HOT, FAIL };
+/*
+ * PB4 = 1 puts the node onto the USB-C VBUS: with the 6 V of the reverse mode still on it, the node's
+ * capacitors would discharge into the USB source. With PB4 = 0 and the converter stopped the node sits
+ * at 4.40-4.48 V (docs/iron.md 1.3), so below this it has come down.
+ */
+#define NODE_DRAINED_MV 5000
+
+enum state { OFF, ON, HOT, FAIL, OTG };
+enum otg_request { OTG_NONE, OTG_START, OTG_STOP };
 
 static enum state state;
 static bool eoc;
+static enum otg_request otg_req;
+static enum state otg_prev;         /* the state otg_stop() goes back to: off, hot or fail */
+static bool draining;               /* after otg: no charge until the node has come down */
+static uint32_t otg_stop_ticks;
 static uint8_t ibus_lim, status, status_before, status_after;    /* the last two: around the setup, PSTOP = 1 */
 static uint8_t regs[SC_BLOCK];      /* the last read-back of 0x00..0x0C, also for ts1c.py read */
 
@@ -111,60 +151,106 @@ static void stop(enum state next, const char *why, uint32_t s_now, const struct 
     log_values(s);
 }
 
-static uint8_t setup_value(unsigned i, uint8_t ibus)
+/* With PSTOP = 1: the table written, the block 0x00..0x0C read back; true if every register reads what was written. */
+static bool setup(const struct reg_value *table, unsigned steps)
 {
-    return setup_table[i].reg == SC_IBUS_LIM ? ibus : setup_table[i].value;
-}
-
-/* With PSTOP = 1: the setup, read back; true if every register reads what it should. */
-static bool setup(uint8_t bc_lvl)
-{
-    uint8_t ibus = ibus_set(bc_lvl);
-
     if (!i2c_read(&i2c_charger, SC8815_ADDR, SC_STATUS, &status_before, 1)) {
-        log_printf("charge: SC8815 NACK reading STATUS, not charging until reset\n");
+        log_printf("charge: SC8815 NACK reading STATUS, setup failed\n");
         return false;
     }
-    for (unsigned i = 0; i < SETUP_STEPS; i++) {
-        if (!i2c_write(&i2c_charger, SC8815_ADDR, setup_table[i].reg, setup_value(i, ibus))) {
-            log_printf("charge: SC8815 NACK writing 0x%02x, not charging until reset\n", setup_table[i].reg);
+    for (unsigned i = 0; i < steps; i++) {
+        if (!i2c_write(&i2c_charger, SC8815_ADDR, table[i].reg, table[i].value)) {
+            log_printf("charge: SC8815 NACK writing 0x%02x, setup failed\n", table[i].reg);
             return false;
         }
     }
     if (!i2c_read(&i2c_charger, SC8815_ADDR, 0, regs, sizeof(regs))
         || !i2c_read(&i2c_charger, SC8815_ADDR, SC_STATUS, &status_after, 1)) {
-        log_printf("charge: SC8815 NACK reading back, not charging until reset\n");
+        log_printf("charge: SC8815 NACK reading back, setup failed\n");
         return false;
     }
-    for (unsigned i = 0; i < SETUP_STEPS; i++) {
-        uint8_t reg = setup_table[i].reg;
+    for (unsigned i = 0; i < steps; i++) {
+        uint8_t reg = table[i].reg;
 
-        if (regs[reg] != setup_value(i, ibus)) {
-            log_printf("charge: SC8815 0x%02x reads 0x%02x, written 0x%02x: not charging until reset\n",
-                       reg, regs[reg], setup_value(i, ibus));
+        if (regs[reg] != table[i].value) {
+            log_printf("charge: SC8815 0x%02x reads 0x%02x, written 0x%02x: setup failed\n",
+                       reg, regs[reg], table[i].value);
             return false;
         }
     }
-    ibus_lim = ibus;
     return true;
+}
+
+static void log_regs(void)
+{
+    log_printf(" 0x00-0x0C %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x;", regs[0],
+               regs[1], regs[2], regs[3], regs[4], regs[5], regs[6], regs[7], regs[8], regs[9], regs[10],
+               regs[11], regs[12]);
 }
 
 static void start(const struct sense *s, uint32_t s_now)
 {
-    if (!setup(s->bc_lvl)) {
+    struct reg_value table[SETUP_STEPS];
+    uint8_t ibus = ibus_set(s->bc_lvl);
+
+    for (unsigned i = 0; i < SETUP_STEPS; i++) {
+        table[i].reg = setup_table[i].reg;
+        table[i].value = setup_table[i].reg == SC_IBUS_LIM ? ibus : setup_table[i].value;
+    }
+    if (!setup(table, SETUP_STEPS)) {
         state = FAIL;
+        log_printf("charge: not charging until reset\n");
         return;
     }
+    ibus_lim = ibus;
     R32_PB_OUT |= PIN_VIN_SWITCH;   /* the input once the charging mode is set, then the converter */
     R32_PB_CLR = PIN_PSTOP;
     state = ON;
     eoc = false;
-    log_printf("charge: start at %lus, BC_LVL %u: IBUS_LIM %u (%lumA) IBAT_LIM %u (3047mA) VBAT 4.1V;"
-               " 0x00-0x0C %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x;"
-               " STATUS 0x%02x before the setup, 0x%02x after;",
-               s_now, s->bc_lvl, ibus_lim, ibus_lim_ma(ibus_lim), regs[SC_IBAT_LIM], regs[0], regs[1],
-               regs[2], regs[3], regs[4], regs[5], regs[6], regs[7], regs[8], regs[9], regs[10], regs[11],
-               regs[12], status_before, status_after);
+    log_printf("charge: start at %lus, BC_LVL %u: IBUS_LIM %u (%lumA) IBAT_LIM %u (3047mA) VBAT 4.1V;",
+               s_now, s->bc_lvl, ibus_lim, ibus_lim_ma(ibus_lim), regs[SC_IBAT_LIM]);
+    log_regs();
+    log_printf(" STATUS 0x%02x before the setup, 0x%02x after;", status_before, status_after);
+    log_values(s);
+}
+
+/* From any state: the charge stopped, the input off, then the reverse mode set up and started. */
+static void otg_start(const struct sense *s, uint32_t s_now)
+{
+    if (state != OTG) {
+        otg_prev = state == HOT || state == FAIL ? state : OFF;
+    }
+    if (state == ON) {
+        stop(OFF, "reverse mode asked for", s_now, s);
+    }
+    if (R32_PB_PIN & PIN_VIN_SWITCH) {
+        log_printf("charge: otg refused at %lus, the input switch PB4 still reads 1\n", s_now);
+        return;
+    }
+    R32_PB_OUT |= PIN_PSTOP;
+    if (!setup(otg_table, OTG_STEPS)) {
+        state = FAIL;
+        log_printf("charge: otg not started, not charging until reset\n");
+        return;
+    }
+    R32_PB_CLR = PIN_PSTOP;
+    state = OTG;
+    eoc = false;
+    log_printf("charge: otg on at %lus, VBUS 6.0V IBUS_LIM 20 (492mA) IBAT_LIM 8 (1055mA);", s_now);
+    log_regs();
+    log_values(s);
+}
+
+static void otg_stop(const struct sense *s, uint32_t ticks)
+{
+    R32_PB_OUT |= PIN_PSTOP;
+    if (!i2c_write(&i2c_charger, SC8815_ADDR, SC_CTRL0, 0x04)) {
+        log_printf("charge: SC8815 NACK writing CTRL0 0x04 at the end of otg\n");
+    }
+    state = otg_prev;
+    draining = true;
+    otg_stop_ticks = ticks;
+    log_printf("charge: otg off at %lus;", ticks / 10u);
     log_values(s);
 }
 
@@ -180,11 +266,30 @@ void charge_tick(uint32_t ticks)
     const struct sense *s = sense_values();
     uint32_t s_now = ticks / 10u;
 
+    if (otg_req != OTG_NONE) {
+        enum otg_request req = otg_req;
+
+        otg_req = OTG_NONE;
+        if (req == OTG_START) {
+            otg_start(s, s_now);
+        } else if (state == OTG) {
+            otg_stop(s, ticks);
+        }
+    }
     if (ticks % 10u != 6u) {
         return;
     }
     switch (state) {
     case OFF:
+        if (draining) {
+            /* 10 ticks hold an SC8815 reading (tick 2) taken after the stop */
+            if (ticks - otg_stop_ticks < 10u || s->sc_vbus_mv >= NODE_DRAINED_MV) {
+                break;
+            }
+            draining = false;
+            log_printf("charge: node down to %ldmV %lus after otg, may charge\n", s->sc_vbus_mv,
+                       (ticks - otg_stop_ticks) / 10u);
+        }
         if (s->bc_lvl != 0 && s->ntc2_dc > NTC_OPEN_DC && s->ntc2_dc <= NTC_STOP_DC) {
             start(s, s_now);
         }
@@ -214,13 +319,31 @@ void charge_tick(uint32_t ticks)
         }
         break;
     case FAIL:
+    case OTG:
         break;
     }
 }
 
+void charge_otg(bool on)
+{
+    if (on) {
+        otg_req = OTG_START;
+        return;
+    }
+    if (state == OTG) {
+        R32_PB_OUT |= PIN_PSTOP;
+    }
+    otg_req = OTG_STOP;
+}
+
+bool charge_otg_active(void)
+{
+    return state == OTG;
+}
+
 const char *charge_state(void)
 {
-    static const char *const name[] = { "off", "on", "hot", "fail" };
+    static const char *const name[] = { "off", "on", "hot", "fail", "otg" };
 
     return state == ON && eoc ? "eoc" : name[state];
 }
