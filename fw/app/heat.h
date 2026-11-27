@@ -2,7 +2,13 @@
  * Heating the iron (heat.c): a vendor USB request (REQ_HEAT) switches the iron between off, a measurement
  * of the tip resistance and the SC8815 in reverse mode at 12 V; in the reverse mode it also fires one 100 ms
  * heater pulse out of the 12 V node and logs the tip and the SC8815 around it; the reg mode holds the tip at a
- * setpoint up to 400 deg C with the stock's controller and four protections. The setpoint also comes over
+ * setpoint up to 400 deg C with the stock's controller and four protections. The reg mode has two power sources:
+ * the supercapacitor through the reverse mode at 12 V (the user's setpoint), and the USB input through the charge
+ * mode (pulses of ~4.8 W, enough for about 150 deg C: the setpoint is then at most 150 deg C). It starts on the
+ * supercapacitor, goes to USB after 30 s with no work while the charge could start, and back when the tip cools 10
+ * deg C below the idle setpoint (in hand), the input goes, or a different setpoint arrives. A switch that has not
+ * come through in 5 s goes back to the supercapacitor (the input did not start) or stops reg (the reverse mode did
+ * not start). Only the source cap has the VBAT, VBUS and no-rise protections. The setpoint also comes over
  * Bluetooth (SetTemperature, ble_iron.c): it starts or changes the reg mode in place and, at 0, turns the heat
  * off; the loss of the link stops the heat whose last command came over Bluetooth. Nothing of it runs until
  * commanded; off stops the reverse mode, a pending pulse, the reg mode and the readings after a pulse at
@@ -33,7 +39,7 @@ bool heat_ble_setpoint(uint16_t c);
 /* The Bluetooth link ended: stops the heat if Bluetooth owns it and a mode is on or pending. */
 void heat_ble_link_lost(void);
 
-/* The reg setpoint in deg C while reg is the mode or pending, else 0. */
+/* The user's reg setpoint in deg C while reg is the mode or pending, else 0, whichever power source reg is on. */
 uint16_t heat_setpoint_c(void);
 
 /* Call on every main loop tick right after charge_tick(): applies a new mode, then the work of the mode. */

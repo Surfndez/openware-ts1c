@@ -399,6 +399,22 @@ bool charge_otg_active(void)
     return state == OTG;
 }
 
+bool charge_input_on(void)
+{
+    return state == ON;
+}
+
+bool charge_input_can_start(void)
+{
+    const struct sense *s = sense_values();
+    enum state back = state == OTG ? otg_prev : state;
+
+    if (back == HOT && s->ntc2_dc < NTC_RESUME_DC) {
+        back = OFF;
+    }
+    return back == OFF && s->bc_lvl != 0 && s->ntc2_dc > NTC_OPEN_DC && s->ntc2_dc <= NTC_STOP_DC;
+}
+
 const char *charge_state(void)
 {
     static const char *const name[] = { "off", "on", "hot", "fail", "otg" };

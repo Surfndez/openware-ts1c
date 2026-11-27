@@ -165,12 +165,21 @@ PineSAM and PineTool clients use, so that a phone can stand in for the station l
   reverse mode as `otg` and, a second after it starts, holds the tip at TEMP °C (at most 400, the
   stock's ceiling) with the stock's controller (heat_Controller 0xD670): a pulse of 0-200 ms on PA3 as
   in `pulse`, ended by the TMR1 interrupt, then the tip measured 45 ms after it; no pulse while the tip
-  reads 400 °C or more. A new TEMP while `reg` runs changes the setpoint in place, without restarting
-  the reverse mode. It stops on its own, with a `heat: reg stop` line, when the SC8815 does not answer, the supercap
+  reads 400 °C or more. A new TEMP while `reg` runs on the supercap changes the setpoint in place,
+  without restarting the reverse mode. It stops on its own, with a `heat: reg stop` line, when the SC8815 does not answer, the supercap
   reads below 2.6 V, the node below 10.8 V, or 2 s of full 200 ms pulses warm the tip by less than
   5 °C. Its first cycle after a reset with nothing heated before sets the thermocouple's zero: if the
   tip reads within 12 °C of the handle, every tip reading is shifted to the handle's temperature until
-  the next reset. `heat: reg ...` logs setpoint, tip, pulse, duty and the SC8815 once a second.
+  the next reset. `heat: reg ...` logs the source, setpoint, tip, pulse, duty and the SC8815 once a second.
+  `reg` has two power sources and starts on the first: the supercap through the reverse mode (`src cap`,
+  the setpoint TEMP) and the USB input while it charges (`src usb`, pulses of ~4.8 W out of the USB node,
+  the setpoint at most 150 °C). It goes to USB when the charge could start (a source on CC, the supercap
+  NTC in range, not hot or failed) and for 30 s no pulse was 100 ms or longer and the tip was never more than 5 °C below the setpoint (`heat: reg idle from usb`); it goes
+  back to the supercap when the tip reads 10 °C below the idle setpoint (taken in hand), the charge
+  stops, or a different TEMP arrives (`heat: reg work from cap ... why ...`). A switch takes 1-2 s with
+  no pulse (one running when the switch to the supercap begins is cut); if the charge has not started 5 s after the reverse mode stopped, it goes back to the
+  supercap, and if the reverse mode has no reading 5 s after it was asked for, `reg` stops. The
+  supercap, node and no-rise stops apply on the supercap only.
   `off` stops TMR0, TMR1, the reverse mode (PSTOP = 1) and the current source (PB0 = 0) in the USB
   request handler itself.
   Over Bluetooth (PineTool, PineSAM) SetTemperature 1..400 starts `reg` at that setpoint or changes it

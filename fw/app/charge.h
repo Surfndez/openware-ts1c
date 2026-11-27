@@ -6,7 +6,9 @@
  * 5 V source: the input current limit follows what the source advertises on CC (FUSB302 BC_LVL 1, 2, 3
  * -> 2, 1.5, 3 A); when that changes the charge stops and starts again with the new limit. Charging writes
  * CTRL0 0x14, without EN_OTG; the converter runs the other way (EN_OTG, 12 V out of VBUS) only when heat.c asks for it with
- * charge_otg(), with the input switch PB4 off. The heater pins are not touched here. The station builds
+ * charge_otg(), with the input switch PB4 off. While the input runs the heater node is the USB input itself
+ * (~4.4-4.9 V), which heat.c's reg mode uses to hold a low setpoint (charge_input_on()); the two directions exclude
+ * each other and a change takes 1-2 s. The heater pins are not touched here. The station builds
  * none of it.
  */
 
@@ -37,6 +39,19 @@ void charge_otg(bool on);
 
 /* True while the converter runs in reverse mode. */
 bool charge_otg_active(void);
+
+/*
+ * True while the input runs: the state is on or eoc, so PB4 = 1 and the converter is set up and started. heat.c
+ * (reg mode, USB source) uses it to know that the USB node is there to pulse from, and that it is gone again.
+ */
+bool charge_input_on(void);
+
+/*
+ * True if the input would start once the reverse mode stops (or now, out of it): a source on CC, the supercapacitor
+ * NTC above 0 and at or below 50 deg C, the state not fail and not hot (or hot but the NTC already below 40 deg C).
+ * heat.c checks it before it leaves the reverse mode for the USB node.
+ */
+bool charge_input_can_start(void);
 
 /* The state for the sense log line: "off", "on", "eoc", "hot", "fail" or "otg". */
 const char *charge_state(void);
