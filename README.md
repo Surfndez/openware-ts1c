@@ -93,8 +93,12 @@ Needs `arm-none-eabi-gcc` (`/opt/homebrew/bin`) and Python 3.
 - `make info` prints what the board reports: loader or app, image id, why it last reset.
 - `make dump` (station only: the iron's bootloader is not dumped) reads the whole flash (the Miniware bootloader included) into
   `vendor/miniware/dump/`, and decodes the configuration word at 0x40010.
+- `make screen` (station only) reads the display's framebuffer over USB (`oled_fb`, its address taken
+  from the ELF just built, so the board must run that build) into `build/station/screen.png`,
+  128×64, lit pixels white.
 
-On the host `tools/ts1c.py` also does `read ADDR LEN [-o FILE]`, `reset [--loader]` and, on the iron,
+On the host `tools/ts1c.py` also does `read ADDR LEN [-o FILE]`, `reset [--loader]`,
+`screen ADDR OUT.png` and, on the iron,
 `heat off|rtip|otg|pulse` and `heat reg TEMP` (heating steps 1 to 3 below).
 
 ### Debugging
@@ -139,8 +143,14 @@ PineSAM and PineTool clients use, so that a phone can stand in for the station l
   `f6d80000-5a10-4eba-aa55-33e27f9bc533` (SetTemperature drives heating, see below; save is
   accepted and nothing is stored). No pairing, no bonds in flash. One link at a time.
 - The station is a central. It scans for the Bulk service UUID, connects, reads DeviceID, then
-  BulkData and the telemetry once per link (each a long read by offset at the default MTU), logs them
-  and keeps the link; after a disconnect it scans again.
+  BulkData and the telemetry (each a long read by offset at the default MTU), logs them once per link
+  and keeps the link, reading the telemetry again 1 s after each read ends for its display; after a
+  disconnect it scans again.
+- The station's display (SSD1306 128×64 on SPI0, `fw/app/oled.c`, ported from GyverOLED, MIT) shows
+  the iron's home screen (`fw/app/ui_station.c`) after the stock one: the tip temperature large, the
+  setpoint (`OFF` at 0) and the supercap voltage at the right, a power bar (40 W full), and icons for
+  the supercap level, charging, idle on USB, heating and the link; `---` until the first telemetry of a
+  link.
 - `make log` and `make log BOARD=iron` show both ends: `ble: found ...`, `ble: DeviceID ...`,
   `ble: BulkData ...`, `ble: telemetry ...` on the station, `ble: advertising as ...`, `ble: connected to ...` on the iron.
 - The iron measures without heating (`fw/app/sense.c`, software I2C in `fw/app/i2c.c`), each

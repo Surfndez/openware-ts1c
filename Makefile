@@ -5,6 +5,7 @@ CC      := $(CROSS)gcc
 AR      := $(CROSS)ar
 OBJCOPY := $(CROSS)objcopy
 OBJDUMP := $(CROSS)objdump
+NM      := $(CROSS)nm
 SIZE    := $(CROSS)size
 
 # The board (BOARD=station or BOARD=iron) sits on USB of this host; tools/ts1c.py runs there.
@@ -29,9 +30,9 @@ CFLAGS  := -mcpu=cortex-m0 -mthumb -Os -Wall -Wextra -ffreestanding -MMD -MP \
            -Ivendor/wch -D__PACKED= -DBOARD_$(if $(filter iron,$(BOARD)),IRON,STATION)
 
 LOADER_OBJ := $(addprefix $(BUILD)/loader/,main.o flash.o board.o usb.o startup.o)
-# ble_iron.c, sense.c, i2c.c, charge.c and ble_station.c compile to nothing on the other board (BOARD_IRON, BOARD_STATION).
+# ble_iron.c, sense.c, i2c.c, charge.c, ble_station.c, oled.c and ui_station.c compile to nothing on the other board (BOARD_IRON, BOARD_STATION).
 APP_OBJ    := $(addprefix $(BUILD)/app/,main.o fault.o log.o board.o usb.o mem.o \
-                ble.o ble_iron.o ble_station.o sense.o i2c.o charge.o heat.o startup.o)
+                ble.o ble_iron.o ble_station.o sense.o i2c.o charge.o heat.o oled.o ui_station.o startup.o)
 
 APP_HEX    := $(BUILD)/app/ts1c_app.hex
 INSTALL_HEX := $(BUILD)/ts1c_install.hex
@@ -49,7 +50,7 @@ check_sections = $(OBJDUMP) -h $(1) | awk '/^ *[0-9]+ / { name = $$2; getline; \
 
 .DEFAULT_GOAL := help
 
-.PHONY: help loader app flash info heat log log-follow fault dump station-env clean FORCE
+.PHONY: help loader app flash info heat log log-follow fault dump screen station-env clean FORCE
 
 help:
 	@echo "BOARD=station (default) or BOARD=iron selects the board for every target below, e.g. make loader BOARD=iron"
@@ -61,6 +62,7 @@ help:
 	@echo "make log      print the application log kept in the board RAM"
 	@echo "make log-follow  follow the application log over USB (Ctrl-C to stop)"
 	@echo "make fault    print the recorded fault of the application, if any"
+	@echo "make screen   station only: read the display framebuffer (oled_fb, found in the last built ELF) over USB into $(BUILD)/screen.png"
 	@echo "make dump     read the station flash over USB (BOARD=station only) into vendor/miniware/dump/"
 	@echo "make clean    remove build output"
 
@@ -168,6 +170,18 @@ else
 	$(SSH) $(STATION_HOST) 'cd $(REMOTE_DIR) && .venv/bin/python tools/dump.py'
 	mkdir -p vendor/miniware/dump
 	rsync -a -e '$(SSH)' $(STATION_HOST):$(REMOTE_DIR)/vendor/miniware/dump/ vendor/miniware/dump/
+endif
+
+# The address of oled_fb comes from the ELF built last: it is the running image's if that is what was flashed.
+screen: $(if $(filter iron,$(BOARD)),,station-env)
+ifeq ($(BOARD),iron)
+	@echo "make screen works for the station only: the iron has no display" >&2; exit 1
+else
+	addr=$$($(NM) $(BUILD)/app/ts1c_app.elf | awk '$$3 == "oled_fb" { print "0x" $$1 }'); \
+	test -n "$$addr" || { echo "oled_fb is not in $(BUILD)/app/ts1c_app.elf: run make app first" >&2; exit 1; }; \
+	rsync -aR -e '$(SSH)' tools/ts1c.py $(STATION_HOST):$(REMOTE_DIR)/ && \
+	$(SSH) $(STATION_HOST) "cd $(REMOTE_DIR) && .venv/bin/python tools/ts1c.py --board $(BOARD) screen $$addr screen.png" && \
+	rsync -a -e '$(SSH)' $(STATION_HOST):$(REMOTE_DIR)/screen.png $(BUILD)/screen.png
 endif
 
 clean:

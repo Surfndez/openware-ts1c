@@ -60,7 +60,11 @@
   библиотеки, калибровка раз в 120 с, прерывание LLE (кроме него — только TMR1 в режиме reg паяльника); `ble_iron.c` — паяльник как
   периферия IronOS, `ble_station.c` — станция как центральное устройство, каждый собирается только
   для своей платы; `ironos.h` — UUID и раскладка BulkData и своей характеристики
-  телеметрии 9eae1100 (25 слов, `enum ts1c_tel`; паяльник отдаёт, станция читает раз за связь и пишет в лог); `mem.c` — `__aeabi_memcpy` для библиотеки
+  телеметрии 9eae1100 (25 слов, `enum ts1c_tel`; паяльник отдаёт, станция читает при связи и пишет в лог, потом
+  перечитывает через 1 с после каждого чтения для экрана, `ble_station.h`); `mem.c` — `__aeabi_memcpy` для библиотеки
+- `fw/app/oled.c` (только станция) — SSD1306 128×64 на SPI0 (PA13 SCK, PA14 MOSI, PA12 RES#, PB17 D/C, PB18 CS), кадр
+  `oled_fb` 1 КБ, примитивы и шрифт перенесены из GyverOLED (MIT); `ui_station.c` — главный экран из телеметрии паяльника.
+  Код IronOS (GPL-3.0) не брать: прошивка собирается с закрытой библиотекой WCH
 - `fw/app/sense.c` (только паяльник) — замеры без нагрева раз в секунду: АЦП CH579, АЦП SC8815
   (включён PB15 = 0 при PSTOP = PB14 = 1, пишется только AD_START), FUSB302, акселерометр; значения —
   в BulkData и телеметрию, строка `sense:` в лог раз в минуту вместо `alive`; `i2c.c` — программный I2C на
@@ -97,8 +101,8 @@
   нет. До первой команды rtip,
   otg или reg выводы нагрева не тронуты, после неё PA3, PA6, PB1, PB0 — выходы в 0. Включать rtip, otg,
   pulse и reg на паяльнике — только по слову владельца
-- `tools/ts1c.py [--board station|iron]` — `info`, `read`, `reset`, `heat`, `flash FILE.hex`, `log [-f]`, `fault [--clear]` по
-  USB; `tools/dump.py` — снимает флеш; `tools/mkhex.py` — переписывает hex от objcopy в форму
+- `tools/ts1c.py [--board station|iron]` — `info`, `read`, `reset`, `heat`, `flash FILE.hex`, `log [-f]`, `fault [--clear]`,
+  `screen ADDR OUT.png` (кадр экрана станции в PNG) по USB; `tools/dump.py` — снимает флеш; `tools/mkhex.py` — переписывает hex от objcopy в форму
   родного файла (и склеивает несколько)
 - Обе платы — на USB acetone.lc, проброшены по физическому порту в ВМ 302 airzone-build
   (10.31.41.232, Debian 13): паяльник — порт 1-2 (`usb0` ВМ), станция — порт 3-3 (`usb4`).
@@ -109,7 +113,8 @@
   `make loader` (hex для разовой установки через USB-диск Miniware: `build/<board>/ts1c_install.hex`), `make app`,
   `make flash` (собрать приложение и прошить по USB), `make info`, `make heat MODE=off|rtip|otg|pulse`,
   `make heat MODE=reg TEMP=...` (только паяльник), `make log` (лог разом),
-  `make log-follow` (следить), `make fault` (запись падения), `make dump` (только станция), `make clean`;
+  `make log-follow` (следить), `make fault` (запись падения), `make dump` (только станция),
+  `make screen` (только станция: кадр экрана в `build/station/screen.png`, на плате должна быть последняя сборка), `make clean`;
   тулчейн — `arm-none-eabi-gcc` из `/opt/homebrew/bin`; хост станции — `STATION_HOST`; после каждой
   компоновки проверяет, что в образе нет размещаемых секций кроме `.image`, `.blelib`, `.data`, `.bss`,
   `.noinit`

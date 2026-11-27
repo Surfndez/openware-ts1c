@@ -2,7 +2,8 @@
  * The station as an IronOS central (role of Central/APP/central.c of the WCH SDK, reworked): it scans
  * for a device whose advertising carries the IronOS Bulk service UUID, connects, finds the Bulk
  * service, reads DeviceID by UUID, then BulkData and the TS1C telemetry characteristic, each a long read by
- * offset at the default MTU of 23, once per link, and logs them, then keeps the link. After a disconnect it scans again. No pairing.
+ * offset at the default MTU of 23, once per link, and logs them, then keeps the link and reads the telemetry again,
+ * 1 s after each read ends, without a log line, for the user interface (ble_station.h). After a disconnect it scans again. No pairing.
  */
 
 #if defined(BOARD_STATION)
@@ -12,6 +13,7 @@
 #include "CH57xBLE_LIB.H"
 
 #include "ble.h"
+#include "ble_station.h"
 #include "ironos.h"
 #include "../common/log.h"
 
@@ -20,9 +22,11 @@
 #define CONN_INTERVAL_MAX   100u
 #define CONN_TIMEOUT        100u        /* 10 ms units: 1 s */
 #define LINK_TIMEOUT        3200u       /* 625 us units: give up connecting after 2 s */
+#define TEL_PERIOD          1600u       /* 625 us units: the telemetry is read again 1 s after a read ends */
 
 #define START_DEVICE_EVT    0x0001u
 #define LINK_TIMEOUT_EVT    0x0002u
+#define TEL_READ_EVT        0x0004u
 
 enum step {
     STEP_IDLE,
@@ -44,8 +48,10 @@ static uint16_t service_start, service_end;
 static bool device_id_read;
 static uint8_t bulk[IRONOS_BULK_SIZE];
 static uint8_t tel[TS1C_TEL_SIZE];
+static struct station_link link_state;
 static unsigned read_index;                 /* the long_reads[] entry being read */
 static uint16_t read_handle;                /* its handle, 0 = not found */
+static uint16_t tel_handle;                 /* the telemetry's, found by the first pass of the link, 0 = not yet */
 static uint16_t read_len;                   /* bytes of it received */
 static uint8_t read_count;                  /* read blob responses of the long read */
 
@@ -57,6 +63,15 @@ static const uint8_t telemetry_uuid[ATT_UUID_SIZE] = IRONOS_BULK_UUID(IRONOS_BUL
 static uint32_t get_u32(const uint8_t *p)
 {
     return p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
+}
+
+/* The read sequence is over, or could not go on: while the telemetry is being read at all, it is read again in a second. */
+static void read_idle(void)
+{
+    step = STEP_IDLE;
+    if (link_state.linked) {
+        tmos_start_task(station_task, TEL_READ_EVT, TEL_PERIOD);
+    }
 }
 
 static void scan(void)
@@ -103,7 +118,7 @@ static void read_by_uuid(const uint8_t *uuid)
     tmos_memcpy(req.type.uuid, uuid, ATT_UUID_SIZE);
     if (GATT_ReadUsingCharUUID(conn_handle, &req, station_task) != SUCCESS) {
         log_printf("ble: read by UUID could not start\n");
-        step = STEP_IDLE;
+        read_idle();
     }
 }
 
@@ -144,24 +159,56 @@ static void log_tel(uint16_t len, uint8_t reads)
                v[TS1C_TEL_TIP_MOHM]);
 }
 
-/* The characteristics read by a long read after DeviceID, in this order; each is logged by its log() once complete. */
+/* Decodes tel into the state the user interface reads; the first reading of a link makes it linked. */
+static void store_tel(void)
+{
+    for (unsigned i = 0; i < TS1C_TEL_COUNT; i++) {
+        link_state.tel[i] = (int32_t)get_u32(&tel[i * 4u]);
+    }
+    link_state.linked = true;
+    link_state.seq++;
+}
+
+enum { READ_BULK, READ_TEL };
+
+/*
+ * The characteristics read by a long read after DeviceID, in this order; each is logged by its log() once complete,
+ * in the first reading of a link only, and handed to its store() if it has one.
+ */
 static const struct long_read {
     const uint8_t *uuid;
     uint8_t *buf;
     uint16_t size;
     const char *name;
     void (*log)(uint16_t len, uint8_t reads);
+    void (*store)(void);
 } long_reads[] = {
-    { bulk_data_uuid, bulk, sizeof(bulk), "BulkData", log_bulk },
-    { telemetry_uuid, tel, sizeof(tel), "telemetry", log_tel },
+    [READ_BULK] = { bulk_data_uuid, bulk, sizeof(bulk), "BulkData", log_bulk, NULL },
+    [READ_TEL] = { telemetry_uuid, tel, sizeof(tel), "telemetry", log_tel, store_tel },
 };
+
+/* Long read of the characteristic at handle into long_reads[read_index].buf. */
+static void long_read(uint16_t handle)
+{
+    attReadBlobReq_t req;
+
+    read_len = 0;
+    read_count = 0;
+    req.handle = handle;
+    req.offset = 0;
+    step = STEP_READ_DATA;
+    if (GATT_ReadLongCharValue(conn_handle, &req, station_task) != SUCCESS) {
+        log_printf("ble: long read could not start\n");
+        read_idle();
+    }
+}
 
 /* Starts the long_reads[] entry i: its handle by UUID first; past the last entry the sequence ends. */
 static void start_read(unsigned i)
 {
     read_index = i;
     if (i >= sizeof(long_reads) / sizeof(long_reads[0])) {
-        step = STEP_IDLE;
+        read_idle();
         return;
     }
     read_handle = 0;
@@ -220,7 +267,7 @@ static void gatt_message(gattMsgEvent_t *msg)
                 log_printf("ble: no DeviceID\n");
                 step = STEP_IDLE;
             } else {
-                start_read(0);
+                start_read(READ_BULK);
             }
         }
         break;
@@ -230,22 +277,15 @@ static void gatt_message(gattMsgEvent_t *msg)
             read_handle = BUILD_UINT16(msg->msg.readByTypeRsp.pDataList[0], msg->msg.readByTypeRsp.pDataList[1]);
         }
         if (read_by_type_done) {
-            attReadBlobReq_t req;
-
             if (read_handle == 0) {
                 log_printf("ble: no %s\n", long_reads[read_index].name);
                 start_read(read_index + 1u);
                 break;
             }
-            read_len = 0;
-            read_count = 0;
-            req.handle = read_handle;
-            req.offset = 0;
-            step = STEP_READ_DATA;
-            if (GATT_ReadLongCharValue(conn_handle, &req, station_task) != SUCCESS) {
-                log_printf("ble: long read could not start\n");
-                step = STEP_IDLE;
+            if (read_index == READ_TEL) {
+                tel_handle = read_handle;
             }
+            long_read(read_handle);
         }
         break;
 
@@ -266,7 +306,12 @@ static void gatt_message(gattMsgEvent_t *msg)
         }
         if (error || (msg->method == ATT_READ_BLOB_RSP && msg->hdr.status != SUCCESS)) {
             if (read_len == r->size) {
-                r->log(read_len, read_count);
+                if (!link_state.linked) {
+                    r->log(read_len, read_count);
+                }
+                if (r->store != NULL) {
+                    r->store();
+                }
             } else {
                 log_printf("ble: %s short: %u bytes\n", r->name, (unsigned)read_len);
             }
@@ -334,6 +379,10 @@ static void central_event(gapRoleEvent_t *event)
         log_printf("ble: disconnected, reason 0x%02x\n", (unsigned)event->linkTerminate.reason);
         conn_handle = GAP_CONNHANDLE_INIT;
         step = STEP_IDLE;
+        tmos_stop_task(station_task, TEL_READ_EVT);
+        tel_handle = 0;
+        link_state.linked = false;
+        link_state.seq++;
         scan();
         break;
 
@@ -379,12 +428,24 @@ static tmosEvents station_process_event(tmosTaskID task_id, tmosEvents events)
         GAPRole_CentralStartDevice(station_task, &bond_cbs, &role_cbs);
         return events ^ START_DEVICE_EVT;
     }
+    if (events & TEL_READ_EVT) {
+        if (conn_handle != GAP_CONNHANDLE_INIT && step == STEP_IDLE && tel_handle != 0) {
+            read_index = READ_TEL;      /* the handle does not change during a link: no read by UUID */
+            long_read(tel_handle);
+        }
+        return events ^ TEL_READ_EVT;
+    }
     if (events & LINK_TIMEOUT_EVT) {
         log_printf("ble: connect timed out\n");
         GAPRole_TerminateLink(INVALID_CONNHANDLE);  /* cancels the attempt, as the WCH example does */
         return events ^ LINK_TIMEOUT_EVT;
     }
     return 0;
+}
+
+const struct station_link *ble_station_link(void)
+{
+    return &link_state;
 }
 
 void ble_role_init(void)

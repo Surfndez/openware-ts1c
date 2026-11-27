@@ -85,6 +85,20 @@ enum ts1c_tel {
     TS1C_TEL_COUNT
 };
 
+/* Values of TS1C_TEL_CHARGE_STATE. */
+#define TS1C_TEL_CHARGE_OFF         0
+#define TS1C_TEL_CHARGE_ON          1
+#define TS1C_TEL_CHARGE_EOC         2
+#define TS1C_TEL_CHARGE_HOT         3
+#define TS1C_TEL_CHARGE_FAIL        4
+#define TS1C_TEL_CHARGE_OTG         5
+
+/* Values of TS1C_TEL_REG_SRC. */
+#define TS1C_TEL_SRC_CAP            0
+#define TS1C_TEL_SRC_TO_USB         1
+#define TS1C_TEL_SRC_USB            2
+#define TS1C_TEL_SRC_TO_CAP         3
+
 #define TS1C_TEL_SIZE               (TS1C_TEL_COUNT * 4u)
 
 #endif

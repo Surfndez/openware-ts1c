@@ -9,7 +9,7 @@
  * time) is in the vector table, see startup.S.
  *
  * Bluetooth (ble.c): the iron serves the IronOS GATT services, the station finds the iron and reads
- * them. Everything is polled from the main loop but the BLE link layer interrupt and, on the iron in the
+ * them; the station shows what it reads on its display (ui_station.c). Everything is polled from the main loop but the BLE link layer interrupt and, on the iron in the
  * reg mode of heat.c, the TMR1 interrupt that ends each heater pulse.
  *
  * The iron also measures (sense.c), logs its values once a minute instead of "alive" and charges its
@@ -25,6 +25,7 @@
 #include "charge.h"
 #include "heat.h"
 #include "sense.h"
+#include "ui_station.h"
 
 #define TICK_HZ             10u
 #define ALIVE_PERIOD_S      5u
@@ -96,6 +97,8 @@ int main(void)
 #if defined(BOARD_IRON)
     sense_init();
     charge_init();
+#else
+    ui_station_init();
 #endif
 
     SYST_RVR = F_SYS_HZ / TICK_HZ - 1u;
@@ -126,6 +129,7 @@ int main(void)
         heat_poll();
         power_hold_poll(ticks * (1000u / TICK_HZ));
 #else
+        ui_station_poll();
         power_poll(ticks * (1000u / TICK_HZ));
 #endif
     }

@@ -6,6 +6,7 @@
   ts1c.py info                       what the board reports
   ts1c.py read ADDR LEN [-o FILE]    read memory (hex dump, or a file)
   ts1c.py reset [--loader]           reset; --loader stays in the loader
+  ts1c.py screen ADDR OUT.png        station app: read the 1024-byte display framebuffer at ADDR (oled_fb) into a 128x64 PNG
   ts1c.py heat {off,rtip,otg,pulse}  iron app: heating off, tip resistance, SC8815 reverse 12 V, one 100 ms heater pulse (in otg only)
   ts1c.py heat reg TEMP              iron app: hold the tip at TEMP deg C (1..400) from the reverse 12 V; heat off stops it
   ts1c.py flash FILE.hex             flash the application, restart it, check it runs
@@ -22,6 +23,7 @@ import codecs
 import struct
 import sys
 import time
+import zlib
 from pathlib import Path
 
 import usb.core
@@ -48,6 +50,10 @@ MODE_LOADER = 1
 MODE_APP = 2
 MODE_NAMES = {MODE_LOADER: "loader", MODE_APP: "app"}
 RESET_FLAGS = {0: "software", 1: "power-on", 2: "watchdog", 3: "reset pin", 5: "wake from shutdown"}
+
+OLED_WIDTH = 128
+OLED_HEIGHT = 64
+OLED_FB_SIZE = OLED_WIDTH * OLED_HEIGHT // 8       # oled_fb in fw/app/oled.h
 
 APP_BASE = 0x6000
 IMAGE_ID_ADDR = APP_BASE + 0x1C
@@ -304,6 +310,28 @@ def cmd_read(args):
         print(f"{args.addr + offset:08X}  {row.hex(' '):<47}  {text}")
 
 
+def framebuffer_png(fb):
+    """A 128x64 1-bit grayscale PNG of the SSD1306 framebuffer: 8 pages of 128 bytes, a byte is 8 pixels of a column, top one in bit 0."""
+    rows = bytearray()
+    for y in range(OLED_HEIGHT):
+        row = [(fb[(y >> 3) * OLED_WIDTH + x] >> (y & 7)) & 1 for x in range(OLED_WIDTH)]
+        rows.append(0)                              # filter type: none
+        for x in range(0, OLED_WIDTH, 8):
+            rows.append(int("".join(map(str, row[x:x + 8])), 2))    # lit pixel = 1 = white
+
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    header = struct.pack(">IIBBBBB", OLED_WIDTH, OLED_HEIGHT, 1, 0, 0, 0, 0)    # 1 bit, grayscale, no interlace
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(bytes(rows)))
+            + chunk(b"IEND", b""))
+
+
+def cmd_screen(args):
+    Path(args.output).write_bytes(framebuffer_png(read_memory(require_device(), args.addr, OLED_FB_SIZE)))
+    print(f"display framebuffer from 0x{args.addr:X} written to {args.output}")
+
+
 def cmd_heat(args):
     if args.mode == "reg":
         if args.temp is None or not 1 <= args.temp <= HEAT_REG_MAX:
@@ -419,6 +447,10 @@ def main():
     read.add_argument("len", type=lambda s: int(s, 0))
     read.add_argument("-o", "--output")
     read.set_defaults(func=cmd_read)
+    screen = sub.add_parser("screen")
+    screen.add_argument("addr", type=lambda s: int(s, 0))
+    screen.add_argument("output")
+    screen.set_defaults(func=cmd_screen)
     reset = sub.add_parser("reset")
     reset.add_argument("--loader", action="store_true", help="stay in the loader")
     reset.set_defaults(func=cmd_reset)
