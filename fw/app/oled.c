@@ -41,6 +41,11 @@
 #define PIN_MOSI        (1u << 14)      /* PA14: SPI0 MOSI */
 #define PIN_DC          (1u << 17)      /* PB17: 0 = command, 1 = data */
 #define PIN_CS          (1u << 18)      /* PB18: chip select, low = selected */
+/*
+ * DC and CS are set through byte 2 of port B (PB16..PB23): a read-modify-write of all of R32_PB_OUT could write back
+ * PB9 that the station's over-current interrupt has just cleared (dock_station.c).
+ */
+#define PB_BYTE2(pins)  ((uint8_t)((pins) >> 16))
 
 #define SPI_DIV         4u              /* 32 MHz / 4 = 8 MHz */
 #define RES_LOW_MS      2u
@@ -173,7 +178,7 @@ static void command(uint8_t c)
     R32_PB_CLR = PIN_DC | PIN_CS;
     spi_byte(c);
     spin_cs();
-    R32_PB_OUT |= PIN_CS;
+    R8_PB_OUT_2 |= PB_BYTE2(PIN_CS);
 }
 
 void oled_flush(void)
@@ -183,13 +188,13 @@ void oled_flush(void)
     for (unsigned i = 0; i < sizeof(window); i++) {
         command(window[i]);
     }
-    R32_PB_OUT |= PIN_DC;
+    R8_PB_OUT_2 |= PB_BYTE2(PIN_DC);
     R32_PB_CLR = PIN_CS;
     for (unsigned i = 0; i < sizeof(oled_fb); i++) {
         spi_byte(oled_fb[i]);
     }
     spin_cs();
-    R32_PB_OUT |= PIN_CS;
+    R8_PB_OUT_2 |= PB_BYTE2(PIN_CS);
 }
 
 void oled_contrast(uint8_t value)
@@ -202,7 +207,7 @@ void oled_init(void)
 {
     /* Idle levels first, then outputs at 20 mA as the stock firmware drives them. */
     R32_PA_OUT |= PIN_RES | PIN_SCK | PIN_MOSI;
-    R32_PB_OUT |= PIN_DC | PIN_CS;
+    R8_PB_OUT_2 |= PB_BYTE2(PIN_DC | PIN_CS);
     R32_PA_DIR |= PIN_RES | PIN_SCK | PIN_MOSI;
     R32_PB_DIR |= PIN_DC | PIN_CS;
     R32_PA_PD_DRV |= PIN_RES | PIN_SCK | PIN_MOSI;

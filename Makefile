@@ -30,9 +30,9 @@ CFLAGS  := -mcpu=cortex-m0 -mthumb -Os -Wall -Wextra -ffreestanding -MMD -MP \
            -Ivendor/wch -D__PACKED= -DBOARD_$(if $(filter iron,$(BOARD)),IRON,STATION)
 
 LOADER_OBJ := $(addprefix $(BUILD)/loader/,main.o flash.o board.o usb.o startup.o)
-# ble_iron.c, sense.c, i2c.c, charge.c, ble_station.c, oled.c and ui_station.c compile to nothing on the other board (BOARD_IRON, BOARD_STATION).
+# ble_iron.c, sense.c, i2c.c, charge.c, ble_station.c, oled.c, ui_station.c and dock_station.c compile to nothing on the other board (BOARD_IRON, BOARD_STATION).
 APP_OBJ    := $(addprefix $(BUILD)/app/,main.o fault.o log.o board.o usb.o mem.o \
-                ble.o ble_iron.o ble_station.o sense.o i2c.o charge.o heat.o oled.o ui_station.o startup.o)
+                ble.o ble_iron.o ble_station.o adc.o sense.o i2c.o charge.o heat.o oled.o ui_station.o dock_station.o startup.o)
 
 APP_HEX    := $(BUILD)/app/ts1c_app.hex
 INSTALL_HEX := $(BUILD)/ts1c_install.hex

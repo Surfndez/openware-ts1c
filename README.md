@@ -156,6 +156,10 @@ PineSAM and PineTool clients use, so that a phone can stand in for the station l
   step (100-400 °C, 300 at start; it follows the iron's setpoint while the iron heats), shown in the setpoint box for 2 s; 0.5 s after the last step,
   if the iron heats, the station writes the target to the iron's SetTemperature over Bluetooth (the iron's `reg`).
   A short press of A (released before 525 ms) turns the heat off (writes 0) or on (writes the target); B does nothing yet.
+- The station powers the dock contacts while the iron sits in it (`fw/app/dock_station.c`, as the stock does): the iron is in
+  the dock when PA2 reads 0 or AIN0 is outside 1.5-2.2 V; the current-limit reference (PWM9 on PB3, 46/128, the stock's value for a 1.5 A PDO) goes
+  on at once, PB9 powers the contacts after 2.5 s, and both go off the moment the iron leaves. A rise on PA9 (over-current)
+  cuts the power, which returns 2 s later.
 - `make log` and `make log BOARD=iron` show both ends: `ble: found ...`, `ble: DeviceID ...`,
   `ble: BulkData ...`, `ble: telemetry ...` on the station, `ble: advertising as ...`, `ble: connected to ...` on the iron.
 - The iron measures without heating (`fw/app/sense.c`, software I2C in `fw/app/i2c.c`), each
@@ -220,7 +224,7 @@ PineSAM and PineTool clients use, so that a phone can stand in for the station l
   until then they are left as the reset leaves them.
 
 USB, the log and the fault handler work as before; everything is polled from the main loop but the
-BLE link layer interrupt (IRQ 5, `LLE_IRQHandler`) and, in `heat reg` on the iron, TMR1 (IRQ 8). The library needs the 32 768 Hz crystal: the
+BLE link layer interrupt (IRQ 5, `LLE_IRQHandler`) and, in `heat reg` on the iron, TMR1 (IRQ 8); on the station GPIO (IRQ 1) for the dock's over-current signal PA9. The library needs the 32 768 Hz crystal: the
 application starts it first and, if the RTC does not count within 3 s, logs it and leaves Bluetooth off.
 The stack (2 KB below 0x20008000) is painted at start; `ts1c.py read 0x20007800 0x800` shows how deep
 it went.

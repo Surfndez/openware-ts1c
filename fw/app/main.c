@@ -1,6 +1,7 @@
 /*
- * Stub application of the TS1C station or iron: on the station keeps the dock off; on the iron holds
- * the power (PA9) and releases it after 7 s without external power on PA5 and without a Bluetooth link,
+ * Stub application of the TS1C station or iron: on the station powers the dock while the iron sits in it
+ * (dock_station.c); on the iron holds the power (PA9) and releases it after 7 s without external power on PA5 and
+ * without a Bluetooth link,
  * or, with the link, once the supercapacitor reads below 2.6 V (power_hold_poll). It feeds
  * the watchdog and answers the common vendor requests (INFO, READ, POKE, RESET)
  * over USB, so the loader tooling can be exercised and the application
@@ -10,7 +11,8 @@
  *
  * Bluetooth (ble.c): the iron serves the IronOS GATT services, the station finds the iron and reads
  * them; the station shows what it reads on its display (ui_station.c). Everything is polled from the main loop but the BLE link layer interrupt and, on the iron in the
- * reg mode of heat.c, the TMR1 interrupt that ends each heater pulse.
+ * reg mode of heat.c, the TMR1 interrupt that ends each heater pulse and, on the station, the GPIO interrupt of
+ * the dock's over-current signal PA9 (dock_station.c).
  *
  * The iron also measures (sense.c), logs its values once a minute instead of "alive" and charges its
  * supercapacitor from USB-C (charge.c). A vendor request (heat.c) measures the tip resistance, runs the
@@ -23,6 +25,7 @@
 #include "../common/usb.h"
 #include "ble.h"
 #include "charge.h"
+#include "dock_station.h"
 #include "heat.h"
 #include "sense.h"
 #include "ui_station.h"
@@ -100,6 +103,7 @@ int main(void)
     sense_init();
     charge_init();
 #else
+    dock_station_init();
     ui_station_init();
 #endif
 
@@ -122,6 +126,7 @@ int main(void)
             charge_tick(ticks);
             heat_tick(ticks);
 #else
+            dock_station_tick();
             if (ticks % (ALIVE_PERIOD_S * TICK_HZ) == 0) {
                 log_printf("alive %lu\n", ticks / TICK_HZ);
             }
