@@ -180,6 +180,8 @@
   `ts1c.py` выполняется там по ssh, `make` делает это сам. Если ВМ перестала видеть устройство
   после частых переподключений, на acetone: `qm monitor 302` → `device_del usb0`, затем
   `device_add usb-host,hostbus=1,hostport=2,id=usb0` (для станции — `usb4`, `hostbus=3,hostport=3`).
+  На той же ВМ — Bluetooth-донгл CSR (`hci0`, bluez) и `bleak` в `/root/ts1c_fw/.venv`: проверки паяльника со
+  стороны клиента IronOS (телефона) — скриптом там, без телефона.
 - `Makefile` — плата выбирается `BOARD=station` (по умолчанию) или `BOARD=iron`, выход в `build/<board>/`;
   `make loader` (hex для разовой установки через USB-диск Miniware: `build/<board>/ts1c_install.hex`), `make app`,
   `make flash` (собрать приложение и прошить по USB), `make info`, `make heat MODE=off|rtip|otg|pulse`,
