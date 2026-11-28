@@ -140,4 +140,9 @@ void dock_station_tick(void)
     }
 }
 
+bool dock_station_iron_in(void)
+{
+    return in_dock;
+}
+
 #endif /* BOARD_STATION */

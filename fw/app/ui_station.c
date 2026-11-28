@@ -7,7 +7,8 @@
  *
  * The controls, after the stock station's (docs/station.md 3.4): the encoder moves the target temperature by 1 deg C a
  * step; 0.5 s after the last step, if the iron is heating, the target is written to it over Bluetooth. A short press
- * of button A turns the heat off (writes 0) or on (writes the target). Button B does nothing.
+ * of button A turns the heat off (writes 0) or on (writes the target). Taking the iron out of the dock turns the heat on
+ * with the target if it is off. Button B does nothing.
  */
 
 #if defined(BOARD_STATION)
@@ -20,6 +21,7 @@
 #include "../common/board.h"
 #include "../common/ts1c.h"
 #include "ble_station.h"
+#include "dock_station.h"
 #include "oled.h"
 #include "ui_station.h"
 
@@ -71,6 +73,7 @@ static uint32_t show_until;
 static bool write_armed;                /* target_c goes to the iron at write_at */
 static uint32_t write_at;
 static bool redraw;
+static bool iron_docked;                /* dock_station_iron_in() at the last poll */
 
 enum { KEY_A, KEY_B, KEY_COUNT };
 
@@ -241,6 +244,15 @@ static void encoder_step(int dir, uint32_t now)
     redraw = true;
 }
 
+/* Writes c (0 = off) to the iron at once, dropping a pending encoder write and the target on show. */
+static void heat_write(uint16_t c)
+{
+    show_target = false;
+    write_armed = false;
+    ble_station_set_temperature(c);
+    redraw = true;
+}
+
 /* A short press and release of a button: A turns the heat off, or on with the target; B has no function yet. */
 static void key_pressed(unsigned key)
 {
@@ -249,10 +261,7 @@ static void key_pressed(unsigned key)
     if (key != KEY_A || !link->linked) {
         return;
     }
-    show_target = false;
-    write_armed = false;
-    ble_station_set_temperature(heat_on(link) ? 0u : (uint16_t)target_c);
-    redraw = true;
+    heat_write(heat_on(link) ? 0u : (uint16_t)target_c);
 }
 
 static void encoder_poll(uint32_t now)
@@ -315,6 +324,10 @@ void ui_station_poll(void)
 
     encoder_poll(now);
     keys_poll(now);
+    if (iron_docked && !dock_station_iron_in() && link->linked && !heat_on(link)) {
+        heat_write((uint16_t)target_c);     /* taken out of the dock: soldering starts, the heat comes on */
+    }
+    iron_docked = dock_station_iron_in();
     if (write_armed && reached(now, write_at)) {
         write_armed = false;
         if (heat_on(link)) {
