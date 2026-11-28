@@ -11,15 +11,19 @@
  * The encoder is decoded in the TMR2 interrupt, 1 kHz, so that no step is lost while the main loop draws a frame; the
  * main loop takes the steps it has counted. The buttons are polled from the main loop.
  *
- * Button B opens the menu, as the stock station's (docs/station.md 1.7) without Language and the disconnect, with the
- * Screen item added: B goes to the next item, after the last one home; A goes home; the encoder changes the value of
- * the item at once; 10 s without input go home. Every change is saved (settings_station.c); a change of the iron's
- * settings (the temperatures and times) is also sent to the iron 0.5 s after the last one (ble_station_send_settings()).
- * The temperatures are kept in deg C; in deg F the encoder steps a deg F copy of each, so that a step of 1 deg F is not
- * lost in the rounding. The menu is a list of four rows, a caret on the current one, its value between turn marks, a
- * scroll bar; "saved" in the band once a change is saved, and the ceiling named in place of the next row when raising a
- * temperature stops at the one above it, both until the next input. On Versions the rows below it show the hardware
- * and firmware: the Miniware loader's version and this build's id on the station, the iron's build id while linked.
+ * Button B opens the menu: the stock station's items (docs/station.md 1.7) without Language and the disconnect, with
+ * the Screen item added; the navigation is not the stock's. The menu has two modes. In the list the encoder moves the
+ * selection, one item a click, stopping at the first and the last; A starts editing the selected item, B goes home.
+ * While editing, the encoder changes the value of the item at once, and A or B go back to the list with the same item
+ * selected; Versions has no value, A shows its page instead. 10 s without input go home from either mode. Every change
+ * is saved (settings_station.c); a change of the iron's settings (the temperatures and times) is also sent to the iron
+ * 0.5 s after the last one (ble_station_send_settings()). The temperatures are kept in deg C; in deg F the encoder steps
+ * a deg F copy of each, so that a step of 1 deg F is not lost in the rounding. The menu is a list of four rows with
+ * their values, a caret on the selected one and a scroll bar; the row being edited has its value between turn marks
+ * and a dotted underline; "saved" in the band once a change is saved, and the ceiling named in place of the next row
+ * when raising a temperature stops at the one above it, both until the next input. The Versions page shows the
+ * hardware and firmware: the Miniware loader's version and this build's id on the station, the iron's build id while
+ * linked.
  */
 
 #if defined(BOARD_STATION)
@@ -48,7 +52,7 @@
 #define DEBOUNCE_TICKS      32u         /* TMOS_GetSystemClock() ticks of 625 us: 20 ms */
 #define LONG_PRESS_TICKS    840u        /* 525 ms: the stock's threshold of a long press */
 #define WRITE_DELAY_TICKS   800u        /* 0.5 s after the last encoder step */
-#define MENU_TIMEOUT_TICKS  16000u      /* 10 s without input in the menu go home */
+#define MENU_TIMEOUT_TICKS  16000u      /* 10 s without input in the menu (either mode) go home */
 #define ANIM_TICKS          400u        /* 250 ms: the redraw tick of an animated home screen */
 #define SHOW_TICKS          3200u       /* 2 s: with the heat off, the target shows this long after the last step */
 #define ENC_TMR_CLK         (F_SYS_HZ / 1000u)  /* TMR2 period: the encoder is sampled at 1 kHz */
@@ -89,7 +93,8 @@ static const char *const item_label[ITEM_COUNT] = {
     [ITEM_STEP] = "Temp Step", [ITEM_LIGHT] = "Back Light", [ITEM_SCREEN] = "Screen", [ITEM_VERSIONS] = "Versions",
 };
 
-static int menu_item = ITEM_HOME;
+static int menu_item = ITEM_HOME;       /* the selected item, ITEM_HOME outside the menu */
+static bool menu_edit;                  /* the selected item is being edited, on Versions its page shown; never at home */
 static uint32_t menu_until;             /* home at this time */
 static bool menu_saved;                 /* the last change has been saved, no input since */
 static int menu_limit = -1;             /* the last step stopped at this temperature (enum temp), no input since */
@@ -297,12 +302,16 @@ static void draw_versions(const struct station_link *link)
     oled_text(small, 6, MENU_Y + 3 * MENU_ROW_H + 2, text, OLED_LEFT, OLED_TOP_CAP);
 }
 
-/* The menu: four rows, a caret on the current one, the value between turn marks, a scroll bar. */
+/*
+ * The menu: four rows, a caret on the selected one, a scroll bar. The selected row being edited also has its value
+ * between turn marks and a dotted underline; Versions being edited is its page instead of the rows.
+ */
 static void draw_menu(const struct station_link *link)
 {
     const struct font *small = &font_ter12b;
     int idx = menu_item;
     int first = idx - 1 < ITEM_COUNT - MENU_ROWS ? idx - 1 : ITEM_COUNT - MENU_ROWS;
+    bool page = menu_edit && idx == ITEM_VERSIONS;
     char text[12];
 
     first = first < 0 ? 0 : first;
@@ -316,10 +325,11 @@ static void draw_menu(const struct station_link *link)
         put_uint(end, ITEM_COUNT);
         oled_text(small, 127, 4, text, OLED_RIGHT, OLED_TOP_CAP);
     }
-    for (int row = 0; row < MENU_ROWS && idx != ITEM_VERSIONS; row++) {
+    for (int row = 0; row < MENU_ROWS && !page; row++) {
         int i = first + row;
         int y = MENU_Y + row * MENU_ROW_H;
         bool cur = i == idx;
+        bool editing = cur && menu_edit;
         int xr = 120;
         int tw;
 
@@ -332,7 +342,7 @@ static void draw_menu(const struct station_link *link)
         if (kind == VALUE_NONE) {
             continue;
         }
-        if (cur) {
+        if (editing) {
             oled_bitmap(xr - 2, y + 3, &icon_arrow_r, OLED_FILL);
             xr -= 6;
         }
@@ -352,12 +362,12 @@ static void draw_menu(const struct station_link *link)
             oled_text(small, xr, y + 2, text, OLED_RIGHT, OLED_TOP_CAP);
             tw = oled_text_width(small, text);
         }
-        if (cur) {
+        if (editing) {
             oled_bitmap(xr - tw - 5, y + 3, &icon_arrow_l, OLED_FILL);
             oled_dots_h(6, 121, y + 11, 2);         /* the row being edited: a dotted underline */
         }
     }
-    if (idx == ITEM_VERSIONS) {
+    if (page) {
         draw_versions(link);
     }
     /* the scroll bar */
@@ -415,7 +425,7 @@ static void work_changed(uint32_t now)
     settings_touched(now, true);
 }
 
-/* One encoder step, +1 or -1, in the menu: changes the value of the item. */
+/* One encoder step, +1 or -1, while editing: changes the value of the selected item. */
 static void menu_encoder_step(int dir, uint32_t now)
 {
     struct station_settings *set = &station_settings;
@@ -461,15 +471,28 @@ static void menu_encoder_step(int dir, uint32_t now)
     settings_touched(now, iron);
 }
 
-/* One encoder step, +1 or -1: in the menu it changes the item; at home it moves the target, shown for 2 s. */
+/* Input in the menu: another 10 s before home, the "saved" mark and the ceiling hint go. */
+static void menu_input(uint32_t now)
+{
+    menu_until = now + MENU_TIMEOUT_TICKS;
+    menu_saved = false;
+    menu_limit = -1;
+    redraw = true;
+}
+
+/*
+ * One encoder step, +1 or -1: in the menu list it moves the selection, editing it changes the value of the item; at home
+ * it moves the target, shown for 2 s.
+ */
 static void encoder_step(int dir, uint32_t now)
 {
     if (menu_item != ITEM_HOME) {
-        menu_until = now + MENU_TIMEOUT_TICKS;
-        menu_saved = false;
-        menu_limit = -1;
-        menu_encoder_step(dir, now);
-        redraw = true;
+        menu_input(now);
+        if (menu_edit) {
+            menu_encoder_step(dir, now);
+        } else {
+            menu_item = clamp_int(menu_item + dir, 0, ITEM_COUNT - 1);
+        }
         return;
     }
     temp_step(TEMP_WORK, dir);
@@ -488,21 +511,29 @@ static void heat_write(uint16_t c)
 }
 
 /*
- * A short press and release of a button. In the menu, A goes home and B to the next item, after the last one home; at
- * home B opens the menu, and A turns the heat off, or on with the target; an iron asleep is woken with the target
- * instead of being turned off.
+ * A short press and release of a button. At home B opens the menu on its first item, and A turns the heat off, or on
+ * with the target; an iron asleep is woken with the target instead of being turned off. In the menu list A starts editing
+ * the selected item and B goes home; while editing A and B go back to the list.
  */
 static void key_pressed(unsigned key, uint32_t now)
 {
     const struct station_link *link = ble_station_link();
 
-    if (menu_item != ITEM_HOME || key == KEY_B) {
-        menu_item = key == KEY_B && menu_item + 1 < ITEM_COUNT ? menu_item + 1 : ITEM_HOME;
-        menu_until = now + MENU_TIMEOUT_TICKS;
-        menu_saved = false;
-        menu_limit = -1;
+    if (menu_item != ITEM_HOME) {
+        menu_input(now);
+        if (menu_edit) {
+            menu_edit = false;
+        } else if (key == KEY_A) {
+            menu_edit = true;
+        } else {
+            menu_item = ITEM_HOME;
+        }
+        return;
+    }
+    if (key == KEY_B) {
+        menu_item = 0;
+        menu_input(now);
         show_target = false;
-        redraw = true;
         return;
     }
     if (!link->linked) {
@@ -627,6 +658,7 @@ void ui_station_poll(void)
     }
     if (menu_item != ITEM_HOME && reached(now, menu_until)) {
         menu_item = ITEM_HOME;
+        menu_edit = false;
         redraw = true;
     }
     if (show_target && reached(now, show_until)) {

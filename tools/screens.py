@@ -5,8 +5,8 @@
 
 HARNESS is tools/screens/harness.c built for the host: it draws the frames on its stdin with ui_station.c,
 home_station.c, oled.c and fonts.c and writes the framebuffer. Every home screen (A, A2, B2, D, C1, C1b, C2) is drawn in
-every state below, and the menu on three of its items; each picture goes to OUT_DIR/<screen>_<state>.png in the panel's
-colours (rows 0..15 yellow, 16..63 cyan), 4 times the size, and all of them to OUT_DIR/sheet.png.
+every state below, and the menu, in the list and in edit mode; each picture goes to OUT_DIR/<screen>_<state>.png in
+the panel's colours (rows 0..15 yellow, 16..63 cyan), 4 times the size, and all of them to OUT_DIR/sheet.png.
 
 The states are the iron's telemetry as the station receives it, built from a bench run of the iron
 (tools/screens/bench.log, one "heat: reg" line a second): the words of one second and the readings of the 127 seconds
@@ -28,7 +28,9 @@ IRONOS_H = os.path.join(ROOT, 'fw', 'app', 'ironos.h')
 
 SCREENS = ['A', 'A2', 'B2', 'D', 'C1', 'C1b', 'C2']        # enum screen in home_station.h
 STATES = ['heat', 'hold', 'dock', 'sleep', 'idle', 'off', 'nolink']
-MENU = [('menu_work', 0, 0, -1), ('menu_limit', 2, 0, 1), ('menu_saved', 8, 1, -1)]    # name, item, saved, limit
+# name, item, edit, saved, limit
+MENU = [('menu_list', 0, 0, 0, -1), ('menu_list_end', 9, 0, 0, -1), ('menu_work', 0, 1, 0, -1),
+        ('menu_limit', 2, 1, 0, 1), ('menu_saved', 0, 1, 1, -1), ('menu_time', 3, 1, 0, -1)]
 WORK_C = 300                                            # Work Temp of the firmware's default settings
 HEATER_OHM = 4.19
 HIST_LEN = 128
@@ -154,8 +156,8 @@ def states():
     return s
 
 
-def frame(st, screen, item=-1, saved=0, limit=-1, anim=0):
-    lines = ['%d %d %d %d %d %d %d' % (screen, item, saved, limit, anim, st['linked'], st['docked']),
+def frame(st, screen, item=-1, edit=0, saved=0, limit=-1, anim=0):
+    lines = ['%d %d %d %d %d %d %d %d' % (screen, item, edit, saved, limit, anim, st['linked'], st['docked']),
              ' '.join(map(str, st['tel'])), str(len(st['hist']))]
     lines += ['%d %d %d %d' % h for h in st['hist']]
     return '\n'.join(lines) + '\n'
@@ -203,8 +205,8 @@ def main():
     for k, name in enumerate(SCREENS):
         for st in STATES:
             pics['%s_%s' % (name, st)] = picture(draw(harness, [frame(s[st], k)]))
-    for name, item, saved, limit in MENU:
-        pics[name] = picture(draw(harness, [frame(s['hold'], 0, item, saved, limit)]))
+    for name, item, edit, saved, limit in MENU:
+        pics[name] = picture(draw(harness, [frame(s['hold'], 0, item, edit, saved, limit)]))
     for name, im in pics.items():
         im.save(os.path.join(out_dir, name + '.png'))
     sheet(pics, os.path.join(out_dir, 'sheet.png'))

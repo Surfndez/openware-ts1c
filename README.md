@@ -185,14 +185,14 @@ PineSAM and PineTool clients use, so that a phone can stand in for the station l
   fast turn loses no steps while a frame is drawn.
   A short press of A (released before 525 ms) turns the heat off (writes 0) or on (writes the target), or, if the iron
   sleeps, writes the target to wake it; taking the iron out of the dock turns the heat on with the target if it is off.
-  B opens the menu of the stock station (V1.60) without Language and the disconnect, with a Screen item: Work Temp,
+  B opens the menu with the stock station's items (V1.60) without Language and the disconnect, with a Screen item: Work Temp,
   Preheat Temp, Sleep Temp, Sleep Time (30-900 s), Idle Time (30-1800 s), Temp Unit, Temp Step (1-25), Back Light
   (1-10), Screen (A, A2, B2, D, C1, C1b, C2), Versions (the Miniware loader's version and the station's build id,
-  `S: 1.8 <id>`, and the iron's, `P: <id>`, while linked). It is a list of four rows: a caret on the current
-  item, its value between turn marks, a scroll bar, the times as m:ss; `saved` once a change is saved, and
+  `S: 1.8 <id>`, and the iron's, `P: <id>`, while linked). It is a list of four rows with their values: a caret on the
+  selected item, a scroll bar, the value of the item being edited between turn marks, the times as m:ss; `saved` once a change is saved, and
   `max = Work Temp` or `max = Preheat Temp` in place of the next row when a temperature stops at the one above it.
-  B goes to the next item and after the last one home, A goes home, the encoder changes the value at once, 10 s without
-  input go home. Preheat is at most Work and Sleep at most Preheat. The settings are kept in the DataFlash
+  In the list the encoder moves the selection, A edits the selected item and B goes home; while editing the encoder
+  changes the value at once and A or B go back to the list; on Versions A shows its page; 10 s without input go home. Preheat is at most Work and Sleep at most Preheat. The settings are kept in the DataFlash
   (`fw/app/settings_station.c`, saved 3 s after the last change) and written to the iron over Bluetooth at every link
   and 0.5 s after a change in the menu.
 - The station powers the dock contacts while the iron sits in it (`fw/app/dock_station.c`, as the stock does): the iron is in
