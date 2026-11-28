@@ -252,11 +252,11 @@
   (пропало больше нового лога, чем было во всём прошлом, — только `[lost N bytes]`); 2 с без пакетов платы — сканирование настраивается заново (bluetoothd может его
   перенастроить)
 - Обе платы — на USB acetone.lc, проброшены по физическому порту в ВМ 302 airzone-build
-  (10.31.41.232, Debian 13): паяльник — порт 3-3 (`usb4` ВМ), станция — порт 1-1.2 (`usb3`); там же лабораторник
+  (10.31.41.232, Debian 13): паяльник — порт 1-1.2 (`usb3` ВМ), станция — порт 3-3 (`usb4`); там же лабораторник
   1-1.1 (`usb5`) и донгл CSR 1-1.3 (`usb2`) — по `qm config 302` и `/sys/bus/usb/devices` acetone.
   `ts1c.py` выполняется там по ssh, `make` делает это сам. Если ВМ перестала видеть устройство
-  после частых переподключений, на acetone: `qm monitor 302` → `device_del usb4`, затем
-  `device_add usb-host,hostbus=3,hostport=3,id=usb4` (для станции — `usb3`, `hostbus=1,hostport=1.2`). Пропали все USB-устройства
+  после частых переподключений, на acetone: `qm monitor 302` → `device_del usb3`, затем
+  `device_add usb-host,hostbus=1,hostport=1.2,id=usb3` (для станции — `usb4`, `hostbus=3,hostport=3`). Пропали все USB-устройства
   ВМ разом (умер контроллер acetone; бывало посреди долгой серии запросов `poke`/`read` раз в ~10 мс, станция при этом работает) —
   на acetone `echo 0000:04:00.3 > /sys/bus/pci/drivers/xhci_hcd/unbind; sleep 2; echo 0000:04:00.3 > /sys/bus/pci/drivers/xhci_hcd/bind`.
   На той же ВМ — Bluetooth-донгл CSR (`hci0`, bluez) и `bleak` в `/root/ts1c_fw/.venv`: проверки паяльника со
