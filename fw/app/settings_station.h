@@ -9,6 +9,7 @@
 
 #if defined(BOARD_STATION)
 
+#include <stdbool.h>
 #include <stdint.h>
 
 /* The ranges, as the stock menu's; the times are multiples of SET_TIME_STEP_S. */
@@ -23,6 +24,7 @@
 #define SET_STEP_MAX        25
 #define SET_LIGHT_MIN       1
 #define SET_LIGHT_MAX       10
+#define SET_SCREEN_COUNT    7           /* the home screens, enum screen in home_station.h */
 
 struct station_settings {
     uint16_t work_c;            /* Work Temp: the home screen's setpoint */
@@ -33,7 +35,7 @@ struct station_settings {
     uint8_t fahrenheit;         /* Temp Unit: 1 = deg F; the temperatures above stay in deg C */
     uint8_t step;               /* Temp Step, in the shown unit */
     uint8_t backlight;          /* Back Light: the display contrast is 25 times this */
-    uint8_t reserved;           /* 0 */
+    uint8_t screen;             /* Screen: the home screen, enum screen in home_station.h, < SET_SCREEN_COUNT */
 };
 
 /* The values in use; change them, then call settings_station_changed(). */
@@ -45,8 +47,8 @@ void settings_station_init(void);
 /* The settings changed at now (ticks of TMOS_GetSystemClock()): they are saved 3 s after the last call. */
 void settings_station_changed(uint32_t now);
 
-/* Save the settings if the 3 s are up; call from the main loop. */
-void settings_station_poll(uint32_t now);
+/* Save the settings if the 3 s are up; call from the main loop. true if it saved them now and read them back as written. */
+bool settings_station_poll(uint32_t now);
 
 #endif
 

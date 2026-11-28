@@ -1,7 +1,7 @@
 /*
- * The station's home screen on its display (oled.c): the iron's telemetry from ble_station.c as the status bar,
- * the tip temperature, the setpoint, the supercapacitor voltage and the heater power; and the encoder and the
- * buttons: the encoder sets the iron's temperature, button A turns its heat on and off. Station only.
+ * The station's user interface on its display (oled.c): the home screen of the iron's telemetry from ble_station.c
+ * (home_station.c) and the menu of the settings; and the encoder and the buttons: the encoder sets the iron's
+ * temperature, button A turns its heat on and off, button B opens the menu. Station only.
  */
 
 #ifndef UI_STATION_H

@@ -134,4 +134,22 @@ enum ts1c_set {
 
 #define TS1C_TEL_SIZE               (TS1C_TEL_COUNT * 4u)
 
+/*
+ * The iron's inputs as its charge (charge.c) treats them, which the station's screens show as what each input can give.
+ * The dock counts as present from TS1C_DOCK_MIN_MV on its contacts (dock_PowerTask 0x10F3C takes it above 4 V, PA12 x 11)
+ * and gets the input current limit TS1C_DOCK_MA. USB-C gets ts1c_source_ma() by BC_LVL 1..3 (default USB, 1.5 A, 3 A).
+ * Default USB is taken as 2 A, not 0.5 A: a USB-A to USB-C cable announces it through the resistor in its plug whatever
+ * the port can give (docs/SPEC.md). Any other default USB source gets 2 A too: one that cannot give it either sags, and
+ * VINREG holds the node, or cuts its output on overcurrent.
+ */
+#define TS1C_DOCK_MIN_MV            4000
+#define TS1C_DOCK_MA                1000
+
+static inline uint16_t ts1c_source_ma(unsigned bc_lvl)
+{
+    static const uint16_t ma[4] = { 0, 2000, 1500, 3000 };
+
+    return ma[bc_lvl & 3u];
+}
+
 #endif

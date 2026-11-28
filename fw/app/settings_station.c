@@ -8,6 +8,7 @@
 #include "../common/flash.h"
 #include "../common/log.h"
 #include "../common/ts1c.h"
+#include "home_station.h"
 #include "settings_station.h"
 
 #define RECORD_ADDR         0x0003E800u         /* the first page of the DataFlash; the BLE library's SNV is not used (SNVAddr 0) */
@@ -15,7 +16,7 @@
 
 struct record {
     struct station_settings settings;
-    uint16_t crc;                               /* CRC-16/CCITT-FALSE of settings */
+    uint16_t crc;                               /* CRC-16/AUG-CCITT of settings: poly 0x1021, init 0x1D0F */
 } __attribute__((aligned(4)));
 
 _Static_assert(sizeof(struct record) == 16u, "settings record size");
@@ -27,7 +28,7 @@ static uint32_t save_at;
 
 static const struct station_settings defaults = {
     .work_c = 300, .preheat_c = 250, .sleep_c = 100, .sleep_s = 300, .idle_s = 1800,
-    .fahrenheit = 0, .step = 1, .backlight = 5,
+    .fahrenheit = 0, .step = 1, .backlight = 5, .screen = SCREEN_B2,
 };
 
 /* The image has no memcpy: structures are copied by hand. */
@@ -43,7 +44,7 @@ static void copy(void *dst, const void *src, unsigned len)
 
 static uint16_t crc16(const uint8_t *p, unsigned len)
 {
-    uint16_t crc = 0xFFFFu;
+    uint16_t crc = 0x1D0Fu;
 
     while (len-- != 0) {
         crc ^= (uint16_t)(*p++ << 8);
@@ -71,7 +72,8 @@ static bool valid(const struct record *r)
            && in_range(s->idle_s, SET_IDLE_MIN_S, SET_IDLE_MAX_S)
            && s->fahrenheit <= 1u
            && in_range(s->step, SET_STEP_MIN, SET_STEP_MAX)
-           && in_range(s->backlight, SET_LIGHT_MIN, SET_LIGHT_MAX);
+           && in_range(s->backlight, SET_LIGHT_MIN, SET_LIGHT_MAX)
+           && s->screen < SET_SCREEN_COUNT;
 }
 
 void settings_station_init(void)
@@ -93,7 +95,7 @@ void settings_station_changed(uint32_t now)
     save_at = now + SAVE_DELAY_TICKS;
 }
 
-static void save(void)
+static bool save(void)
 {
     struct record r;
 
@@ -101,17 +103,19 @@ static void save(void)
     r.crc = crc16((const uint8_t *)&r.settings, sizeof(r.settings));
     if (flash_erase_page(RECORD_ADDR) && flash_write(RECORD_ADDR, (const uint8_t *)&r, sizeof(r))) {
         log_printf("settings: saved\n");
-    } else {
-        log_printf("settings: save failed\n");
+        return true;
     }
+    log_printf("settings: save failed\n");
+    return false;
 }
 
-void settings_station_poll(uint32_t now)
+bool settings_station_poll(uint32_t now)
 {
     if (save_armed && (int32_t)(now - save_at) >= 0) {
         save_armed = false;
-        save();
+        return save();
     }
+    return false;
 }
 
 #endif

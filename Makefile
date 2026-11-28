@@ -30,9 +30,11 @@ CFLAGS  := -mcpu=cortex-m0 -mthumb -Os -Wall -Wextra -ffreestanding -MMD -MP \
            -Ivendor/wch -D__PACKED= -DBOARD_$(if $(filter iron,$(BOARD)),IRON,STATION)
 
 LOADER_OBJ := $(addprefix $(BUILD)/loader/,main.o flash.o board.o usb.o startup.o)
-# ble_iron.c, sense.c, i2c.c, charge.c, ble_station.c, oled.c, ui_station.c, settings_station.c and dock_station.c compile to nothing on the other board (BOARD_IRON, BOARD_STATION).
+# ble_iron.c, sense.c, i2c.c, charge.c, ble_station.c, oled.c, fonts.c, home_station.c, ui_station.c, settings_station.c and
+# dock_station.c compile to nothing on the other board (BOARD_IRON, BOARD_STATION).
 APP_OBJ    := $(addprefix $(BUILD)/app/,main.o fault.o log.o board.o usb.o flash.o mem.o settings_station.o \
-                ble.o ble_iron.o ble_station.o adc.o sense.o i2c.o charge.o heat.o oled.o ui_station.o dock_station.o startup.o)
+                ble.o ble_iron.o ble_station.o adc.o sense.o i2c.o charge.o heat.o oled.o fonts.o home_station.o \
+                ui_station.o dock_station.o startup.o)
 
 APP_HEX    := $(BUILD)/app/ts1c_app.hex
 INSTALL_HEX := $(BUILD)/ts1c_install.hex
@@ -50,12 +52,13 @@ check_sections = $(OBJDUMP) -h $(1) | awk '/^ *[0-9]+ / { name = $$2; getline; \
 
 .DEFAULT_GOAL := help
 
-.PHONY: help loader app flash info heat input log log-follow fault dump screen station-env clean FORCE
+.PHONY: help loader app fonts flash info heat input log log-follow fault dump screen station-env clean FORCE
 
 help:
 	@echo "BOARD=station (default) or BOARD=iron selects the board for every target below, e.g. make loader BOARD=iron"
 	@echo "make loader   build $(INSTALL_HEX): loader and app for the one-time install through the Miniware USB disk"
 	@echo "make app      build $(APP_HEX)"
+	@echo "make fonts    regenerate fw/app/fonts.c and fonts.h from vendor/fonts/ (needs Pillow) and fw/app/dial_ring.h"
 	@echo "make flash    build the app and flash it over USB through $(STATION_HOST) (STATION_HOST=user@host to change)"
 	@echo "make info     print what the board reports over USB (loader or app, image id, reset reason)"
 	@echo "make heat     iron only: MODE=off (default), rtip, otg, pulse or reg switches the heating (tip resistance, SC8815 reverse 12 V, one 100 ms heater pulse in otg, hold TEMP=1..400 deg C in reg)"
@@ -72,6 +75,11 @@ loader: $(INSTALL_HEX)
 
 app: $(APP_HEX)
 	@$(SIZE) $(BUILD)/app/ts1c_app.elf
+
+# The station screens' fonts and the tables of home screen D: generated C, committed (the fonts depend on FreeType).
+fonts:
+	python3 tools/mkfont.py
+	python3 tools/mkdial.py
 
 # objcopy writes segment records; tools/mkhex.py rewrites them as linear ones, like the stock hex.
 $(APP_HEX): $(BUILD)/app/objcopy.hex tools/mkhex.py

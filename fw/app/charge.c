@@ -1,7 +1,7 @@
 /*
  * Charging the supercapacitor from the USB-C input or the dock, see charge.h. Once a second, after sense.c has
  * measured that second (ADC on tick 1, SC8815 on 2, FUSB302 on 3):
- *   - off: a source on CC (BC_LVL >= 1) or the dock present (its contacts read DOCK_MIN_MV or more), and the
+ *   - off: a source on CC (BC_LVL >= 1) or the dock present (its contacts read TS1C_DOCK_MIN_MV or more), and the
  *     supercapacitor NTC above 0 and at or below 50 deg C start the charge, from USB-C if it has a source, else from
  *     the dock: with PSTOP = 1 every register below is written and the block 0x00..0x0C read back, then the input's
  *     switch on and PSTOP = 0, the order of usbc_PowerTask 0xFE5C and charge_SetLimits 0x1B3E8. The USB-C switch is
@@ -22,7 +22,7 @@
  *   - hot: stopped by the NTC; back to off below 40 deg C, the pair ntc2_OvertempCheck 0xCF34 meant
  *     (docs/iron.md 1.5).
  *   - otg: asked for by charge_otg(true), from any state; the request waits while the iron is docked (charge_docked())
- *     or its contacts read DOCK_MIN_MV or more (no reverse mode in the dock: the stock heats there only above 18 V, and
+ *     or its contacts read TS1C_DOCK_MIN_MV or more (no reverse mode in the dock: the stock heats there only above 18 V, and
  *     through an open dock switch 12 V would reach the station), while the charge runs from the dock (it stops by
  *     itself once the dock goes), and for DOCK_OFF_TICKS after the dock switch was let go (it closes slowly). A
  *     running reverse mode is stopped here the tick either of the two becomes true, and its request stays waiting.
@@ -52,9 +52,6 @@
 #define PIN_DOCK_SWITCH (1u << 2)   /* PA2: TMR3 PWM, the edges pump the dock input switch on; no edges = off */
 #define PIN_DOCK_LATCH  (1u << 8)   /* PB8: high holds the dock switch off and stays high until pulled low */
 
-/* dock_PowerTask 0x10F3C takes the dock as present above 4 V on its contacts (PA12 x 11) */
-#define DOCK_MIN_MV     4000
-#define DOCK_MA         1000        /* the input current limit from the dock */
 #define DOCK_PWM_PERIOD 64000u      /* 500 Hz at 32 MHz, timers_Init 0xFDC0 */
 #define DOCK_PWM_DUTY   640u        /* 1 %, tmr3_SetDuty 0xF6CC in the dock */
 #define DOCK_LATCH_MS   10u         /* PB8 held low; on the bench a ~2 ms low cleared it */
@@ -80,7 +77,7 @@
  * The charging setup of the stock, in its order (sc_Init 0xEC98, then sc_SetMode(1, ...) 0xED0C; the
  * EN_OTG write and VBUSREF of sc_Init are for discharging and left out). Every bit marked "internal
  * use, don't overwrite" in the datasheet keeps its reset value. IBUS_LIM is set from BC_LVL, from the dock to
- * DOCK_MA. VINREG,
+ * TS1C_DOCK_MA (ironos.h). VINREG,
  * which the stock leaves at its reset value 4.5 V, follows the supercapacitor (vinreg_set()): low while
  * the supercapacitor is low, so that a sagging 5 V source keeps its current (on the bench a 5.0 V supply
  * reaches the node 0.3 V lower at 0.5 A, ~0.6 Ohm of cable, connectors and PB4, so 4.5 V would cut the
@@ -160,14 +157,6 @@ static bool dock_word;              /* ... and says: in the dock */
 static uint8_t ibus_lim, vinreg, status, status_before, status_after;    /* the last two: around the setup, PSTOP = 1 */
 static uint8_t regs[SC_BLOCK];      /* the last read-back of 0x00..0x0C, also for ts1c.py read */
 
-/*
- * By BC_LVL 1..3 (default USB, 1.5 A, 3 A): mA. Default USB is taken as 2 A, not 0.5 A: a USB-A to USB-C
- * cable announces it through the resistor in its plug whatever the port can give (docs/SPEC.md). Any
- * other default USB source gets 2 A too: one that cannot give it either sags, and VINREG holds the node,
- * or cuts its output on overcurrent.
- */
-static const uint16_t source_ma[4] = { 0, 2000, 1500, 3000 };
-
 /* 0xF01C at 3x with RS1 = 5 mOhm: SET = I x 128 / 3 A - 1; 2, 1.5, 3, 1 A -> 84, 63, 127, 41. */
 static uint8_t ibus_set(uint32_t ma)
 {
@@ -177,7 +166,7 @@ static uint8_t ibus_set(uint32_t ma)
 /* The contacts read the dock's voltage; only "the dock can charge" and the second ban on 12 V rest on this alone. */
 static bool dock_present(const struct sense *s)
 {
-    return s->dock_mv >= DOCK_MIN_MV;
+    return s->dock_mv >= TS1C_DOCK_MIN_MV;
 }
 
 /*
@@ -310,7 +299,7 @@ static void start(const struct sense *s, uint32_t s_now)
 {
     struct reg_value table[SETUP_STEPS];
     enum input from = s->bc_lvl != 0 ? IN_USB : IN_DOCK;
-    uint8_t ibus = ibus_set(from == IN_DOCK ? DOCK_MA : source_ma[s->bc_lvl]);
+    uint8_t ibus = ibus_set(from == IN_DOCK ? TS1C_DOCK_MA : ts1c_source_ma(s->bc_lvl));
     uint8_t vin = vinreg_set(s->sc_vbat_mv);
 
     for (unsigned i = 0; i < SETUP_STEPS; i++) {
@@ -467,7 +456,7 @@ void charge_tick(uint32_t ticks)
             }
         } else if (input == IN_USB && s->bc_lvl == 0) {
             stop(OFF, "no source on CC (BC_LVL 0)", s_now, s);
-        } else if (input == IN_USB && ibus_set(source_ma[s->bc_lvl]) != ibus_lim) {
+        } else if (input == IN_USB && ibus_set(ts1c_source_ma(s->bc_lvl)) != ibus_lim) {
             stop(OFF, "BC_LVL changed, start again with its limit", s_now, s);
         } else if (s->ntc2_dc > NTC_STOP_DC) {
             stop(HOT, "supercap NTC above 50C", s_now, s);

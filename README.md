@@ -96,6 +96,9 @@ Needs `arm-none-eabi-gcc` (`/opt/homebrew/bin`) and Python 3.
 - `make screen` (station only) reads the display's framebuffer over USB (`oled_fb`, its address taken
   from the ELF just built, so the board must run that build) into `build/station/screen.png`,
   128×64, lit pixels white.
+- `make fonts` regenerates the station's fonts (`fw/app/fonts.c`, `fonts.h`) and the dial table (`fw/app/dial_ring.h`)
+  from `vendor/fonts/` with `tools/mkfont.py` and `tools/mkdial.py`; it needs Python with Pillow, the other targets do
+  not.
 
 On the host `tools/ts1c.py` also does `read ADDR LEN [-o FILE]`, `reset [--loader]`,
 `screen ADDR OUT.png`, on the station `input enc+N|enc-N|a|b|dock-out|dock-in|dock-auto` (`make input KEY=...`: the encoder's steps or a
@@ -154,20 +157,36 @@ PineSAM and PineTool clients use, so that a phone can stand in for the station l
   BulkData and the telemetry (each a long read by offset at the default MTU), logs them once per link
   and keeps the link, reading the telemetry again 1 s after each read ends for its display; after a
   disconnect it scans again.
-- The station's display (SSD1306 128×64 on SPI0, `fw/app/oled.c`, ported from GyverOLED, MIT) shows
-  the iron's home screen (`fw/app/ui_station.c`) after the stock one: the tip temperature large, the
-  setpoint the iron holds now (at most 150 °C in the dock or idle on USB; `OFF` at 0) and the supercap voltage at the right, a power bar (40 W full), and icons for
-  the supercap level, charging, idle on USB, heating and the link; `---` until the first telemetry of a
-  link.
+- The station's display (SSD1306 128×64 on SPI0, rows 0-19 yellow and 20-63 cyan; `fw/app/oled.c`, the pixel, line and
+  rectangle routines ported from GyverOLED, MIT) shows one of seven home screens (`fw/app/home_station.c`), picked by the
+  Screen item of the menu, B2 by default: A, the tip temperature large with the setpoint and the power; A2, A with a power
+  budget bar, what the active input can give against what the tip and the supercap take; B2, the iron's power path from
+  the USB-C and dock inputs through their switches, the SC8815 and the supercap to the tip, the energy moving as chevrons;
+  D, a dial 0-450 °C; C1, a graph of the tip temperature, the setpoint and the power over the last 64 readings; C1b, C1
+  with the budget and the power split by source; C2, the temperature large and a strip of the last 128 readings. The
+  graphs take one reading a second (each new telemetry read) and start over at a disconnect. Every screen tells no link,
+  off, asleep, in the dock, idle on USB (30 s without work, out of the dock), heating, cooling and ready apart; the
+  yellow band flashes inverted for 0.5 s when heating reaches the setpoint. While the iron's SC8815 does not answer, the
+  supercap voltage shows as `---` and nothing is derived from the converter's stale readings. In °F only the tip and
+  setpoint numbers change; the graphs and the dial stay in °C. The fonts are
+  Inconsolata LGC Bold and Terminus (OFL) and X11 misc-fixed 5×7 (public domain), kept with their licences in
+  `vendor/fonts/`; `make fonts` (needs Pillow) regenerates `fw/app/fonts.c` from them, with only the glyphs the screens
+  use, and the dial's tables `fw/app/dial_ring.h`; both are committed.
 - The station's encoder and buttons (`fw/app/ui_station.c`): a turn changes the target temperature (Work Temp) by Temp
-  Step (1 °C or 1 °F by default; 100-400 °C, 300 at start), shown in the setpoint box for 2 s; 0.5 s after the last step,
-  if the iron heats, the station writes the target to the iron's SetTemperature over Bluetooth (the iron's `reg`).
+  Step (1 °C or 1 °F by default; 100-400 °C, 300 at start); 0.5 s after the last step, if the iron heats, the station
+  writes the target to the iron's SetTemperature over Bluetooth (the iron's `reg`). With the heat off the home screens
+  show the new target for 2 s where they show `OFF`. The encoder is decoded in a 1 kHz timer interrupt (TMR2), so a
+  fast turn loses no steps while a frame is drawn.
   A short press of A (released before 525 ms) turns the heat off (writes 0) or on (writes the target), or, if the iron
   sleeps, writes the target to wake it; taking the iron out of the dock turns the heat on with the target if it is off.
-  B opens the menu of the stock station (V1.60) without Language and the disconnect: Work Temp, Preheat Temp, Sleep Temp,
-  Sleep Time (30-900 s), Idle Time (30-1800 s), Temp Unit, Temp Step (1-25), Back Light (1-10), Versions. B goes to the
-  next item and after the last one home, A goes home, the encoder changes the value at once, 10 s without input go
-  home. Preheat is at most Work and Sleep at most Preheat. The settings are kept in the DataFlash
+  B opens the menu of the stock station (V1.60) without Language and the disconnect, with a Screen item: Work Temp,
+  Preheat Temp, Sleep Temp, Sleep Time (30-900 s), Idle Time (30-1800 s), Temp Unit, Temp Step (1-25), Back Light
+  (1-10), Screen (A, A2, B2, D, C1, C1b, C2), Versions (the Miniware loader's version and the station's build id,
+  `S: 1.8 <id>`, and the iron's, `P: <id>`, while linked). It is a list of four rows: a caret on the current
+  item, its value between turn marks, a scroll bar, the times as m:ss; `saved` once a change is saved, and
+  `max = Work Temp` or `max = Preheat Temp` in place of the next row when a temperature stops at the one above it.
+  B goes to the next item and after the last one home, A goes home, the encoder changes the value at once, 10 s without
+  input go home. Preheat is at most Work and Sleep at most Preheat. The settings are kept in the DataFlash
   (`fw/app/settings_station.c`, saved 3 s after the last change) and written to the iron over Bluetooth at every link
   and 0.5 s after a change in the menu.
 - The station powers the dock contacts while the iron sits in it (`fw/app/dock_station.c`, as the stock does): the iron is in

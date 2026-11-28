@@ -1,21 +1,25 @@
 /*
- * The home screen, after the stock station's (the user manual, 4.3.1): a status bar on top, the tip temperature
- * large on the left, the setpoint and the supercapacitor voltage in boxes on the right, the heater power bar at
- * the bottom. Not linked: dashes for every value and no status icons.
- *
- * The icons but the moon and the heating mark are from GyverOLED's icons_8x8.h (MIT, see oled.c).
+ * The station's user interface: the home screen (home_station.c, one of seven layouts picked by the Screen item), the
+ * menu, and the encoder and the buttons.
  *
  * The controls, after the stock station's (docs/station.md 3.4): the encoder moves the target temperature (Work Temp
  * of the settings) by Temp Step a step, in the unit of Temp Unit; 0.5 s after the last step, if the iron is heating,
- * the target is written to it over Bluetooth. A short press of button A turns the heat off (writes 0) or on (writes the
- * target); with the iron asleep it writes the target, which wakes it. Taking the iron out of the dock turns the heat
- * on with the target if it is off.
+ * the target is written to it over Bluetooth; with the heat off the home screen shows the target for 2 s where it shows
+ * OFF. A short press of button A turns the heat off (writes 0) or on (writes the target); with the iron asleep it writes
+ * the target, which wakes it. Taking the iron out of the dock turns the heat on with the target if it is off.
  *
- * Button B opens the menu, as the stock station's (docs/station.md 1.7) without Language and the disconnect: B goes to the
- * next item, after the last one home; A goes home; the encoder changes the value of the item at once; 10 s without
- * input go home. Every change is saved (settings_station.c); a change of the iron's settings (the temperatures and
- * times) is also sent to the iron 0.5 s after the last one (ble_station_send_settings()). The temperatures are kept
- * in deg C; in deg F the encoder steps a deg F copy of each, so that a step of 1 deg F is not lost in the rounding.
+ * The encoder is decoded in the TMR2 interrupt, 1 kHz, so that no step is lost while the main loop draws a frame; the
+ * main loop takes the steps it has counted. The buttons are polled from the main loop.
+ *
+ * Button B opens the menu, as the stock station's (docs/station.md 1.7) without Language and the disconnect, with the
+ * Screen item added: B goes to the next item, after the last one home; A goes home; the encoder changes the value of
+ * the item at once; 10 s without input go home. Every change is saved (settings_station.c); a change of the iron's
+ * settings (the temperatures and times) is also sent to the iron 0.5 s after the last one (ble_station_send_settings()).
+ * The temperatures are kept in deg C; in deg F the encoder steps a deg F copy of each, so that a step of 1 deg F is not
+ * lost in the rounding. The menu is a list of four rows, a caret on the current one, its value between turn marks, a
+ * scroll bar; "saved" in the band once a change is saved, and the ceiling named in place of the next row when raising a
+ * temperature stops at the one above it, both until the next input. On Versions the rows below it show the hardware
+ * and firmware: the Miniware loader's version and this build's id on the station, the iron's build id while linked.
  */
 
 #if defined(BOARD_STATION)
@@ -29,27 +33,12 @@
 #include "../common/ts1c.h"
 #include "ble_station.h"
 #include "dock_station.h"
+#include "fonts.h"
+#include "home_station.h"
+#include "icons.h"
 #include "oled.h"
 #include "settings_station.h"
 #include "ui_station.h"
-
-#define VBAT_EMPTY_MV       2600        /* the supercapacitor's range, split into three battery levels */
-#define VBAT_FULL_MV        4100
-#define POWER_FULL_DW       400         /* 40 W, in 0.1 W */
-
-#define BAR_X0              34          /* the power bar's outline, its label to the left */
-#define BAR_Y0              51
-#define BAR_X1              127
-#define BAR_Y1              62
-#define BOX_X0              90          /* the setpoint and voltage boxes */
-#define BOX_X1              127
-/* The panel's top 16 rows glow yellow, the rest blue, with a gap between: only the status bar lives above BODY_Y. */
-#define BODY_Y              16
-#define TIP_Y               (BODY_Y + 1)    /* the tip temperature, 28 rows at scale 4 */
-#define SET_Y0              BODY_Y          /* the setpoint box, 14-row text at scale 2 */
-#define SET_Y1              (BODY_Y + 16)
-#define VOLT_Y0             (BODY_Y + 19)   /* the voltage box, 7-row text */
-#define VOLT_Y1             (BODY_Y + 31)
 
 #define PIN_KEY_A           (1u << 0)   /* the buttons and the encoder phases: inputs with pull-ups, pressed = 0 */
 #define PIN_KEY_B           (1u << 1)
@@ -59,51 +48,49 @@
 #define DEBOUNCE_TICKS      32u         /* TMOS_GetSystemClock() ticks of 625 us: 20 ms */
 #define LONG_PRESS_TICKS    840u        /* 525 ms: the stock's threshold of a long press */
 #define WRITE_DELAY_TICKS   800u        /* 0.5 s after the last encoder step */
-#define SHOW_TICKS          3200u       /* the box shows the target for 2 s after the last encoder step */
 #define MENU_TIMEOUT_TICKS  16000u      /* 10 s without input in the menu go home */
-#define BACKLIGHT_CONTRAST  25          /* contrast = Back Light x 25 */
-
-/* The menu: label in two lines at the left (x 0-46), the value in dark digits in a filled box, its unit beside. */
-#define MENU_BOX_X0         48
-#define MENU_BOX_X1         104
-#define MENU_BOX_Y0         30
-#define MENU_BOX_Y1         54
-#define MENU_LABEL_Y        34
-#define MENU_UNIT_X         107
-#define MENU_UNIT_Y         39
-#define VERSIONS_Y          22          /* the Versions page: three lines 12 rows apart */
+#define ANIM_TICKS          400u        /* 250 ms: the redraw tick of an animated home screen */
+#define SHOW_TICKS          3200u       /* 2 s: with the heat off, the target shows this long after the last step */
+#define ENC_TMR_CLK         (F_SYS_HZ / 1000u)  /* TMR2 period: the encoder is sampled at 1 kHz */
 #define LOADER_VERSION_ADDR 0x1004u     /* the Miniware loader's version string, "1.80" */
 
-static const uint8_t icon_battery[3][8] = {
-    { 0x00, 0x3c, 0x7e, 0x42, 0x42, 0x42, 0x42, 0x7e },     /* empty */
-    { 0x00, 0x3c, 0x7e, 0x42, 0x42, 0x7e, 0x7e, 0x7e },     /* half */
-    { 0x00, 0x3c, 0x7e, 0x7e, 0x7e, 0x7e, 0x7e, 0x7e },     /* full */
-};
-static const uint8_t icon_bolt[8] = { 0x00, 0x98, 0xdc, 0xfe, 0x7f, 0x3b, 0x19, 0x18 };
-static const uint8_t icon_bluetooth[8] = { 0x00, 0x42, 0x24, 0x18, 0xff, 0x99, 0x66, 0x00 };
-static const uint8_t icon_moon[8] = { 0x18, 0x7e, 0x66, 0xc3, 0x81, 0x00, 0x00, 0x00 };
-static const uint8_t icon_heat[8] = { 0x99, 0x66, 0x00, 0x99, 0x66, 0x00, 0x99, 0x66 };
+#define NVIC_ISER           (*(volatile uint32_t *)0xE000E100u)
+#define NVIC_ICPR           (*(volatile uint32_t *)0xE000E280u)
+#define BACKLIGHT_CONTRAST  25          /* contrast = Back Light x 25 */
+
+#define MENU_ROWS           4           /* rows of the menu list, 11 pixels each from row 20 */
 
 static uint32_t shown_seq;
-static bool show_target;                /* the setpoint box shows Work Temp until show_until */
-static uint32_t show_until;
+static uint32_t sampled_seq;            /* link->seq of the last reading added to the history */
 static bool write_armed;                /* Work Temp goes to the iron at write_at */
 static uint32_t write_at;
 static bool send_armed;                 /* the settings go to the iron at send_at */
 static uint32_t send_at;
 static bool redraw;
 static bool iron_docked;                /* dock_station_iron_in() at the last poll */
+static unsigned anim;                   /* the chevrons' phase of the home screen */
+static bool show_target;                /* heat off: the home screen shows Work Temp until show_until */
+static uint32_t show_until;
+static uint32_t anim_at;                /* the next redraw tick */
 
 enum temp { TEMP_WORK, TEMP_PREHEAT, TEMP_SLEEP, TEMP_COUNT };  /* in this order each one is at most the one before */
 
 enum item {
     ITEM_HOME = -1,
-    ITEM_WORK, ITEM_PREHEAT, ITEM_SLEEP, ITEM_SLEEP_TIME, ITEM_IDLE_TIME, ITEM_UNIT, ITEM_STEP, ITEM_LIGHT, ITEM_VERSIONS,
-    ITEM_COUNT
+    ITEM_WORK, ITEM_PREHEAT, ITEM_SLEEP, ITEM_SLEEP_TIME, ITEM_IDLE_TIME, ITEM_UNIT, ITEM_STEP, ITEM_LIGHT, ITEM_SCREEN,
+    ITEM_VERSIONS, ITEM_COUNT
+};
+
+static const char *const item_label[ITEM_COUNT] = {
+    [ITEM_WORK] = "Work Temp", [ITEM_PREHEAT] = "Preheat Temp", [ITEM_SLEEP] = "Sleep Temp",
+    [ITEM_SLEEP_TIME] = "Sleep Time", [ITEM_IDLE_TIME] = "Idle Time", [ITEM_UNIT] = "Temp Unit",
+    [ITEM_STEP] = "Temp Step", [ITEM_LIGHT] = "Back Light", [ITEM_SCREEN] = "Screen", [ITEM_VERSIONS] = "Versions",
 };
 
 static int menu_item = ITEM_HOME;
 static uint32_t menu_until;             /* home at this time */
+static bool menu_saved;                 /* the last change has been saved, no input since */
+static int menu_limit = -1;             /* the last step stopped at this temperature (enum temp), no input since */
 static uint16_t *const temp_c[TEMP_COUNT] = {
     &station_settings.work_c, &station_settings.preheat_c, &station_settings.sleep_c,
 };
@@ -120,8 +107,10 @@ struct key {
 };
 
 static struct key keys[KEY_COUNT] = { [KEY_A] = { .pin = PIN_KEY_A }, [KEY_B] = { .pin = PIN_KEY_B } };
-static unsigned enc_state;              /* (PA5 << 1) | PA6 */
-static int enc_count;                   /* transitions in one direction, +2 or -2 make a step */
+static unsigned enc_state;              /* (PA5 << 1) | PA6; TMR2_IRQHandler only, after ui_station_init() */
+static int enc_count;                   /* transitions in one direction, +2 or -2 make a step; TMR2_IRQHandler only */
+static volatile int32_t enc_steps;      /* steps counted by TMR2_IRQHandler, + clockwise; only it writes */
+static int32_t enc_taken;               /* the part of enc_steps the main loop has acted on */
 
 /* True once the time now is at or past t (ticks of TMOS_GetSystemClock(), wrap-safe). */
 static bool reached(uint32_t now, uint32_t t)
@@ -159,10 +148,12 @@ static int temp_shown(enum temp i)
 /*
  * Moves the temperature i one Temp Step up or down in the shown unit, within the stock's limits; raising stops at the
  * temperature above it, lowering takes the ones below down with it. Then the unit that was not stepped is brought in line.
+ * true if raising stopped at the temperature above.
  */
-static void temp_step(enum temp i, int dir)
+static bool temp_step(enum temp i, int dir)
 {
     bool f = station_settings.fahrenheit;
+    bool stopped = false;
     int v[TEMP_COUNT];
     int n;
 
@@ -172,6 +163,7 @@ static void temp_step(enum temp i, int dir)
     n = clamp_int(v[i] + dir * station_settings.step, shown_temp(SET_TEMP_MIN_C), shown_temp(SET_TEMP_MAX_C));
     if (i > TEMP_WORK && n > v[i - 1]) {
         n = v[i - 1];
+        stopped = true;
     }
     v[i] = n;
     for (unsigned j = i + 1u; j < TEMP_COUNT; j++) {
@@ -186,6 +178,7 @@ static void temp_step(enum temp i, int dir)
             temp_f[j] = c_to_f(v[j]);
         }
     }
+    return stopped;
 }
 
 /* The iron heats, or will once the write on its way lands. */
@@ -194,7 +187,16 @@ static bool heat_on(const struct station_link *link)
     return link->linked && (link->write_busy ? link->write_c != 0 : link->tel[TS1C_TEL_SETPOINT_C] != 0);
 }
 
-/* Appends the decimal v to s, which it returns advanced to the end; the caller ends the string. */
+static char *put_str(char *s, const char *t)
+{
+    while (*t != '\0') {
+        *s++ = *t++;
+    }
+    *s = '\0';
+    return s;
+}
+
+/* Appends the decimal v to s, which it returns advanced to the end, and ends the string. */
 static char *put_uint(char *s, unsigned v)
 {
     char digits[10];
@@ -207,250 +209,187 @@ static char *put_uint(char *s, unsigned v)
     while (n != 0) {
         *s++ = digits[--n];
     }
+    *s = '\0';
     return s;
 }
 
-/* A whole number, limited to 0..999, as text; returns the number of characters. */
-static int number_text(char *s, int v)
+/* a / b rounded to the nearest, for a >= 0, b > 0. */
+static int div_round(int a, int b)
 {
-    char *end = put_uint(s, (unsigned)clamp_int(v, 0, 999));
-
-    *end = '\0';
-    return (int)(end - s);
+    return (a + b / 2) / b;
 }
 
-static int text_len(const char *s)
-{
-    int n = 0;
+/* How the value of a menu item is shown: a temperature (the degree sign and the unit after it), the unit itself, plain. */
+enum value_kind { VALUE_NONE, VALUE_DEGREE, VALUE_UNIT, VALUE_PLAIN };
 
-    while (s[n] != '\0') {
-        n++;
-    }
-    return n;
-}
-
-/* The left column of text of n characters at scale centered between the columns x0 and x1. */
-static int centered_x(int x0, int x1, int n, unsigned scale)
-{
-    int width = n * 6 * (int)scale - (int)scale;    /* without the blank column after the last character */
-
-    return x0 + (x1 - x0 + 1 - width) / 2;
-}
-
-/* Text centered between the columns x0 and x1, its top at y. */
-static void text_centered(int x0, int x1, int y, const char *s, unsigned scale)
-{
-    oled_text(centered_x(x0, x1, text_len(s), scale), y, s, scale);
-}
-
-static void draw_status_bar(const int32_t *tel)
-{
-    int level = 0;
-
-    if (tel[TS1C_TEL_SC_OK] != 0) {
-        level = (tel[TS1C_TEL_VBAT_MV] - VBAT_EMPTY_MV) * 3 / (VBAT_FULL_MV - VBAT_EMPTY_MV);
-        level = level < 0 ? 0 : level > 2 ? 2 : level;
-    }
-    oled_icon(0, 0, icon_battery[level]);
-    if (tel[TS1C_TEL_CHARGE_STATE] == TS1C_TEL_CHARGE_ON || tel[TS1C_TEL_CHARGE_STATE] == TS1C_TEL_CHARGE_EOC) {
-        oled_icon(10, 0, icon_bolt);
-    }
-    if (tel[TS1C_TEL_REG_SRC] == TS1C_TEL_SRC_USB || tel[TS1C_TEL_REG_SRC] == TS1C_TEL_SRC_TO_USB) {
-        oled_icon(20, 0, icon_moon);
-    }
-    if (tel[TS1C_TEL_HEAT_MODE] == HEAT_REG) {
-        oled_icon(30, 0, icon_heat);
-    }
-    oled_icon(OLED_WIDTH - 8, 0, icon_bluetooth);
-}
-
-static void draw_home(const struct station_link *link)
-{
-    const int32_t *tel = link->tel;
-    char text[8];
-    int power = 0;
-
-    if (link->linked) {
-        draw_status_bar(tel);
-        int digits = number_text(text, shown_temp((tel[TS1C_TEL_TIP_DC] + 5) / 10));
-
-        oled_text((3 - digits) * 24, TIP_Y, text, 4);          /* right-aligned in three digits */
-    } else {
-        oled_text(0, TIP_Y, "---", 4);
-    }
-    oled_rect(71, TIP_Y, 74, TIP_Y + 3, OLED_STROKE);       /* the degree sign */
-    oled_text(74, TIP_Y + 14, station_settings.fahrenheit ? "F" : "C", 2);     /* its bottom on the digits' */
-
-    oled_rect(BOX_X0, SET_Y0, BOX_X1, SET_Y1, OLED_STROKE);
-    oled_rect(BOX_X0, VOLT_Y0, BOX_X1, VOLT_Y1, OLED_STROKE);
-    if (link->linked) {
-        /* what heat_on() decides by: the write on its way, else the telemetry */
-        int setpoint = link->write_busy ? (int)link->write_c : (int)tel[TS1C_TEL_SETPOINT_C];
-        /* what the iron holds now while reg runs: in the dock or resting on USB at most 150 deg C */
-        int holding = link->write_busy || tel[TS1C_TEL_REG_SP_C] == 0 ? setpoint : (int)tel[TS1C_TEL_REG_SP_C];
-
-        if (!show_target && setpoint == 0) {
-            text_centered(BOX_X0 + 1, BOX_X1 - 1, SET_Y0 + 2, "OFF", 2);
-        } else {
-            /* the user's own value in deg F where it is the iron's, not its rounding back from deg C */
-            number_text(text, show_target || holding == station_settings.work_c ? temp_shown(TEMP_WORK) : shown_temp(holding));
-            text_centered(BOX_X0 + 1, BOX_X1 - 1, SET_Y0 + 2, text, 2);
-        }
-        if (tel[TS1C_TEL_SC_OK] != 0) {
-            unsigned tenths = (unsigned)(tel[TS1C_TEL_VBAT_MV] + 50) / 100u;
-            char *end = put_uint(text, tenths / 10u);
-
-            *end++ = '.';
-            end = put_uint(end, tenths % 10u);
-            *end++ = 'V';
-            *end = '\0';
-        } else {
-            text[0] = '-';
-            text[1] = '-';
-            text[2] = '-';
-            text[3] = '\0';
-        }
-        text_centered(BOX_X0 + 1, BOX_X1 - 1, VOLT_Y0 + 3, text, 1);
-        power = tel[TS1C_TEL_POWER_DW] > POWER_FULL_DW ? POWER_FULL_DW : tel[TS1C_TEL_POWER_DW];
-    } else {
-        text_centered(BOX_X0 + 1, BOX_X1 - 1, SET_Y0 + 2, "---", 2);
-        text_centered(BOX_X0 + 1, BOX_X1 - 1, VOLT_Y0 + 3, "---", 1);
-    }
-
-    oled_text(0, 54, "Power", 1);
-    oled_rect(BAR_X0, BAR_Y0, BAR_X1, BAR_Y1, OLED_STROKE);
-    if (power > 0) {
-        int inner = BAR_X1 - BAR_X0 - 3;                    /* a pixel of margin inside the outline */
-        int width = (inner * power + POWER_FULL_DW - 1) / POWER_FULL_DW;
-
-        oled_rect(BAR_X0 + 2, BAR_Y0 + 2, BAR_X0 + 1 + width, BAR_Y1 - 2, OLED_FILL);
-    }
-}
-
-/* The value of the menu item as text, and what stands beside it. */
-enum unit { UNIT_NONE, UNIT_DEGREE, UNIT_SECOND };
-
-static enum unit item_value(int item, char *text)
+/* The value of the menu item as text: temperatures and Temp Step as numbers, the times as m:ss. */
+static enum value_kind item_value(int item, char *text)
 {
     const struct station_settings *set = &station_settings;
-    unsigned v = 0;
-    enum unit unit = UNIT_NONE;
+    unsigned v;
 
     switch (item) {
     case ITEM_WORK:
     case ITEM_PREHEAT:
     case ITEM_SLEEP:
-        v = (unsigned)temp_shown((enum temp)(item - ITEM_WORK));
-        unit = UNIT_DEGREE;
-        break;
+        put_uint(text, (unsigned)temp_shown((enum temp)(item - ITEM_WORK)));
+        return VALUE_DEGREE;
     case ITEM_SLEEP_TIME:
-        v = set->sleep_s;
-        unit = UNIT_SECOND;
-        break;
     case ITEM_IDLE_TIME:
-        v = set->idle_s;
-        unit = UNIT_SECOND;
-        break;
+        v = item == ITEM_SLEEP_TIME ? set->sleep_s : set->idle_s;
+        text = put_uint(text, v / 60u);
+        *text++ = ':';
+        *text++ = (char)('0' + v % 60u / 10u);
+        *text++ = (char)('0' + v % 10u);
+        *text = '\0';
+        return VALUE_PLAIN;
     case ITEM_UNIT:
-        text[0] = set->fahrenheit ? 'F' : 'C';
-        text[1] = '\0';
-        return UNIT_NONE;
+        put_str(text, set->fahrenheit ? "F" : "C");
+        return VALUE_UNIT;
     case ITEM_STEP:
-        v = set->step;
-        unit = UNIT_DEGREE;
-        break;
+        put_uint(text, set->step);
+        return VALUE_DEGREE;
     case ITEM_LIGHT:
-        v = set->backlight;
-        break;
+        put_uint(text, set->backlight);
+        return VALUE_PLAIN;
+    case ITEM_SCREEN:
+        put_str(text, home_station_names[set->screen]);
+        return VALUE_PLAIN;
+    default:
+        *text = '\0';
+        return VALUE_NONE;
     }
-    *put_uint(text, v) = '\0';
-    return unit;
 }
 
-static void draw_unit(enum unit unit)
+/* "saved" with a tick, right-aligned at x_right. */
+static void saved_mark(int x_right, int y)
 {
-    if (unit == UNIT_DEGREE) {
-        oled_rect(MENU_UNIT_X, MENU_UNIT_Y, MENU_UNIT_X + 3, MENU_UNIT_Y + 3, OLED_STROKE);     /* the degree sign */
-        oled_text(MENU_UNIT_X + 5, MENU_UNIT_Y, station_settings.fahrenheit ? "F" : "C", 2);
-    } else if (unit == UNIT_SECOND) {
-        oled_text(MENU_UNIT_X, MENU_UNIT_Y, "s", 2);
-    }
+    oled_text(&font_x5x7, x_right, y + 1, "saved", OLED_RIGHT, OLED_TOP_DIGIT);
+    oled_bitmap(x_right - oled_text_width(&font_x5x7, "saved") - 9, y, &icon_check, OLED_FILL);
 }
 
-/* The Versions page: the Miniware loader's version and this build's id on the station, the iron's build id while linked. */
+/* Versions: its row on top, under it the hardware and firmware: the Miniware loader and this build, the iron's build. */
 static void draw_versions(const struct station_link *link)
 {
+    const struct font *small = &font_ter12b;
     const char *loader = (const char *)LOADER_VERSION_ADDR;
     char text[24];
-    char *end = text;
+    char *end;
 
-    *end++ = 'S';
-    *end++ = ':';
-    *end++ = ' ';
+    oled_bitmap(0, 22, &icon_arrow_r, OLED_FILL);
+    oled_text(small, 6, 21, item_label[ITEM_VERSIONS], OLED_LEFT, OLED_TOP_CAP);
+    oled_text(small, 6, 32, "HW / FW", OLED_LEFT, OLED_TOP_CAP);
+    end = put_str(text, "S: ");
     for (unsigned i = 0; i < 3; i++) {
         *end++ = loader[i];
     }
     *end++ = ' ';
-    *put_uint(end, *(const volatile uint32_t *)APP_IMAGE_ID_ADDR) = '\0';
-    oled_text(0, VERSIONS_Y, "HW / FW", 1);
-    oled_text(0, VERSIONS_Y + 12, text, 1);
-    end = text;
-    *end++ = 'P';
-    *end++ = ':';
-    *end++ = ' ';
+    put_uint(end, *(const volatile uint32_t *)APP_IMAGE_ID_ADDR);
+    oled_text(small, 6, 43, text, OLED_LEFT, OLED_TOP_CAP);
+    end = put_str(text, "P: ");
     if (link->linked) {
-        *put_uint(end, (uint32_t)link->tel[TS1C_TEL_IMAGE_ID]) = '\0';
+        put_uint(end, (uint32_t)link->tel[TS1C_TEL_IMAGE_ID]);
     } else {
-        *end++ = '-';
-        *end++ = '-';
-        *end = '\0';
+        put_str(end, "--");
     }
-    oled_text(0, VERSIONS_Y + 24, text, 1);
+    oled_text(small, 6, 54, text, OLED_LEFT, OLED_TOP_CAP);
 }
 
+/* The menu: four rows, a caret on the current one, the value between turn marks, a scroll bar. */
 static void draw_menu(const struct station_link *link)
 {
-    static const char *const label[ITEM_VERSIONS][2] = {
-        [ITEM_WORK] = { "Work", "Temp" }, [ITEM_PREHEAT] = { "Preheat", "Temp" }, [ITEM_SLEEP] = { "Sleep", "Temp" },
-        [ITEM_SLEEP_TIME] = { "Sleep", "Time" }, [ITEM_IDLE_TIME] = { "Idle", "Time" },
-        [ITEM_UNIT] = { "Temp", "Unit" }, [ITEM_STEP] = { "Temp", "Step" }, [ITEM_LIGHT] = { "Back", "Light" },
-    };
-    char text[8];
+    const struct font *small = &font_ter12b;
+    int idx = menu_item;
+    int first = idx - 1 < ITEM_COUNT - MENU_ROWS ? idx - 1 : ITEM_COUNT - MENU_ROWS;
+    char text[12];
 
-    if (link->linked) {
-        draw_status_bar(link->tel);
+    first = first < 0 ? 0 : first;
+    oled_text(small, 0, 6, "SETTINGS", OLED_LEFT, OLED_TOP_CAP);
+    if (menu_saved) {
+        saved_mark(127, 6);
+    } else {
+        char *end = put_uint(text, (unsigned)idx + 1u);
+
+        *end++ = '/';
+        put_uint(end, ITEM_COUNT);
+        oled_text(small, 127, 6, text, OLED_RIGHT, OLED_TOP_CAP);
     }
-    if (menu_item == ITEM_VERSIONS) {
+    for (int row = 0; row < MENU_ROWS && idx != ITEM_VERSIONS; row++) {
+        int i = first + row;
+        int y = 20 + row * 11;
+        bool cur = i == idx;
+        int xr = 120;
+        int tw;
+
+        if (cur) {
+            oled_bitmap(0, y + 2, &icon_arrow_r, OLED_FILL);
+        }
+        oled_text(small, 6, y + 1, item_label[i], OLED_LEFT, OLED_TOP_CAP);
+        enum value_kind kind = item_value(i, text);
+
+        if (kind == VALUE_NONE) {
+            continue;
+        }
+        if (cur) {
+            oled_bitmap(xr - 2, y + 2, &icon_arrow_r, OLED_FILL);
+            xr -= 6;
+        }
+        if (kind == VALUE_DEGREE || kind == VALUE_UNIT) {
+            const char *u = kind == VALUE_UNIT ? text : station_settings.fahrenheit ? "F" : "C";
+            int cw = oled_text_width(small, u);
+
+            oled_text(small, xr, y + 1, u, OLED_RIGHT, OLED_TOP_CAP);
+            oled_bitmap(xr - cw - 4, y + 1, &icon_deg_small, OLED_FILL);
+            if (kind == VALUE_DEGREE) {
+                oled_text(small, xr - cw - 6, y + 1, text, OLED_RIGHT, OLED_TOP_CAP);
+                tw = oled_text_width(small, text) + cw + 6;
+            } else {
+                tw = cw + 4;
+            }
+        } else {
+            oled_text(small, xr, y + 1, text, OLED_RIGHT, OLED_TOP_CAP);
+            tw = oled_text_width(small, text);
+        }
+        if (cur) {
+            oled_bitmap(xr - tw - 5, y + 2, &icon_arrow_l, OLED_FILL);
+            oled_dots_h(6, 121, y + 10, 2);         /* the row being edited: a dotted underline */
+        }
+    }
+    if (idx == ITEM_VERSIONS) {
         draw_versions(link);
-        return;
     }
-    oled_text(0, MENU_LABEL_Y, label[menu_item][0], 1);
-    oled_text(0, MENU_LABEL_Y + 9, label[menu_item][1], 1);
+    /* the scroll bar */
+    int th = div_round(44 * MENU_ROWS, ITEM_COUNT);
+    int ty0 = 20 + div_round((44 - th) * first, ITEM_COUNT - MENU_ROWS);
 
-    enum unit unit = item_value(menu_item, text);
-    unsigned scale = text_len(text) > 3 ? 2 : 3;        /* three digits at the large scale fill the box */
+    oled_line_v_dashed(126, 20, 63, 1);
+    oled_rect(125, ty0, 127, ty0 + th - 1, OLED_FILL);
+    if (menu_limit >= 0) {
+        /* the ceiling: a hint in place of the row below */
+        int y = 20 + (idx - first + 1) * 11;
 
-    oled_rect(MENU_BOX_X0, MENU_BOX_Y0, MENU_BOX_X1, MENU_BOX_Y1, OLED_FILL);
-    oled_text_inv(centered_x(MENU_BOX_X0 + 1, MENU_BOX_X1 - 1, text_len(text), scale),
-                  MENU_BOX_Y0 + (MENU_BOX_Y1 - MENU_BOX_Y0 + 1 - 7 * (int)scale) / 2, text, scale);
-    draw_unit(unit);
+        oled_rect(0, y, 123, y + 10, OLED_CLEAR);
+        put_str(put_str(put_str(text, "max = "), menu_limit == TEMP_WORK ? "Work" : "Preheat"), " Temp");
+        oled_text(&font_x5x7, 7, y + 2, text, OLED_LEFT, OLED_TOP_CAP);
+        oled_bitmap(0, y + 2, &icon_lock, OLED_FILL);
+    }
 }
 
-static void draw(const struct station_link *link)
+static void draw(const struct station_link *link, uint32_t now)
 {
     oled_clear();
     if (menu_item == ITEM_HOME) {
-        draw_home(link);
+        home_station_draw(link, heat_on(link), temp_shown(TEMP_WORK), show_target, anim, now);
     } else {
         draw_menu(link);
     }
 }
 
-static void show(const struct station_link *link)
+static void show(const struct station_link *link, uint32_t now)
 {
     shown_seq = link->seq;
     redraw = false;
-    draw(link);
+    draw(link, now);
     oled_flush();
 }
 
@@ -486,7 +425,9 @@ static void menu_encoder_step(int dir, uint32_t now)
         return;
     case ITEM_PREHEAT:
     case ITEM_SLEEP:
-        temp_step((enum temp)(menu_item - ITEM_WORK), dir);
+        if (temp_step((enum temp)(menu_item - ITEM_WORK), dir)) {
+            menu_limit = menu_item - ITEM_WORK - 1;     /* the temperature above it */
+        }
         break;
     case ITEM_SLEEP_TIME:
         set->sleep_s = (uint16_t)clamp_int(set->sleep_s + dir * SET_TIME_STEP_S, SET_SLEEP_MIN_S, SET_SLEEP_MAX_S);
@@ -507,18 +448,25 @@ static void menu_encoder_step(int dir, uint32_t now)
         oled_contrast((uint8_t)(set->backlight * BACKLIGHT_CONTRAST));
         iron = false;
         break;
+    case ITEM_SCREEN:
+        set->screen = (uint8_t)clamp_int(set->screen + dir, 0, SET_SCREEN_COUNT - 1);
+        iron = false;
+        break;
     default:
         return;
     }
     settings_touched(now, iron);
 }
 
-/* One encoder step, +1 or -1: in the menu it changes the item; at home it moves the target. */
+/* One encoder step, +1 or -1: in the menu it changes the item; at home it moves the target, shown for 2 s. */
 static void encoder_step(int dir, uint32_t now)
 {
     if (menu_item != ITEM_HOME) {
         menu_until = now + MENU_TIMEOUT_TICKS;
+        menu_saved = false;
+        menu_limit = -1;
         menu_encoder_step(dir, now);
+        redraw = true;
         return;
     }
     temp_step(TEMP_WORK, dir);
@@ -548,6 +496,8 @@ static void key_pressed(unsigned key, uint32_t now)
     if (menu_item != ITEM_HOME || key == KEY_B) {
         menu_item = key == KEY_B && menu_item + 1 < ITEM_COUNT ? menu_item + 1 : ITEM_HOME;
         menu_until = now + MENU_TIMEOUT_TICKS;
+        menu_saved = false;
+        menu_limit = -1;
         show_target = false;
         redraw = true;
         return;
@@ -558,12 +508,18 @@ static void key_pressed(unsigned key, uint32_t now)
     heat_write(heat_on(link) && link->tel[TS1C_TEL_SLEEP] == 0 ? 0u : station_settings.work_c);
 }
 
-static void encoder_poll(uint32_t now)
+/*
+ * The encoder, sampled at 1 kHz: a change of the phases one step on the way 0, 1, 3, 2, 0 counts forward, one step back
+ * counts back, a jump of two is ignored; two counts in one direction make a step. The main loop takes the steps
+ * (encoder_poll()).
+ */
+void TMR2_IRQHandler(void)
 {
     static const uint8_t forward[4] = { 1, 3, 0, 2 };   /* the next state on the way 0, 1, 3, 2, 0 */
     uint32_t pins = R32_PA_PIN;
     unsigned state = ((pins & PIN_ENC_A) ? 2u : 0u) | ((pins & PIN_ENC_B) ? 1u : 0u);
 
+    R8_TMR2_INT_FLAG = RB_TMR_IF_CYC_END;
     if (state == enc_state) {
         return;
     }
@@ -574,8 +530,21 @@ static void encoder_poll(uint32_t now)
     }
     enc_state = state;
     if (enc_count >= 2 || enc_count <= -2) {
-        encoder_step(enc_count > 0 ? 1 : -1, now);
+        enc_steps += enc_count > 0 ? 1 : -1;
         enc_count = 0;
+    }
+}
+
+/* Acts on the steps the encoder interrupt has counted since the last call, one by one. */
+static void encoder_poll(uint32_t now)
+{
+    int32_t counted = enc_steps;        /* one word: read whole even if the interrupt comes between */
+
+    while (enc_taken != counted) {
+        int dir = counted - enc_taken > 0 ? 1 : -1;
+
+        enc_taken += dir;
+        encoder_step(dir, now);
     }
 }
 
@@ -607,13 +576,20 @@ void ui_station_init(void)
     R32_PA_PD_DRV &= ~(PIN_KEY_A | PIN_KEY_B | PIN_ENC_A | PIN_ENC_B);  /* on an input it is the pull-down */
     R32_PA_PU |= PIN_KEY_A | PIN_KEY_B | PIN_ENC_A | PIN_ENC_B;
     enc_state = ((R32_PA_PIN & PIN_ENC_A) ? 2u : 0u) | ((R32_PA_PIN & PIN_ENC_B) ? 1u : 0u);
+    R8_TMR2_CTRL_MOD = RB_TMR_ALL_CLEAR;
+    R32_TMR2_CNT_END = ENC_TMR_CLK;
+    R8_TMR2_INT_FLAG = RB_TMR_IF_CYC_END;
+    R8_TMR2_INTER_EN = RB_TMR_IE_CYC_END;
+    R8_TMR2_CTRL_MOD = RB_TMR_COUNT_EN;         /* timer mode: counts up to CNT_END and over again */
+    NVIC_ICPR = 1u << TMR2_IRQn;
+    NVIC_ISER = 1u << TMR2_IRQn;
     settings_station_init();
     for (unsigned i = 0; i < TEMP_COUNT; i++) {
         temp_f[i] = c_to_f(*temp_c[i]);
     }
     oled_init();
     oled_contrast((uint8_t)(station_settings.backlight * BACKLIGHT_CONTRAST));
-    show(ble_station_link());
+    show(ble_station_link(), TMOS_GetSystemClock());
 }
 
 void ui_station_poll(void)
@@ -625,6 +601,7 @@ void ui_station_poll(void)
     keys_poll(now);
     if (dock_station_iron_in() != iron_docked) {
         ble_station_send_dock();                    /* the iron decides where to heat from by this word */
+        redraw = true;                              /* the home screens show the sensor, also without a link */
     }
     if (iron_docked && !dock_station_iron_in() && link->linked && !heat_on(link)) {
         heat_write(station_settings.work_c);        /* taken out of the dock: soldering starts, the heat comes on */
@@ -648,9 +625,25 @@ void ui_station_poll(void)
         show_target = false;
         redraw = true;
     }
-    settings_station_poll(now);
+    if (settings_station_poll(now) && menu_item != ITEM_HOME) {
+        menu_saved = true;
+        redraw = true;
+    }
+    if (link->seq != sampled_seq) {
+        sampled_seq = link->seq;
+        if (link->linked) {
+            home_station_sample(link);              /* a new reading */
+        } else {
+            home_station_clear();                   /* the link is gone */
+        }
+    }
+    if (menu_item == ITEM_HOME && home_station_animated(link) && reached(now, anim_at)) {
+        anim_at = now + ANIM_TICKS;
+        anim++;
+        redraw = true;
+    }
     if (link->seq != shown_seq || redraw) {
-        show(link);
+        show(link, now);
     }
 }
 
