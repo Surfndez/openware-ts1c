@@ -149,7 +149,7 @@ PineSAM and PineTool clients use, so that a phone can stand in for the station l
   disconnect it scans again.
 - The station's display (SSD1306 128×64 on SPI0, `fw/app/oled.c`, ported from GyverOLED, MIT) shows
   the iron's home screen (`fw/app/ui_station.c`) after the stock one: the tip temperature large, the
-  setpoint (`OFF` at 0) and the supercap voltage at the right, a power bar (40 W full), and icons for
+  setpoint the iron holds now (at most 150 °C in the dock or idle on USB; `OFF` at 0) and the supercap voltage at the right, a power bar (40 W full), and icons for
   the supercap level, charging, idle on USB, heating and the link; `---` until the first telemetry of a
   link.
 - The station's encoder and buttons (`fw/app/ui_station.c`): a turn changes the target temperature by 1 °C a

@@ -187,11 +187,13 @@ static void draw(const struct station_link *link)
     if (link->linked) {
         /* what heat_on() decides by: the write on its way, else the telemetry */
         int setpoint = link->write_busy ? (int)link->write_c : (int)tel[TS1C_TEL_SETPOINT_C];
+        /* what the iron holds now while reg runs: in the dock or resting on USB at most 150 deg C */
+        int holding = link->write_busy || tel[TS1C_TEL_REG_SP_C] == 0 ? setpoint : (int)tel[TS1C_TEL_REG_SP_C];
 
         if (!show_target && setpoint == 0) {
             text_centered(BOX_X0 + 1, BOX_X1 - 1, SET_Y0 + 2, "OFF", 2);
         } else {
-            number_text(text, show_target ? target_c : setpoint);
+            number_text(text, show_target ? target_c : holding);
             text_centered(BOX_X0 + 1, BOX_X1 - 1, SET_Y0 + 2, text, 2);
         }
         if (tel[TS1C_TEL_SC_OK] != 0) {
