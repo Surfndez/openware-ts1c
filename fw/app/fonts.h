@@ -31,7 +31,7 @@ struct font {
 
 extern const struct font font_inb40;   /* Inconsolata LGC Bold, 40 px */
 extern const struct font font_inb32;   /* Inconsolata LGC Bold, 32 px */
-extern const struct font font_inb20;   /* Inconsolata LGC Bold, 20 px */
+extern const struct font font_ter24b;  /* Terminus Bold 12x24 */
 extern const struct font font_ter16b;  /* Terminus Bold 8x16 */
 extern const struct font font_ter12b;  /* Terminus Bold 6x12 */
 extern const struct font font_x5x7;    /* X11 misc-fixed 5x7 */

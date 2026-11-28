@@ -50,7 +50,7 @@ def charset(key):
 FONTS = [
     ('inb40', 'otf', 'inb.otf', 40, charset('inb'), 'Inconsolata LGC Bold, 40 px', 'SIL OFL 1.1, vendor/fonts/Inconsolata-OFL.txt'),
     ('inb32', 'otf', 'inb.otf', 32, charset('inb'), 'Inconsolata LGC Bold, 32 px', 'SIL OFL 1.1, vendor/fonts/Inconsolata-OFL.txt'),
-    ('inb20', 'otf', 'inb.otf', 20, charset('inb'), 'Inconsolata LGC Bold, 20 px', 'SIL OFL 1.1, vendor/fonts/Inconsolata-OFL.txt'),
+    ('ter24b', 'bdf', 'ter-u24b.bdf', None, charset('inb'), 'Terminus Bold 12x24', 'SIL OFL 1.1, vendor/fonts/Terminus-OFL.TXT'),
     ('ter16b', 'bdf', 'ter-u16b.bdf', None, charset('ter16b'), 'Terminus Bold 8x16', 'SIL OFL 1.1, vendor/fonts/Terminus-OFL.TXT'),
     ('ter12b', 'bdf', 'ter-u12b.bdf', None, charset('ter12b'), 'Terminus Bold 6x12', 'SIL OFL 1.1, vendor/fonts/Terminus-OFL.TXT'),
     ('x5x7', 'bdf', 'x11-5x7.bdf', None, charset('x5x7'), 'X11 misc-fixed 5x7', 'public domain, vendor/fonts/misc-misc-COPYING'),

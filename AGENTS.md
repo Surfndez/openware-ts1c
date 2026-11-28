@@ -107,7 +107,8 @@
   перо; `oled_text_up` — тот же текст, повёрнутый на 90° против часовой, читается снизу вверх; `oled_text_clear_around` гасит
   пиксели в 2 px от букв, чтобы текст поверх рисунка стоял отдельно)
 - `fw/app/fonts.c`, `fonts.h` (только станция) — генерирует `make fonts` (`tools/mkfont.py`, нужен Pillow) из `vendor/fonts/`
-  (исходники и лицензии): Inconsolata LGC Bold (OTF, OFL) 40, 32 и 20 px, Terminus 16 и 12 жирный (BDF, OFL), X11 misc-fixed
+  (исходники и лицензии): Inconsolata LGC Bold (OTF, OFL) 40 и 32 px, Terminus 24, 16 и 12 жирный (BDF, OFL; 24 — цифры жёлтой полосы B2: Inconsolata на
+  20 px в один бит выходит с торчащими пикселями), X11 misc-fixed
   5×7 (BDF, общественное достояние); 1 бит на пиксель, обрезанные глифы с метриками, только символы из строк экранов
   (`STRINGS` в `mkfont.py`: новая строка интерфейса — её символы туда и `make fonts`); сгенерированное лежит в git. Шрифты
   под GPL не брать. `dial_ring.h` — тоже `make fonts` (`tools/mkdial.py`), таблицы экрана D: для каждого пикселя кольца
