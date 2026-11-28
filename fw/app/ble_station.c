@@ -280,6 +280,7 @@ static void settings_words(uint8_t out[TS1C_SET_SIZE])
     uint16_t w[TS1C_SET_COUNT];
 
     w[TS1C_SET_PREHEAT_C] = station_settings.preheat_c;
+    w[TS1C_SET_BOOST_C] = station_settings.boost_c;
     w[TS1C_SET_SLEEP_C] = station_settings.sleep_c;
     w[TS1C_SET_SLEEP_S] = station_settings.sleep_s;
     w[TS1C_SET_OFF_S] = (uint16_t)(station_settings.sleep_s + station_settings.idle_s);

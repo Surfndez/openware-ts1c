@@ -105,6 +105,7 @@ int main(void)
 #if defined(BOARD_IRON)
     sense_init();
     charge_init();
+    heat_init();
 #else
     dock_station_init();
     ui_station_init();

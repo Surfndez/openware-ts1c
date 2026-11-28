@@ -113,6 +113,7 @@ enum ts1c_set {
     TS1C_SET_SLEEP_C,               /* the setpoint in sleep, deg C */
     TS1C_SET_SLEEP_S,               /* no work for this long: sleep; 0 never */
     TS1C_SET_OFF_S,                 /* no work for this long: the heat off; 0 never */
+    TS1C_SET_BOOST_C,               /* the setpoint while the button is held out of the dock, deg C */
     TS1C_SET_COUNT
 };
 

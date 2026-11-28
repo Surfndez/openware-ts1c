@@ -36,7 +36,7 @@ const struct station_link *ble_station_link(void);
 bool ble_station_set_temperature(uint16_t c);
 
 /*
- * Writes the station's settings (station_settings: preheat and sleep temperatures, sleep and off times) to the iron's TS1C
+ * Writes the station's settings (station_settings: preheat, sleep and boost temperatures, sleep and off times) to the iron's TS1C
  * settings characteristic, as they are when the write starts; also done by itself at every link. false if the link is not up
  * or the iron has no such characteristic; otherwise queued like SetTemperature (one waiting settings write at most).
  */

@@ -12,7 +12,7 @@
  * main loop takes the steps it has counted. The buttons are polled from the main loop.
  *
  * Button B opens the menu: the stock station's items (docs/station.md 1.7) without Language and the disconnect, with
- * the Screen item added; the navigation is not the stock's. The menu has two modes. In the list the encoder moves the
+ * the Boost Temp and Screen items added; the navigation is not the stock's. The menu has two modes. In the list the encoder moves the
  * selection, one item a click, stopping at the first and the last; A starts editing the selected item, B goes home.
  * While editing, the encoder changes the value of the item at once, and A or B go back to the list with the same item
  * selected; Versions has no value, A shows its page instead. 10 s without input go home from either mode. Every change
@@ -79,16 +79,18 @@ static bool show_target;                /* heat off: the home screen shows Work 
 static uint32_t show_until;
 static uint32_t anim_at;                /* the next redraw tick */
 
-enum temp { TEMP_WORK, TEMP_PREHEAT, TEMP_SLEEP, TEMP_COUNT };  /* in this order each one is at most the one before */
+/* The first TEMP_CHAIN temperatures, in this order, are each at most the one before; Boost stands apart from them. */
+enum temp { TEMP_WORK, TEMP_PREHEAT, TEMP_SLEEP, TEMP_BOOST, TEMP_COUNT };
+#define TEMP_CHAIN          TEMP_BOOST
 
 enum item {
     ITEM_HOME = -1,
-    ITEM_WORK, ITEM_PREHEAT, ITEM_SLEEP, ITEM_SLEEP_TIME, ITEM_IDLE_TIME, ITEM_UNIT, ITEM_STEP, ITEM_LIGHT, ITEM_SCREEN,
-    ITEM_VERSIONS, ITEM_COUNT
+    ITEM_WORK, ITEM_BOOST, ITEM_PREHEAT, ITEM_SLEEP, ITEM_SLEEP_TIME, ITEM_IDLE_TIME, ITEM_UNIT, ITEM_STEP, ITEM_LIGHT,
+    ITEM_SCREEN, ITEM_VERSIONS, ITEM_COUNT
 };
 
 static const char *const item_label[ITEM_COUNT] = {
-    [ITEM_WORK] = "Work Temp", [ITEM_PREHEAT] = "Preheat Temp", [ITEM_SLEEP] = "Sleep Temp",
+    [ITEM_WORK] = "Work Temp", [ITEM_BOOST] = "Boost Temp", [ITEM_PREHEAT] = "Preheat Temp", [ITEM_SLEEP] = "Sleep Temp",
     [ITEM_SLEEP_TIME] = "Sleep Time", [ITEM_IDLE_TIME] = "Idle Time", [ITEM_UNIT] = "Temp Unit",
     [ITEM_STEP] = "Temp Step", [ITEM_LIGHT] = "Back Light", [ITEM_SCREEN] = "Screen", [ITEM_VERSIONS] = "Versions",
 };
@@ -99,7 +101,7 @@ static uint32_t menu_until;             /* home at this time */
 static bool menu_saved;                 /* the last change has been saved, no input since */
 static int menu_limit = -1;             /* the last step stopped at this temperature (enum temp), no input since */
 static uint16_t *const temp_c[TEMP_COUNT] = {
-    &station_settings.work_c, &station_settings.preheat_c, &station_settings.sleep_c,
+    &station_settings.work_c, &station_settings.preheat_c, &station_settings.sleep_c, &station_settings.boost_c,
 };
 static int temp_f[TEMP_COUNT];          /* the temperatures in deg F; the one the encoder steps while Temp Unit is deg F */
 
@@ -146,6 +148,21 @@ static int shown_temp(int c)
     return station_settings.fahrenheit ? c_to_f(c) : c;
 }
 
+/* The temperature the menu item sets. */
+static enum temp item_temp(int item)
+{
+    switch (item) {
+    case ITEM_BOOST:
+        return TEMP_BOOST;
+    case ITEM_PREHEAT:
+        return TEMP_PREHEAT;
+    case ITEM_SLEEP:
+        return TEMP_SLEEP;
+    default:
+        return TEMP_WORK;
+    }
+}
+
 /* The temperature i as the user set it, in the shown unit. */
 static int temp_shown(enum temp i)
 {
@@ -154,7 +171,7 @@ static int temp_shown(enum temp i)
 
 /*
  * Moves the temperature i one Temp Step up or down in the shown unit, within the stock's limits; raising stops at the
- * temperature above it, lowering takes the ones below down with it. Then the unit that was not stepped is brought in line.
+ * temperature above it, lowering takes the ones below down with it (Boost has neither). Then the unit that was not stepped is brought in line.
  * true if raising stopped at the temperature above.
  */
 static bool temp_step(enum temp i, int dir)
@@ -168,12 +185,12 @@ static bool temp_step(enum temp i, int dir)
         v[j] = temp_shown((enum temp)j);
     }
     n = clamp_int(v[i] + dir * station_settings.step, shown_temp(SET_TEMP_MIN_C), shown_temp(SET_TEMP_MAX_C));
-    if (i > TEMP_WORK && n > v[i - 1]) {
+    if (i > TEMP_WORK && i < TEMP_CHAIN && n > v[i - 1]) {
         n = v[i - 1];
         stopped = true;
     }
     v[i] = n;
-    for (unsigned j = i + 1u; j < TEMP_COUNT; j++) {
+    for (unsigned j = i + 1u; j < TEMP_CHAIN; j++) {
         v[j] = v[j] > n ? n : v[j];
     }
     for (unsigned j = 0; j < TEMP_COUNT; j++) {
@@ -237,9 +254,10 @@ static enum value_kind item_value(int item, char *text)
 
     switch (item) {
     case ITEM_WORK:
+    case ITEM_BOOST:
     case ITEM_PREHEAT:
     case ITEM_SLEEP:
-        put_uint(text, (unsigned)temp_shown((enum temp)(item - ITEM_WORK)));
+        put_uint(text, (unsigned)temp_shown(item_temp(item)));
         return VALUE_DEGREE;
     case ITEM_SLEEP_TIME:
     case ITEM_IDLE_TIME:
@@ -436,10 +454,13 @@ static void menu_encoder_step(int dir, uint32_t now)
         temp_step(TEMP_WORK, dir);
         work_changed(now);
         return;
+    case ITEM_BOOST:
+        temp_step(TEMP_BOOST, dir);
+        break;
     case ITEM_PREHEAT:
     case ITEM_SLEEP:
-        if (temp_step((enum temp)(menu_item - ITEM_WORK), dir)) {
-            menu_limit = menu_item - ITEM_WORK - 1;     /* the temperature above it */
+        if (temp_step(item_temp(menu_item), dir)) {
+            menu_limit = item_temp(menu_item) - 1;      /* the temperature above it */
         }
         break;
     case ITEM_SLEEP_TIME:

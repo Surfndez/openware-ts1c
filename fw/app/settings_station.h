@@ -28,6 +28,7 @@
 
 struct station_settings {
     uint16_t work_c;            /* Work Temp: the home screen's setpoint */
+    uint16_t boost_c;           /* Boost Temp: the setpoint while the iron's button is held out of the dock */
     uint16_t preheat_c;         /* Preheat Temp, <= work_c */
     uint16_t sleep_c;           /* Sleep Temp, <= preheat_c */
     uint16_t sleep_s;           /* Sleep Time */
