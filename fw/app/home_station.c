@@ -31,9 +31,10 @@ _Static_assert(SCREEN_COUNT == SET_SCREEN_COUNT, "the Screen item picks one of t
 #define POWER_FULL_DW   360             /* 36 W: 12.2 V^2 / 4.19 Ohm at 100 % duty */
 #define BUDGET_FULL_DW  360             /* the right end of the budget bar, a square root scale */
 #define HIST_LEN        128             /* readings kept: C2 shows 128 of them, C1 64 */
-#define AVG_LEN         10              /* readings of the power average */
+#define READY_BELOW_DC  50              /* the tip at most 5 C under the setpoint counts as at it (READY) */
 #define FLASH_TICKS     800u            /* the READY flash: 0.5 s in ticks of 625 us */
-#define BAND_H          20              /* rows 0..19 glow yellow */
+#define BAND_H          16              /* rows 0..15 glow yellow, 16..63 cyan */
+#define PLOT_Y0         18              /* the top of the graphs of C1 and C1b */
 
 /*
  * Seconds of an energy of the supercapacitor (750 F) between two voltages, as mV^2 (V1^2 - V0^2), at a power in 0.1 W:
@@ -46,7 +47,7 @@ _Static_assert(SCREEN_COUNT == SET_SCREEN_COUNT, "the Screen item picks one of t
 
 #define HERO            (&font_inb40)
 #define HERO_S          (&font_inb32)
-#define HERO_XS         (&font_inb24)
+#define HERO_XS         (&font_inb20)
 #define MID             (&font_ter16b)
 #define SMALL           (&font_ter12b)
 #define TINY            (&font_x5x7)
@@ -59,12 +60,14 @@ struct sample {
     int16_t tip_dc;
     uint16_t power_dw;
     uint16_t sp_c;                      /* the setpoint in force, REG_SP_C */
-    uint8_t src_cap;                    /* reg fed the tip from the supercapacitor (REG_SRC cap or to-cap) */
+    uint8_t src_cap;                    /* reg ran and fed the tip from the supercapacitor (REG_SRC cap or to-cap) */
+    uint8_t cap_warm;                   /* src_cap, and this run on the supercapacitor has got the tip to the setpoint */
 };
 
 static struct sample hist[HIST_LEN];
 static unsigned hist_next;              /* where the next reading goes */
 static unsigned hist_count;
+static bool cap_warm;                   /* the current run on the supercapacitor is past its heat-up */
 
 void home_station_sample(const struct station_link *link)
 {
@@ -75,7 +78,13 @@ void home_station_sample(const struct station_link *link)
     s->tip_dc = (int16_t)(tip < -32768 ? -32768 : tip > 32767 ? 32767 : tip);
     s->power_dw = (uint16_t)tel[TS1C_TEL_POWER_DW];
     s->sp_c = (uint16_t)tel[TS1C_TEL_REG_SP_C];
-    s->src_cap = tel[TS1C_TEL_REG_SRC] == TS1C_TEL_SRC_CAP || tel[TS1C_TEL_REG_SRC] == TS1C_TEL_SRC_TO_CAP;
+    /* REG_SRC reads 0 (cap) with the heat off too; REG_SP_C is non-zero exactly while reg runs */
+    bool cap = tel[TS1C_TEL_REG_SP_C] != 0
+               && (tel[TS1C_TEL_REG_SRC] == TS1C_TEL_SRC_CAP || tel[TS1C_TEL_REG_SRC] == TS1C_TEL_SRC_TO_CAP);
+
+    cap_warm = cap && (cap_warm || tip >= tel[TS1C_TEL_REG_SP_C] * 10 - READY_BELOW_DC);
+    s->src_cap = cap;
+    s->cap_warm = cap_warm;
     hist_next = (hist_next + 1u) % HIST_LEN;
     if (hist_count < HIST_LEN) {
         hist_count++;
@@ -85,6 +94,7 @@ void home_station_sample(const struct station_link *link)
 void home_station_clear(void)
 {
     hist_count = 0;
+    cap_warm = false;
 }
 
 /* How many of the last n readings there are. */
@@ -239,7 +249,7 @@ struct st {
     int vbat_mv, vbus_mv, ibat_ma, ibus_ma, vin_mv, dock_mv, vinreg_mv;
     int src, cs, bc_lvl;
     unsigned switches;
-    int p_avg_dw;                       /* the tip's power over the last 10 readings */
+    int p_cap_avg_dw;                   /* the tip's power on the supercapacitor since the tip first got to the setpoint */
     enum phase ph;
 };
 
@@ -267,7 +277,7 @@ static enum phase phase(const struct st *st)
     }
     int d = st->tip_dc - st->sp_force * 10;
 
-    if (d < -50) {
+    if (d < -READY_BELOW_DC) {
         return PH_HEAT;
     }
     if (d > 80) {
@@ -304,13 +314,18 @@ static void state(struct st *st, const struct station_link *link, bool heat_on, 
     st->cs = tel[TS1C_TEL_CHARGE_STATE];
     st->bc_lvl = tel[TS1C_TEL_BC_LVL];
     st->switches = (unsigned)tel[TS1C_TEL_SWITCHES];
-    unsigned n = hist_n(AVG_LEN);
+    /*
+     * The average for LEFT: the newest readings with cap_warm, i.e. of the current run on the supercapacitor without the
+     * heat-up that opened it, so the joints count and the waiting between them, not only the last seconds.
+     */
+    unsigned n = 0;
     int sum = 0;
 
-    for (unsigned i = 0; i < n; i++) {
-        sum += hist_at(n, i)->power_dw;
+    while (n < hist_count && hist_at(n + 1u, 0)->cap_warm) {
+        sum += hist_at(n + 1u, 0)->power_dw;
+        n++;
     }
-    st->p_avg_dw = n != 0 ? div_round(sum, (int)n) : st->power_dw;
+    st->p_cap_avg_dw = n != 0 ? div_round(sum, (int)n) : 0;
     st->ph = phase(st);
 }
 
@@ -476,9 +491,9 @@ static void model(struct model *m, const struct st *st)
         m->p_cap = -div_round(m->p_tip * 10, 9);       /* the tip's power out of the supercapacitor, through 90 % */
         int e = st->vbat_mv * st->vbat_mv - VBAT_EMPTY_MV * VBAT_EMPTY_MV;
 
-        if (st->sc_ok && st->p_avg_dw > 0 && e > 0) {
+        if (st->sc_ok && st->p_cap_avg_dw > 0 && e > 0) {
             m->t_left_ok = true;
-            m->t_left = div_round(CAP_ETA_S_NUM * e, CAP_ETA_S_DEN * st->p_avg_dw);
+            m->t_left = div_round(CAP_ETA_S_NUM * e, CAP_ETA_S_DEN * st->p_cap_avg_dw);
         }
     }
 }
@@ -520,7 +535,7 @@ static void seg_bar(int x0, int x1, int y0, int y1, int num, int den, int seg, i
     }
 }
 
-/* The status band (rows 0..19): state icon and word, supercapacitor voltage and level, charging, link. */
+/* The status band (rows 0..15, centred on row 8): state icon and word, supercapacitor voltage and level, charging, link. */
 static void band_basic(const struct st *st)
 {
     const struct oled_icon *ic = phase_icon(st->ph);
@@ -528,7 +543,7 @@ static void band_basic(const struct st *st)
     int x = 0;
 
     if (ic != 0) {
-        oled_bitmap(0, 10 - (ic->h + 1) / 2, ic, OLED_FILL);
+        oled_bitmap(0, 8 - (ic->h + 1) / 2, ic, OLED_FILL);
         x = ic->w + 3;
     }
     if (st->ph == PH_OFF && st->tip_dc >= 500) {
@@ -536,18 +551,18 @@ static void band_basic(const struct st *st)
     } else {
         put_phase(s, st);
     }
-    oled_text(SMALL, x, 6, s, OLED_LEFT, OLED_TOP_CAP);
-    bt(122, 5, st->linked);
+    oled_text(SMALL, x, 4, s, OLED_LEFT, OLED_TOP_CAP);
+    bt(122, 3, st->linked);
     if (st->linked) {
-        battery(104, 6, cap_level(st, 3));
+        battery(104, 4, cap_level(st, 3));
         if (st->sc_ok) {
             put_str(put_tenths(s, div_round(st->vbat_mv, 100)), "V");
         } else {
             put_str(s, "---");
         }
-        oled_text(TINY, 101, 7, s, OLED_RIGHT, OLED_TOP_DIGIT);
+        oled_text(TINY, 101, 5, s, OLED_RIGHT, OLED_TOP_DIGIT);
         if (charging(st)) {
-            oled_bitmap(76, 6, &icon_bolt, OLED_FILL);
+            oled_bitmap(76, 4, &icon_bolt, OLED_FILL);
         }
     }
 }
@@ -556,7 +571,7 @@ static void band_basic(const struct st *st)
 
 static void home_a(const struct st *st)
 {
-    const int y = 21;
+    const int y = 19;
     char s[16];
 
     band_basic(st);
@@ -724,15 +739,23 @@ static void home_a2(const struct st *st)
 
 /* ---- B2: the Prius energy monitor ---------------------------------------------------------------------------------- */
 /*
- * The iron drawn side-on (as the Prius draws the car) with its power path inside it -- the two inputs and their
- * switches, the node, the SC8815, the supercap, the heater switch and the tip -- and the dock under it. Chevrons show
- * where the energy goes; a solid wire has voltage and no current, a dotted one has none.
+ * The iron drawn side-on (as the Prius draws the car) with its power path inside it, and the dock under it. Everything
+ * meets at the node (the SC8815's input side) on the axis: the USB-C wire comes from the port at the rear along the top
+ * through its switch, the dock's from the contact pads through its switch below, and the only way to the tip is the
+ * heater switch on the axis in front of the node. The SC8815 and the supercap hang off the node towards the rear, so
+ * the supercap's energy reaches the tip only through the SC8815 and the node. Chevrons show where the energy goes; a
+ * solid wire has voltage and no current, a dotted one has none.
  */
 
-#define NODE_X          40
-#define BUS_Y           34
-#define TOP_Y           26
-#define DOCK_SW_Y       37
+#define BODY_Y0         17              /* the iron's outline: rows BODY_Y0..BODY_Y1, columns 6..95 */
+#define BODY_Y1         48
+#define AXIS_Y          33              /* the supercap, the SC8815, the node, the heater wire and the tip */
+#define USB_Y           23              /* the USB-C wire */
+#define NODE_X          70
+#define HEAT_SW_X       80              /* the heater switch, 11 px */
+#define DOCK_SW_Y       37              /* the dock switch under the node, 11 px */
+#define CAP_X           8               /* the supercap: a 23 x 11 battery of 5 cells, its terminal towards the SC8815 */
+#define SC_X            44              /* the SC8815: a 13 x 11 box */
 
 enum lane { LANE_NONE, LANE_FLOW, LANE_LIVE, LANE_DEAD };    /* LANE_NONE: not known, sparse dots */
 
@@ -780,7 +803,8 @@ static void lane_h(int x0, int x1, int y, enum lane mode, int d, unsigned phase,
         int off = d > 0 ? (int)(phase % (unsigned)step) : (step - (int)(phase % (unsigned)step)) % step;
 
         oled_rect(x0, y - 2, x1, y + 2, OLED_CLEAR);
-        for (int x = x0 + off; x + 2 <= x1; x += step) {
+        /* 1 px left free at each end, so a chevron never touches the element the wire runs into */
+        for (int x = x0 + 1 + off; x + 3 <= x1; x += step) {
             oled_bitmap(x, y - 2, d > 0 ? &icon_chev_r : &icon_chev_l, OLED_FILL);
         }
     } else if (mode == LANE_LIVE) {
@@ -805,7 +829,7 @@ static void lane_v(int x, int y0, int y1, enum lane mode, int d, unsigned phase,
         int off = d < 0 ? (step - (int)(phase % (unsigned)step)) % step : (int)(phase % (unsigned)step);
 
         oled_rect(x - 2, y0, x + 2, y1, OLED_CLEAR);
-        for (int y = y0 + off; y + 2 <= y1; y += step) {
+        for (int y = y0 + 1 + off; y + 3 <= y1; y += step) {
             oled_bitmap(x - 2, y, d < 0 ? &icon_chev_up : &icon_chev_dn, OLED_FILL);
         }
     } else if (mode == LANE_LIVE) {
@@ -826,12 +850,12 @@ static void lane_v(int x, int y0, int y1, enum lane mode, int d, unsigned phase,
 static void iron_body(bool dotted)
 {
     oled_dotted = dotted;
-    oled_rrect(6, 21, 95, 48);
-    oled_line(95, 21, 112, 30, OLED_FILL);
-    oled_line(95, 48, 112, 38, OLED_FILL);
-    oled_line(112, 30, 127, 34, OLED_FILL);
-    oled_line(112, 38, 127, 34, OLED_FILL);
-    oled_line_v(112, 31, 37, OLED_FILL);
+    oled_rrect(6, BODY_Y0, 95, BODY_Y1);
+    oled_line(95, BODY_Y0, 112, AXIS_Y - 4, OLED_FILL);
+    oled_line(95, BODY_Y1, 112, AXIS_Y + 4, OLED_FILL);
+    oled_line(112, AXIS_Y - 4, 127, AXIS_Y, OLED_FILL);
+    oled_line(112, AXIS_Y + 4, 127, AXIS_Y, OLED_FILL);
+    oled_line_v(112, AXIS_Y - 3, AXIS_Y + 3, OLED_FILL);
     oled_dotted = false;
 }
 
@@ -843,8 +867,8 @@ static void tip_metal(int tip_dc)
     }
     for (int x = 113; x < 127; x++) {
         int k = x - 112;
-        int top = 30 + k * 4 / 15;
-        int bot = div_round(38 * 15 - k * 4, 15);
+        int top = AXIS_Y - 4 + k * 4 / 15;
+        int bot = div_round((AXIS_Y + 4) * 15 - k * 4, 15);
 
         for (int y = top + 1; y < bot; y++) {
             if (tip_dc >= 2000 || ((x + y) & 1) == 0) {
@@ -871,19 +895,19 @@ static void home_b2(const struct st *st, unsigned phase)
     oled_text(HERO_XS, 41, 1, s, OLED_RIGHT, OLED_TOP_DIGIT);
     oled_bitmap(43, 1, &icon_deg4, OLED_FILL);
     if (off_or_nolink(st)) {
-        oled_dither(0, 1, 47, 18);
+        oled_dither(0, 1, 47, BAND_H - 1);
     }
     const struct oled_icon *ic = phase_icon(st->ph);
 
     if (ic != 0 && st->ph != PH_NOLINK) {
-        oled_bitmap(50, 5 - ic->h / 2, ic, OLED_FILL);
+        oled_bitmap(50, 4 - ic->h / 2, ic, OLED_FILL);
     }
     if (st->ph == PH_OFF) {
         put_str(s, tip_dc >= 500 ? "COOLING" : "COLD");
     } else {
         put_phase(s, st);
     }
-    oled_text(TINY, 50, 13, s, OLED_LEFT, OLED_TOP_CAP);
+    oled_text(TINY, 50, 10, s, OLED_LEFT, OLED_TOP_CAP);
     bt(122, 1, linked);
     if (shows_off(st)) {
         oled_text(MID, 117, 1, "OFF", OLED_RIGHT, OLED_TOP_CAP);
@@ -896,105 +920,84 @@ static void home_b2(const struct st *st, unsigned phase)
     iron_body(!linked);
     enum lane node = m.live < 0 ? LANE_NONE : m.live ? LANE_LIVE : LANE_DEAD;
     bool usb_there = m.usb == IN_ACTIVE || m.usb == IN_PRESENT;
-
-    /* USB-C: the port at the rear (filled when a source is on CC), switch PB4, the lane to the node */
-    oled_rect(1, 30, 5, 38, usb_there ? OLED_FILL : OLED_STROKE);
-    lane_h(6, 8, BUS_Y, usb_there ? LANE_LIVE : linked ? LANE_DEAD : LANE_NONE, 1, 0, 5);
-    switch_h(8, BUS_Y, m.sw_usb);
     bool usb_flow = m.sw_usb > 0 && m.p_in > 0;
+    enum lane usb_mode = usb_flow ? LANE_FLOW : node;
 
-    lane_h(19, NODE_X - 2, BUS_Y, usb_flow ? LANE_FLOW : node, 1, phase, 5);
+    /* USB-C: the port at the rear (filled when a source is on CC), switch PB4, the wire along the top and down to the node */
+    oled_rect(1, USB_Y - 4, 5, USB_Y + 4, usb_there ? OLED_FILL : OLED_STROKE);
+    lane_h(6, 8, USB_Y, usb_there ? LANE_LIVE : linked ? LANE_DEAD : LANE_NONE, 1, 0, 5);
+    switch_h(8, USB_Y, m.sw_usb);
+    lane_h(19, NODE_X, USB_Y, usb_mode, 1, phase, 5);
+    lane_v(NODE_X, usb_flow ? USB_Y + 2 : USB_Y + 1, AXIS_Y - 2, usb_mode, 1, phase, 3);   /* chevrons clear of the corner */
     if (m.usb_w_ok) {
         put_w(s, m.usb_w);
-        oled_text(TINY, 8, 23, s, OLED_LEFT, OLED_TOP_CAP);
+        oled_text(TINY, NODE_X + 4, USB_Y - 3, s, OLED_LEFT, OLED_TOP_CAP);
     }
-    /* the node */
-    oled_rect(NODE_X - 1, BUS_Y - 1, NODE_X + 1, BUS_Y + 1, OLED_FILL);
-    lane_v(NODE_X, TOP_Y + 1, BUS_Y - 2, node, -1, 0, 4);
-    lane_v(NODE_X, BUS_Y + 2, DOCK_SW_Y, node, -1, 0, 4);
-    /* the dock switch inside the iron, down to the contact pads */
+    /* the node, and the dock switch under it down to the contact pads */
+    oled_rect(NODE_X - 1, AXIS_Y - 1, NODE_X + 1, AXIS_Y + 1, OLED_FILL);
+    lane_v(NODE_X, AXIS_Y + 2, DOCK_SW_Y, node, -1, 0, 4);
     switch_v(NODE_X, DOCK_SW_Y, m.sw_dock);
-    oled_dot(NODE_X, 48, OLED_FILL);
-    oled_rect(NODE_X - 2, 49, NODE_X + 2, 50, OLED_FILL);
-    oled_rect(NODE_X + 8, 49, NODE_X + 12, 50, OLED_FILL);
-    /* SC8815 and the supercap */
-    int d = m.sc == SC_CHARGE ? 1 : m.sc == SC_BOOST ? -1 : 0;
+    oled_dot(NODE_X, BODY_Y1, OLED_FILL);
+    oled_rect(NODE_X - 2, BODY_Y1 + 1, NODE_X + 2, BODY_Y1 + 2, OLED_FILL);
+    oled_rect(NODE_X - 12, BODY_Y1 + 1, NODE_X - 8, BODY_Y1 + 2, OLED_FILL);
+    /* the SC8815 and the supercap towards the rear: charging moves the energy left, the boost right */
+    int d = m.sc == SC_CHARGE ? -1 : m.sc == SC_BOOST ? 1 : 0;
     bool cap_flow = d != 0 && (m.sc != SC_CHARGE || m.p_cap > 0);
-    enum lane cap_mode = cap_flow ? LANE_FLOW : m.sc != SC_FULL ? node : LANE_LIVE;
 
-    lane_h(NODE_X + 2, 45, BUS_Y, cap_mode == LANE_FLOW ? LANE_FLOW : node, d, phase, 4);
-    if (m.sc == SC_STOP || m.sc == SC_UNKNOWN) {
-        for (int x = 46; x < 59; x++) {
-            if ((x & 1) == 0) {
-                oled_dot(x, 29, OLED_FILL);
-                oled_dot(x, 39, OLED_FILL);
-            }
-        }
-        for (int y = 29; y < 40; y++) {
-            if (y & 1) {
-                oled_dot(46, y, OLED_FILL);
-                oled_dot(58, y, OLED_FILL);
-            }
-        }
-    } else {
-        oled_rect(46, 29, 58, 39, OLED_STROKE);
-    }
-    oled_text(TINY, 52, 31, "SC", OLED_MID, OLED_TOP_CAP);
-    lane_h(59, 62, BUS_Y, cap_mode == LANE_FLOW ? LANE_FLOW : linked ? LANE_LIVE : LANE_NONE, d, phase, 4);
-    oled_rect(63, 29, 89, 39, OLED_STROKE);
-    oled_line_v(90, 32, 36, OLED_FILL);
+    lane_h(SC_X + 13, NODE_X - 2, AXIS_Y, cap_flow ? LANE_FLOW : node, d, phase, 4);
+    oled_dotted = m.sc == SC_STOP || m.sc == SC_UNKNOWN;
+    oled_rect(SC_X, AXIS_Y - 5, SC_X + 12, AXIS_Y + 5, OLED_STROKE);
+    oled_dotted = false;
+    oled_text(TINY, SC_X + 6, AXIS_Y - 3, "SC", OLED_MID, OLED_TOP_CAP);
+    lane_h(CAP_X + 24, SC_X - 1, AXIS_Y, cap_flow ? LANE_FLOW : linked ? LANE_LIVE : LANE_NONE, d, phase, 4);
+    oled_rect(CAP_X, AXIS_Y - 5, CAP_X + 22, AXIS_Y + 5, OLED_STROKE);
+    oled_line_v(CAP_X + 23, AXIS_Y - 2, AXIS_Y + 2, OLED_FILL);
     if (linked) {
-        int n = cap_level(st, 6);
+        int n = cap_level(st, 5);
 
-        for (int i = 0; i < 6; i++) {
-            int x0 = 65 + i * 4;
+        for (int i = 0; i < 5; i++) {
+            int x0 = CAP_X + 2 + i * 4;
 
             if (i < n) {
-                oled_rect(x0, 31, x0 + 2, 37, OLED_FILL);
+                oled_rect(x0, AXIS_Y - 3, x0 + 2, AXIS_Y + 3, OLED_FILL);
             } else if (i == n && m.sc == SC_CHARGE && st->sc_ok) {
-                oled_checker(x0, 31, x0 + 2, 37);
+                oled_checker(x0, AXIS_Y - 3, x0 + 2, AXIS_Y + 3);
             }
         }
     }
     static const char *const mode_word[] = {
-        [SC_UNKNOWN] = "", [SC_CHARGE] = "CHG", [SC_FULL] = "FULL", [SC_BOOST] = "12V", [SC_STOP] = "OFF", [SC_FAULT] = "ERR",
+        [SC_UNKNOWN] = "", [SC_CHARGE] = "CHG", [SC_FULL] = "FULL", [SC_BOOST] = "HEAT", [SC_STOP] = "OFF", [SC_FAULT] = "ERR",
     };
 
-    oled_text(TINY, 53, 41, mode_word[m.sc], OLED_MID, OLED_TOP_CAP);
+    oled_text(TINY, CAP_X + 11, AXIS_Y + 7, mode_word[m.sc], OLED_MID, OLED_TOP_CAP);
     if (linked && m.p_cap != 0) {
         put_w(put_str(s, m.p_cap > 0 ? "+" : ""), m.p_cap);
-        oled_text(TINY, 91, 41, s, OLED_RIGHT, OLED_TOP_CAP);
+        oled_text(TINY, SC_X + 6, AXIS_Y + 7, s, OLED_MID, OLED_TOP_CAP);
     }
-    /* the heater: switch on the top wire, then down to the axis and through the cone into the tip */
+    /* the heater: the only way to the tip, from the node along the axis through its switch and the cone */
     bool heat_flow = m.sw_heat > 0;
-    enum lane after = heat_flow ? LANE_FLOW : linked ? LANE_DEAD : LANE_NONE;
 
-    lane_h(NODE_X + 1, 75, TOP_Y, heat_flow ? LANE_FLOW : node, 1, phase, 5);
-    switch_h(75, TOP_Y, m.sw_heat);
-    lane_h(86, 92, TOP_Y, heat_flow ? LANE_LIVE : after, 1, 0, 5);
-    lane_v(92, TOP_Y, BUS_Y, heat_flow ? LANE_LIVE : after, -1, 0, 4);
-    if (heat_flow) {
-        oled_rect(95, BUS_Y - 2, 95, BUS_Y + 2, OLED_CLEAR);
-    }
-    lane_h(93, 111, BUS_Y, after, 1, phase, 5);
+    lane_h(NODE_X + 2, HEAT_SW_X, AXIS_Y, heat_flow ? LANE_FLOW : node, 1, phase, 5);
+    switch_h(HEAT_SW_X, AXIS_Y, m.sw_heat);
+    lane_h(HEAT_SW_X + 11, 111, AXIS_Y, heat_flow ? LANE_FLOW : linked ? LANE_DEAD : LANE_NONE, 1, phase, 5);
     tip_metal(tip_dc);
-    /* ---- the dock (the station's own sensor: known without a link too) */
+    /* ---- the dock (the station's own sensor: known without a link too), its contacts at the box's right end */
     bool solid = m.dock == IN_ACTIVE || m.dock == IN_PRESENT || m.dock == IN_UNKNOWN_IN
                  || (st->docked && m.dock != IN_ABSENT);
 
     oled_dotted = !solid;
-    oled_rect(8, 52, 72, 63, OLED_STROKE);
-    oled_rect(NODE_X - 1, 51, NODE_X + 1, 51, OLED_FILL);
-    oled_rect(NODE_X + 9, 51, NODE_X + 11, 51, OLED_FILL);
+    oled_rect(14, BODY_Y1 + 4, NODE_X + 4, 63, OLED_STROKE);
+    oled_rect(NODE_X - 1, BODY_Y1 + 3, NODE_X + 1, BODY_Y1 + 3, OLED_FILL);
+    oled_rect(NODE_X - 11, BODY_Y1 + 3, NODE_X - 9, BODY_Y1 + 3, OLED_FILL);
     oled_dotted = false;
     bool dock_flow = m.sw_dock > 0 && m.p_in > 0;
 
-    lane_v(NODE_X, 53, 62, dock_flow ? LANE_FLOW : m.dock == IN_ACTIVE || m.dock == IN_PRESENT ? LANE_LIVE
+    lane_v(NODE_X, BODY_Y1 + 5, 62, dock_flow ? LANE_FLOW : m.dock == IN_ACTIVE || m.dock == IN_PRESENT ? LANE_LIVE
            : linked ? LANE_DEAD : LANE_NONE, -1, phase, 4);
-    oled_text(TINY, 46, 55, solid ? "DOCK" : "EMPTY", OLED_LEFT, OLED_TOP_CAP);
+    oled_text(TINY, 17, 55, solid ? "DOCK" : "EMPTY", OLED_LEFT, OLED_TOP_CAP);
     if (m.dock_w_ok) {
         put_w(s, m.dock_w);
-        oled_text(TINY, 35, 55, s, OLED_RIGHT, OLED_TOP_CAP);
+        oled_text(TINY, NODE_X - 5, 55, s, OLED_RIGHT, OLED_TOP_CAP);
     }
     /* ---- tip watts and time, bottom right */
     if (linked) {
@@ -1098,54 +1101,58 @@ static void plot(int x0, int x1, int y0, int y1, int tmin, int tmax, int px_per,
 static void plot_waiting(void)
 {
     for (int g = 100; g <= 400; g += 100) {
-        oled_dots_h(0, 126, 62 - div_round(g * 40, 450), 4);
+        oled_dots_h(0, 126, graph_y(g * 10, PLOT_Y0, 62, 0, 4500), 4);
     }
     oled_rect(10, 33, 117, 47, OLED_CLEAR);
     oled_text(SMALL, 64, 37, "waiting for data", OLED_MID, OLED_TOP_CAP);
 }
 
-/* The band of C1 and C1b at row y: the tip, the setpoint, the power; without a link the user's setpoint. */
-static void graph_band(const struct st *st, int y, bool c1b)
+/*
+ * The band of C1 and C1b at row y in font f (MID, or SMALL for C1b, whose band holds the budget words under it): the
+ * tip, the setpoint, the power; without a link the user's setpoint.
+ */
+static void graph_band(const struct st *st, int y, const struct font *f, bool c1b)
 {
     const struct oled_icon *ic = phase_icon(st->ph);
+    int arrow_y = y + (f->digit_h - icon_arrow_r.h) / 2;
     char s[16];
     int x = 0;
 
     if (ic != 0 && st->ph != PH_NOLINK) {
-        oled_bitmap(0, c1b ? 5 - ic->h / 2 : 10 - (ic->h + 1) / 2, ic, OLED_FILL);
+        oled_bitmap(0, y + (f->digit_h - ic->h) / 2, ic, OLED_FILL);
         x = ic->w + 2;
     }
     if (st->linked) {
         put_tip(s, st);
-        x = oled_text(MID, x, y, s, OLED_LEFT, OLED_TOP_DIGIT);
+        x = oled_text(f, x, y, s, OLED_LEFT, OLED_TOP_DIGIT);
         oled_bitmap(x, y, &icon_deg4, OLED_FILL);
         x += 7;
         if (shows_off(st)) {
-            oled_text(MID, x + 3, y, "OFF", OLED_LEFT, OLED_TOP_CAP);
+            oled_text(f, x + 3, y, "OFF", OLED_LEFT, OLED_TOP_CAP);
         } else {
-            oled_bitmap(x + 2, y + 2, &icon_arrow_r, OLED_FILL);
+            oled_bitmap(x + 2, arrow_y, &icon_arrow_r, OLED_FILL);
             put_int(s, st->sp_shown);
-            oled_text(MID, x + 7, y, s, OLED_LEFT, OLED_TOP_DIGIT);
+            oled_text(f, x + 7, y, s, OLED_LEFT, OLED_TOP_DIGIT);
         }
         if (c1b || st->ph != PH_OFF) {
             put_w(s, st->power_dw);
-            oled_text(MID, 127, y, s, OLED_RIGHT, OLED_TOP_DIGIT);
+            oled_text(f, 127, y, s, OLED_RIGHT, OLED_TOP_DIGIT);
         }
     } else {
         bt(0, y, false);
-        oled_text(SMALL, 10, y + 1, "NO LINK", OLED_LEFT, OLED_TOP_CAP);
+        oled_text(SMALL, 10, y + (f->digit_h - SMALL->cap_h) / 2, "NO LINK", OLED_LEFT, OLED_TOP_CAP);
         put_int(s, st->sp_shown);
-        oled_text(MID, 127, y, s, OLED_RIGHT, OLED_TOP_DIGIT);
-        oled_bitmap(127 - oled_text_width(MID, s) - 6, y + 2, &icon_arrow_r, OLED_FILL);
+        oled_text(f, 127, y, s, OLED_RIGHT, OLED_TOP_DIGIT);
+        oled_bitmap(127 - oled_text_width(f, s) - 6, arrow_y, &icon_arrow_r, OLED_FILL);
     }
 }
 
 /* C1: numbers in the band, temperature line + power comb over the last 64 readings, 2 px each */
 static void home_c1(const struct st *st)
 {
-    graph_band(st, 5, false);
+    graph_band(st, 3, MID, false);
     if (st->linked) {
-        plot(0, 126, 22, 62, 0, 450, 2, true);
+        plot(0, 126, PLOT_Y0, 62, 0, 450, 2, true);
     } else {
         plot_waiting();
     }
@@ -1157,7 +1164,7 @@ static void home_c1b(const struct st *st)
     const int x0 = 0, x1 = 126, y1 = 62, rows = 20;
     struct model m;
 
-    graph_band(st, 1, true);
+    graph_band(st, 0, SMALL, true);
     if (!st->linked) {
         plot_waiting();
         return;
@@ -1167,8 +1174,8 @@ static void home_c1b(const struct st *st)
     left[0] = right[0] = '\0';
     model(&m, st);
     budget_words(&m, left, right);
-    oled_text(TINY, 0, 13, left, OLED_LEFT, OLED_TOP_CAP);
-    oled_text(TINY, 127, 13, right, OLED_RIGHT, OLED_TOP_CAP);
+    oled_text(TINY, 0, 10, left, OLED_LEFT, OLED_TOP_CAP);
+    oled_text(TINY, 127, 10, right, OLED_RIGHT, OLED_TOP_CAP);
     /* the power comb on a square-root scale, 20 rows for 36 W: solid when the input fed the tip, every other row when
      * the supercap did */
     unsigned n = hist_n(64);
@@ -1191,7 +1198,7 @@ static void home_c1b(const struct st *st)
     if (active && (m.usb == IN_ACTIVE ? m.usb_w_ok : m.dock_w_ok)) {
         oled_line_h_dashed(y1 - comb_h_sqrt(can, rows), x0, x1, 3);
     }
-    plot(x0, x1, 22, y1, 0, 450, 2, false);
+    plot(x0, x1, PLOT_Y0, y1, 0, 450, 2, false);
 }
 
 /* ---- C2: number + strip ------------------------------------------------------------------------------------------- */
@@ -1270,7 +1277,7 @@ static void strip(int x0, int x1, int y0, int y1, int py0, int py1)
 
 static void home_c2(const struct st *st)
 {
-    const int y = 21;
+    const int y = 19;
     char s[16];
 
     band_basic(st);
@@ -1296,9 +1303,9 @@ static void home_c2(const struct st *st)
         put_w(s, st->power_dw);
         oled_text(MID, 127, y + 13, s, OLED_RIGHT, OLED_TOP_DIGIT);
     }
-    oled_dots_h(0, 127, 46, 2);
+    oled_dots_h(0, 127, 44, 2);
     if (st->linked) {
-        strip(0, 127, 49, 57, 59, 63);
+        strip(0, 127, 47, 57, 59, 63);
     }
 }
 
@@ -1356,7 +1363,7 @@ static void home_d(const struct st *st)
     band_basic(st);
     ring(st->linked ? st->tip_dc : 0, st->linked);
     if (st->ph == PH_OFF) {
-        oled_dither(0, 20, 127, 63);
+        oled_dither(0, BAND_H, 127, 63);
     }
     /* the setpoint in force: a wedge just inside the ring, pointing at it */
     sp = st->linked && st->ph != PH_OFF ? st->sp_force : st->ph != PH_OFF ? st->sp_user : 0;

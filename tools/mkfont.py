@@ -37,7 +37,7 @@ STRINGS = {
     'x5x7': [DIGITS, '.:+-mVW', '---',
              'A: on', 'search', 'searching', 'DOCK ', 'SLEEP ', 'IDLE ', 'COOLING', 'COLD', 'HEATING', 'READY',
              'NO LINK',
-             'SC', 'CHG', 'FULL', '12V', 'OFF', 'ERR', 'EMPTY', 'TIP ', 'LEFT ', 'FULL ', 'USB ', 'CAP ONLY',
+             'SC', 'CHG', 'FULL', 'HEAT', 'OFF', 'ERR', 'EMPTY', 'TIP ', 'LEFT ', 'FULL ', 'USB ', 'CAP ONLY',
              'NO INPUT', 'CAP FULL', 'CAP +', 'SET', 'saved', 'max = Preheat Temp', 'max = Work Temp'],
 }
 
@@ -50,7 +50,7 @@ def charset(key):
 FONTS = [
     ('inb40', 'otf', 'inb.otf', 40, charset('inb'), 'Inconsolata LGC Bold, 40 px', 'SIL OFL 1.1, vendor/fonts/Inconsolata-OFL.txt'),
     ('inb32', 'otf', 'inb.otf', 32, charset('inb'), 'Inconsolata LGC Bold, 32 px', 'SIL OFL 1.1, vendor/fonts/Inconsolata-OFL.txt'),
-    ('inb24', 'otf', 'inb.otf', 24, charset('inb'), 'Inconsolata LGC Bold, 24 px', 'SIL OFL 1.1, vendor/fonts/Inconsolata-OFL.txt'),
+    ('inb20', 'otf', 'inb.otf', 20, charset('inb'), 'Inconsolata LGC Bold, 20 px', 'SIL OFL 1.1, vendor/fonts/Inconsolata-OFL.txt'),
     ('ter16b', 'bdf', 'ter-u16b.bdf', None, charset('ter16b'), 'Terminus Bold 8x16', 'SIL OFL 1.1, vendor/fonts/Terminus-OFL.TXT'),
     ('ter12b', 'bdf', 'ter-u12b.bdf', None, charset('ter12b'), 'Terminus Bold 6x12', 'SIL OFL 1.1, vendor/fonts/Terminus-OFL.TXT'),
     ('x5x7', 'bdf', 'x11-5x7.bdf', None, charset('x5x7'), 'X11 misc-fixed 5x7', 'public domain, vendor/fonts/misc-misc-COPYING'),

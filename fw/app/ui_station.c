@@ -58,7 +58,9 @@
 #define NVIC_ICPR           (*(volatile uint32_t *)0xE000E280u)
 #define BACKLIGHT_CONTRAST  25          /* contrast = Back Light x 25 */
 
-#define MENU_ROWS           4           /* rows of the menu list, 11 pixels each from row 20 */
+#define MENU_ROWS           4           /* rows of the menu list under the band, MENU_ROW_H pixels each from MENU_Y */
+#define MENU_Y              16          /* the first row under the yellow band (rows 0..15) */
+#define MENU_ROW_H          12
 
 static uint32_t shown_seq;
 static uint32_t sampled_seq;            /* link->seq of the last reading added to the history */
@@ -276,23 +278,23 @@ static void draw_versions(const struct station_link *link)
     char text[24];
     char *end;
 
-    oled_bitmap(0, 22, &icon_arrow_r, OLED_FILL);
-    oled_text(small, 6, 21, item_label[ITEM_VERSIONS], OLED_LEFT, OLED_TOP_CAP);
-    oled_text(small, 6, 32, "HW / FW", OLED_LEFT, OLED_TOP_CAP);
+    oled_bitmap(0, MENU_Y + 3, &icon_arrow_r, OLED_FILL);
+    oled_text(small, 6, MENU_Y + 2, item_label[ITEM_VERSIONS], OLED_LEFT, OLED_TOP_CAP);
+    oled_text(small, 6, MENU_Y + MENU_ROW_H + 2, "HW / FW", OLED_LEFT, OLED_TOP_CAP);
     end = put_str(text, "S: ");
     for (unsigned i = 0; i < 3; i++) {
         *end++ = loader[i];
     }
     *end++ = ' ';
     put_uint(end, *(const volatile uint32_t *)APP_IMAGE_ID_ADDR);
-    oled_text(small, 6, 43, text, OLED_LEFT, OLED_TOP_CAP);
+    oled_text(small, 6, MENU_Y + 2 * MENU_ROW_H + 2, text, OLED_LEFT, OLED_TOP_CAP);
     end = put_str(text, "P: ");
     if (link->linked) {
         put_uint(end, (uint32_t)link->tel[TS1C_TEL_IMAGE_ID]);
     } else {
         put_str(end, "--");
     }
-    oled_text(small, 6, 54, text, OLED_LEFT, OLED_TOP_CAP);
+    oled_text(small, 6, MENU_Y + 3 * MENU_ROW_H + 2, text, OLED_LEFT, OLED_TOP_CAP);
 }
 
 /* The menu: four rows, a caret on the current one, the value between turn marks, a scroll bar. */
@@ -304,74 +306,75 @@ static void draw_menu(const struct station_link *link)
     char text[12];
 
     first = first < 0 ? 0 : first;
-    oled_text(small, 0, 6, "SETTINGS", OLED_LEFT, OLED_TOP_CAP);
+    oled_text(small, 0, 4, "SETTINGS", OLED_LEFT, OLED_TOP_CAP);
     if (menu_saved) {
-        saved_mark(127, 6);
+        saved_mark(127, 4);
     } else {
         char *end = put_uint(text, (unsigned)idx + 1u);
 
         *end++ = '/';
         put_uint(end, ITEM_COUNT);
-        oled_text(small, 127, 6, text, OLED_RIGHT, OLED_TOP_CAP);
+        oled_text(small, 127, 4, text, OLED_RIGHT, OLED_TOP_CAP);
     }
     for (int row = 0; row < MENU_ROWS && idx != ITEM_VERSIONS; row++) {
         int i = first + row;
-        int y = 20 + row * 11;
+        int y = MENU_Y + row * MENU_ROW_H;
         bool cur = i == idx;
         int xr = 120;
         int tw;
 
         if (cur) {
-            oled_bitmap(0, y + 2, &icon_arrow_r, OLED_FILL);
+            oled_bitmap(0, y + 3, &icon_arrow_r, OLED_FILL);
         }
-        oled_text(small, 6, y + 1, item_label[i], OLED_LEFT, OLED_TOP_CAP);
+        oled_text(small, 6, y + 2, item_label[i], OLED_LEFT, OLED_TOP_CAP);
         enum value_kind kind = item_value(i, text);
 
         if (kind == VALUE_NONE) {
             continue;
         }
         if (cur) {
-            oled_bitmap(xr - 2, y + 2, &icon_arrow_r, OLED_FILL);
+            oled_bitmap(xr - 2, y + 3, &icon_arrow_r, OLED_FILL);
             xr -= 6;
         }
         if (kind == VALUE_DEGREE || kind == VALUE_UNIT) {
             const char *u = kind == VALUE_UNIT ? text : station_settings.fahrenheit ? "F" : "C";
             int cw = oled_text_width(small, u);
 
-            oled_text(small, xr, y + 1, u, OLED_RIGHT, OLED_TOP_CAP);
-            oled_bitmap(xr - cw - 4, y + 1, &icon_deg_small, OLED_FILL);
+            oled_text(small, xr, y + 2, u, OLED_RIGHT, OLED_TOP_CAP);
+            oled_bitmap(xr - cw - 4, y + 2, &icon_deg_small, OLED_FILL);
             if (kind == VALUE_DEGREE) {
-                oled_text(small, xr - cw - 6, y + 1, text, OLED_RIGHT, OLED_TOP_CAP);
+                oled_text(small, xr - cw - 6, y + 2, text, OLED_RIGHT, OLED_TOP_CAP);
                 tw = oled_text_width(small, text) + cw + 6;
             } else {
                 tw = cw + 4;
             }
         } else {
-            oled_text(small, xr, y + 1, text, OLED_RIGHT, OLED_TOP_CAP);
+            oled_text(small, xr, y + 2, text, OLED_RIGHT, OLED_TOP_CAP);
             tw = oled_text_width(small, text);
         }
         if (cur) {
-            oled_bitmap(xr - tw - 5, y + 2, &icon_arrow_l, OLED_FILL);
-            oled_dots_h(6, 121, y + 10, 2);         /* the row being edited: a dotted underline */
+            oled_bitmap(xr - tw - 5, y + 3, &icon_arrow_l, OLED_FILL);
+            oled_dots_h(6, 121, y + 11, 2);         /* the row being edited: a dotted underline */
         }
     }
     if (idx == ITEM_VERSIONS) {
         draw_versions(link);
     }
     /* the scroll bar */
-    int th = div_round(44 * MENU_ROWS, ITEM_COUNT);
-    int ty0 = 20 + div_round((44 - th) * first, ITEM_COUNT - MENU_ROWS);
+    const int list_h = MENU_ROWS * MENU_ROW_H;
+    int th = div_round(list_h * MENU_ROWS, ITEM_COUNT);
+    int ty0 = MENU_Y + div_round((list_h - th) * first, ITEM_COUNT - MENU_ROWS);
 
-    oled_line_v_dashed(126, 20, 63, 1);
+    oled_line_v_dashed(126, MENU_Y, MENU_Y + list_h - 1, 1);
     oled_rect(125, ty0, 127, ty0 + th - 1, OLED_FILL);
     if (menu_limit >= 0) {
         /* the ceiling: a hint in place of the row below */
-        int y = 20 + (idx - first + 1) * 11;
+        int y = MENU_Y + (idx - first + 1) * MENU_ROW_H;
 
-        oled_rect(0, y, 123, y + 10, OLED_CLEAR);
+        oled_rect(0, y, 123, y + MENU_ROW_H - 1, OLED_CLEAR);
         put_str(put_str(put_str(text, "max = "), menu_limit == TEMP_WORK ? "Work" : "Preheat"), " Temp");
-        oled_text(&font_x5x7, 7, y + 2, text, OLED_LEFT, OLED_TOP_CAP);
-        oled_bitmap(0, y + 2, &icon_lock, OLED_FILL);
+        oled_text(&font_x5x7, 7, y + 3, text, OLED_LEFT, OLED_TOP_CAP);
+        oled_bitmap(0, y + 3, &icon_lock, OLED_FILL);
     }
 }
 

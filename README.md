@@ -97,8 +97,13 @@ Needs `arm-none-eabi-gcc` (`/opt/homebrew/bin`) and Python 3.
   from the ELF just built, so the board must run that build) into `build/station/screen.png`,
   128×64, lit pixels white.
 - `make fonts` regenerates the station's fonts (`fw/app/fonts.c`, `fonts.h`) and the dial table (`fw/app/dial_ring.h`)
-  from `vendor/fonts/` with `tools/mkfont.py` and `tools/mkdial.py`; it needs Python with Pillow, the other targets do
-  not.
+  from `vendor/fonts/` with `tools/mkfont.py` and `tools/mkdial.py`.
+- `make screens` draws the station's screens on this computer, no board needed: `tools/screens/harness.c` builds the
+  firmware's drawing code with the host `cc`, and `tools/screens.py` writes every home screen in every test state (the
+  iron's telemetry built from a bench run, `tools/screens/bench.log`) and the menu into `build/screens/`, in the
+  panel's colours and 4 times the size, with all of them on `sheet.png`.
+
+`make fonts` and `make screens` need Python with Pillow, the other targets do not.
 
 On the host `tools/ts1c.py` also does `read ADDR LEN [-o FILE]`, `reset [--loader]`,
 `screen ADDR OUT.png`, on the station `input enc+N|enc-N|a|b|dock-out|dock-in|dock-auto` (`make input KEY=...`: the encoder's steps or a
@@ -157,11 +162,12 @@ PineSAM and PineTool clients use, so that a phone can stand in for the station l
   BulkData and the telemetry (each a long read by offset at the default MTU), logs them once per link
   and keeps the link, reading the telemetry again 1 s after each read ends for its display; after a
   disconnect it scans again.
-- The station's display (SSD1306 128×64 on SPI0, rows 0-19 yellow and 20-63 cyan; `fw/app/oled.c`, the pixel, line and
+- The station's display (SSD1306 128×64 on SPI0, rows 0-15 yellow and 16-63 cyan; `fw/app/oled.c`, the pixel, line and
   rectangle routines ported from GyverOLED, MIT) shows one of seven home screens (`fw/app/home_station.c`), picked by the
   Screen item of the menu, B2 by default: A, the tip temperature large with the setpoint and the power; A2, A with a power
-  budget bar, what the active input can give against what the tip and the supercap take; B2, the iron's power path from
-  the USB-C and dock inputs through their switches, the SC8815 and the supercap to the tip, the energy moving as chevrons;
+  budget bar, what the active input can give against what the tip and the supercap take; B2, the iron's power path: the
+  USB-C and dock inputs through their switches to the node, from the node to the tip only through the heater switch, the
+  SC8815 and the supercap a branch off the node, the energy moving as chevrons;
   D, a dial 0-450 °C; C1, a graph of the tip temperature, the setpoint and the power over the last 64 readings; C1b, C1
   with the budget and the power split by source; C2, the temperature large and a strip of the last 128 readings. The
   graphs take one reading a second (each new telemetry read) and start over at a disconnect. Every screen tells no link,
