@@ -746,15 +746,17 @@ static void home_a2(const struct st *st)
  * solid wire has voltage and no current, a dotted one has none.
  */
 
-#define BODY_Y0         17              /* the iron's outline: rows BODY_Y0..BODY_Y1, columns 6..95 */
+#define BODY_X0         7               /* the iron's outline: rows BODY_Y0..BODY_Y1, columns BODY_X0..95; left of it the
+                                         * USB-C port and, under it, what USB-C can give, turned up the column */
+#define BODY_Y0         17
 #define BODY_Y1         48
 #define AXIS_Y          33              /* the supercap, the SC8815, the node, the heater wire and the tip */
 #define USB_Y           23              /* the USB-C wire */
 #define NODE_X          70
-#define HEAT_SW_X       80              /* the heater switch, 11 px */
+#define HEAT_SW_X       (NODE_X + 4)    /* the heater switch, 11 px, as close to the node as the dock switch under it */
 #define DOCK_SW_Y       37              /* the dock switch under the node, 11 px */
-#define CAP_X           8               /* the supercap: a 23 x 11 battery of 5 cells, its terminal towards the SC8815 */
-#define SC_X            44              /* the SC8815: a 13 x 11 box */
+#define CAP_X           10              /* the supercap: a 23 x 11 battery of 5 cells, its terminal towards the SC8815 */
+#define SC_X            45              /* the SC8815: a 13 x 11 box */
 
 enum lane { LANE_NONE, LANE_FLOW, LANE_LIVE, LANE_DEAD };    /* LANE_NONE: not known, sparse dots */
 
@@ -849,7 +851,7 @@ static void lane_v(int x, int y0, int y1, enum lane mode, int d, unsigned phase,
 static void iron_body(bool dotted)
 {
     oled_dotted = dotted;
-    oled_rrect(6, BODY_Y0, 95, BODY_Y1);
+    oled_rrect(BODY_X0, BODY_Y0, 95, BODY_Y1);
     oled_line(95, BODY_Y0, 112, AXIS_Y - 4, OLED_FILL);
     oled_line(95, BODY_Y1, 112, AXIS_Y + 4, OLED_FILL);
     oled_line(112, AXIS_Y - 4, 127, AXIS_Y, OLED_FILL);
@@ -920,15 +922,23 @@ static void home_b2(const struct st *st, unsigned phase)
     bool usb_flow = m.sw_usb > 0 && m.p_in > 0;
     enum lane usb_mode = usb_flow ? LANE_FLOW : node;
 
-    /* USB-C: the port at the rear (filled when a source is on CC), switch PB4, the wire along the top and down to the node */
-    oled_rect(1, USB_Y - 4, 5, USB_Y + 4, usb_there ? OLED_FILL : OLED_STROKE);
-    lane_h(6, 8, USB_Y, usb_there ? LANE_LIVE : linked ? LANE_DEAD : LANE_NONE, 1, 0, 5);
-    switch_h(8, USB_Y, m.sw_usb);
-    lane_h(19, NODE_X, USB_Y, usb_mode, 1, phase, 5);
-    lane_v(NODE_X, usb_flow ? USB_Y + 2 : USB_Y + 1, AXIS_Y - 2, usb_mode, 1, phase, 3);   /* chevrons clear of the corner */
+    /* USB-C: the port at the rear (filled when a source is on CC) with what it can give under it, outside the iron;
+     * switch PB4, the wire along the top and down to the node */
+    oled_rect(0, USB_Y - 4, 5, USB_Y + 4, usb_there ? OLED_FILL : OLED_STROKE);
     if (m.usb_w_ok) {
         put_w(s, m.usb_w);
-        oled_text(TINY, NODE_X + 4, USB_Y - 3, s, OLED_LEFT, OLED_TOP_CAP);
+        oled_text_up(TINY, 0, USB_Y + 7, s, OLED_RIGHT, OLED_TOP_CAP);
+    }
+    lane_h(6, BODY_X0 + 2, USB_Y, usb_there ? LANE_LIVE : linked ? LANE_DEAD : LANE_NONE, 1, 0, 5);
+    switch_h(BODY_X0 + 2, USB_Y, m.sw_usb);
+    if (usb_flow) {
+        /* the chevrons only along the top: a solid wire turns the corner and goes down to the node */
+        lane_h(BODY_X0 + 13, NODE_X - 4, USB_Y, LANE_FLOW, 1, phase, 5);
+        oled_line_h(USB_Y, NODE_X - 3, NODE_X, OLED_FILL);
+        oled_line_v(NODE_X, USB_Y, AXIS_Y - 2, OLED_FILL);
+    } else {
+        lane_h(BODY_X0 + 13, NODE_X, USB_Y, usb_mode, 1, phase, 5);
+        lane_v(NODE_X, USB_Y + 1, AXIS_Y - 2, usb_mode, 1, phase, 3);
     }
     /* the node, and the dock switch under it down to the contact pads */
     oled_rect(NODE_X - 1, AXIS_Y - 1, NODE_X + 1, AXIS_Y + 1, OLED_FILL);
@@ -974,7 +984,7 @@ static void home_b2(const struct st *st, unsigned phase)
     /* the heater: the only way to the tip, from the node along the axis through its switch and the cone */
     bool heat_flow = m.sw_heat > 0;
 
-    lane_h(NODE_X + 2, HEAT_SW_X, AXIS_Y, heat_flow ? LANE_FLOW : node, 1, phase, 5);
+    lane_h(NODE_X + 2, HEAT_SW_X, AXIS_Y, node, 1, 0, 5);  /* the chevrons only after the switch: one run to the tip */
     switch_h(HEAT_SW_X, AXIS_Y, m.sw_heat);
     lane_h(HEAT_SW_X + 11, 111, AXIS_Y, heat_flow ? LANE_FLOW : linked ? LANE_DEAD : LANE_NONE, 1, phase, 5);
     tip_metal(tip_dc);

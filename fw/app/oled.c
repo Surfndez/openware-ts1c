@@ -381,6 +381,32 @@ int oled_text(const struct font *font, int x, int y, const char *s, enum oled_al
     return x;
 }
 
+void oled_text_up(const struct font *font, int x, int y, const char *s, enum oled_align align, enum oled_top top)
+{
+    int base = text_base(font, 0, top);
+    int u = text_start(font, 0, s, align);  /* the pen along the text, 0 at row y */
+
+    for (; *s != '\0'; s++) {
+        const struct font_glyph *g = glyph(font, *s);
+
+        if (g == 0) {
+            continue;
+        }
+        const uint8_t *bits = font->bitmap + g->offset;
+        int gy = base - g->yoff - g->h;
+        unsigned n = 0;
+
+        for (int j = 0; j < g->h; j++) {
+            for (int i = 0; i < g->w; i++, n++) {
+                if (bits[n >> 3] & (1u << (n & 7))) {
+                    oled_dot(x + gy + j, y - (u + g->xoff + i), OLED_FILL);
+                }
+            }
+        }
+        u += g->adv;
+    }
+}
+
 #define AROUND_MARGIN   2               /* px cleared around the ink: 2 straight and next to it, 1 two columns away */
 #define AROUND_COLS     64              /* the widest text oled_text_clear_around() takes, the margin included */
 

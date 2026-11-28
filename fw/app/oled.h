@@ -92,6 +92,13 @@ int oled_text_width(const struct font *font, const char *s);
 int oled_text(const struct font *font, int x, int y, const char *s, enum oled_align align, enum oled_top top);
 
 /*
+ * s as oled_text() draws it, turned 90 degrees counter-clockwise: it reads from the bottom up, the top of the letters
+ * (by top) at column x, the ink to the right of it. align places it along the column at row y: OLED_LEFT starts it at y
+ * going up, OLED_RIGHT ends it at y, OLED_MID centres it on y.
+ */
+void oled_text_up(const struct font *font, int x, int y, const char *s, enum oled_align align, enum oled_top top);
+
+/*
  * Clears the pixels within 2 px of the ink of s placed as oled_text() places it (the text itself too), so that the text
  * drawn there next stands clear of what is under it. Up to 60 px of text is taken; the rest is left alone.
  */
