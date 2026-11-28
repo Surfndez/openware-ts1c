@@ -72,6 +72,7 @@ struct heat_tel {
     uint32_t power_dw;              /* estimated heater power, 0.1 W */
     uint32_t tip_mohm;              /* the last tip resistance measured by rtip since the reset, mOhm; 0 if none */
     bool     sleep;                 /* reg holds the sleep setpoint */
+    bool     heater_on;             /* a heater pulse is on now: TMR0 PWM on PA3 runs */
 };
 
 /* Fills t with the values above. */

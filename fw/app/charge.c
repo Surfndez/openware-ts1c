@@ -42,6 +42,7 @@
 #include "CH579SFR.h"
 #include "charge.h"
 #include "i2c.h"
+#include "ironos.h"
 #include "sense.h"
 #include "../common/board.h"
 #include "../common/log.h"
@@ -565,6 +566,25 @@ const char *charge_state(void)
     static const char *const name[] = { "off", "on", "eoc", "hot", "fail", "otg" };
 
     return name[charge_state_code()];
+}
+
+uint32_t charge_switches(void)
+{
+    uint32_t sw = 0;
+
+    if (R32_PB_PIN & PIN_VIN_SWITCH) {
+        sw |= TS1C_SW_USB;
+    }
+    if ((R8_TMR3_CTRL_MOD & RB_TMR_OUT_EN) && !(R32_PB_PIN & PIN_DOCK_LATCH)) {
+        sw |= TS1C_SW_DOCK;
+    }
+    if (!(R32_PB_PIN & PIN_PSTOP)) {
+        sw |= TS1C_SW_SC8815;
+        if (state == OTG) {
+            sw |= TS1C_SW_REVERSE;
+        }
+    }
+    return sw;
 }
 
 uint32_t charge_vinreg_mv(void)

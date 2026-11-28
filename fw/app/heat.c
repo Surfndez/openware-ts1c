@@ -415,6 +415,7 @@ void heat_telemetry(struct heat_tel *t)
     t->power_dw = t->duty_permille * (vbus_mv * vbus_mv / HEATER_MOHM) / 100000u;
     t->tip_mohm = tip_mohm;
     t->sleep = on && asleep;
+    t->heater_on = (R8_TMR0_CTRL_MOD & RB_TMR_OUT_EN) != 0;
 }
 
 static void apply(void)

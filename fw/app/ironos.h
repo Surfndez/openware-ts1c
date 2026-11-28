@@ -91,8 +91,16 @@ enum ts1c_tel {
     TS1C_TEL_TIP_MOHM,              /* the last tip resistance rtip measured since the reset, mOhm; 0 if none */
     TS1C_TEL_SLEEP,                 /* 1 while reg sleeps (TS1C_SET_SLEEP_S without work), else 0 */
     TS1C_TEL_IMAGE_ID,              /* the iron's build id (IMAGE_ID, the word at 0x601C) */
+    TS1C_TEL_SWITCHES,              /* the power switches as the pins and timers are at the snapshot: TS1C_SW_* bits */
     TS1C_TEL_COUNT
 };
+
+/* Bits of TS1C_TEL_SWITCHES: each is set while that switch conducts. */
+#define TS1C_SW_USB                 (1u << 0)   /* USB-C VBUS onto the SC8815 node: PB4 reads 1 */
+#define TS1C_SW_DOCK                (1u << 1)   /* the dock contacts onto the node: TMR3 PWM on PA2 runs, the PB8 latch reads 0 */
+#define TS1C_SW_SC8815              (1u << 2)   /* the converter enabled: PSTOP (PB14) reads 0; at EOC (charge state 2) it does not switch */
+#define TS1C_SW_REVERSE             (1u << 3)   /* ... in reverse mode, 12 V onto the node (charge state otg) */
+#define TS1C_SW_HEATER              (1u << 4)   /* a heater pulse is on: TMR0 PWM on PA3 runs */
 
 /*
  * Words of the settings characteristic IRONOS_BULK_SETTINGS: not IronOS, the TS1C firmware's own, u16 LE each.

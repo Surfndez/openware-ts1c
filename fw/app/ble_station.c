@@ -184,9 +184,9 @@ static void log_tel(uint16_t len, uint8_t reads)
                v[TS1C_TEL_SUPERCAP_DC], v[TS1C_TEL_CHIP_DC], v[TS1C_TEL_TIP_UV], v[TS1C_TEL_BC_LVL],
                v[TS1C_TEL_CHARGE_STATE], v[TS1C_TEL_VINREG_MV], v[TS1C_TEL_IBUS_LIM_MA]);
     log_printf("ble:   heat mode %ld src %ld set %ld reg_sp %ld C, pulse %ld us duty %ld permille power %ld x0.1 W"
-               " tip_res %ld mOhm\n", v[TS1C_TEL_HEAT_MODE], v[TS1C_TEL_REG_SRC], v[TS1C_TEL_SETPOINT_C],
+               " tip_res %ld mOhm switches 0x%02lx\n", v[TS1C_TEL_HEAT_MODE], v[TS1C_TEL_REG_SRC], v[TS1C_TEL_SETPOINT_C],
                v[TS1C_TEL_REG_SP_C], v[TS1C_TEL_PULSE_US], v[TS1C_TEL_DUTY_PERMILLE], v[TS1C_TEL_POWER_DW],
-               v[TS1C_TEL_TIP_MOHM]);
+               v[TS1C_TEL_TIP_MOHM], v[TS1C_TEL_SWITCHES]);
 }
 
 /*

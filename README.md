@@ -133,11 +133,13 @@ PineSAM and PineTool clients use, so that a phone can stand in for the station l
   source 0 (DC), tip resistance from the last `heat rtip`, maximum 400 °C, uptime, last movement, the
   thermocouple amplifier output in µV, operating mode (0 off, 1 soldering on the supercap, 3 sleeping
   on USB, 5 debug in `rtip` and `otg`), estimated heater power; the Hall sensor word is 0;
-  the TS1C telemetry `9eae1100-9d0d-48c5-aa55-33e27f9bc533`, ours, not IronOS: 27 words of 4 bytes
+  the TS1C telemetry `9eae1100-9d0d-48c5-aa55-33e27f9bc533`, ours, not IronOS: 28 words of 4 bytes
   little-endian, read by offset — uptime, USB-C input, dock contacts, SC8815 node and supercap
   voltages, IBUS and IBAT, whether the SC8815 answers, tip, handle, supercap and chip temperatures,
   tip µV, BC_LVL, charge state, VINREG and IBUS limit, heat mode, `reg` source, the user's and the
-  working setpoints, last pulse, duty, estimated power, tip resistance, whether it sleeps, the build id; the layout
+  working setpoints, last pulse, duty, estimated power, tip resistance, whether it sleeps, the build id, the power
+  switches as bits read from the pins and timers (USB-C input, dock switch, SC8815 enabled, reverse mode, a heater
+  pulse on: `TS1C_SW_*`); the layout
   with units is `enum ts1c_tel` in `fw/app/ironos.h`; the TS1C settings `9eae1101-9d0d-48c5-aa55-33e27f9bc533`,
   ours, read and write, four u16 (`enum ts1c_set`: the dock preheat and the sleep setpoints in °C, the sleep and the
   shutdown time in s), written whole; and the TS1C dock word `9eae1102-9d0d-48c5-aa55-33e27f9bc533`, ours, read and

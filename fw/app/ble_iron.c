@@ -251,6 +251,7 @@ static void telemetry_fill(void)
     put_tel(TS1C_TEL_TIP_MOHM, h.tip_mohm);
     put_tel(TS1C_TEL_SLEEP, h.sleep);
     put_tel(TS1C_TEL_IMAGE_ID, *(const volatile uint32_t *)APP_IMAGE_ID_ADDR);
+    put_tel(TS1C_TEL_SWITCHES, charge_switches() | (h.heater_on ? TS1C_SW_HEATER : 0u));
 }
 
 static uint8_t read_attr(uint16_t conn_handle, gattAttribute_t *attr, uint8_t *value, uint16_t *len,

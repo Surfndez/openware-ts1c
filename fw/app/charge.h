@@ -84,6 +84,9 @@ const char *charge_state(void);
 /* The same state as a code: 0 off, 1 on, 2 eoc, 3 hot, 4 fail, 5 otg. */
 uint8_t charge_state_code(void);
 
+/* The input switches and the converter as the pins and TMR3 are now: TS1C_SW_USB, _DOCK, _SC8815, _REVERSE (ironos.h). */
+uint32_t charge_switches(void);
+
 /* The VINREG set now, mV; 0 unless the state is on or eoc. */
 uint32_t charge_vinreg_mv(void);
 
