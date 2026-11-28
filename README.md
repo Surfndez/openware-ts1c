@@ -103,7 +103,7 @@ Needs `arm-none-eabi-gcc` (`/opt/homebrew/bin`) and Python 3.
   iron's telemetry built from a bench run, `tools/screens/bench.log`) and the menu into `build/screens/`, in the
   panel's colours and 4 times the size, with all of them on `sheet.png`.
 
-`make fonts` and `make screens` need Python with Pillow, the other targets do not.
+`make screens` needs Python with Pillow, the other targets do not.
 
 On the host `tools/ts1c.py` also does `read ADDR LEN [-o FILE]`, `reset [--loader]`,
 `screen ADDR OUT.png`, on the station `input enc+N|enc-N|a|b|dock-out|dock-in|dock-auto` (`make input KEY=...`: the encoder's steps or a
@@ -193,8 +193,8 @@ PineSAM and PineTool clients use, so that a phone can stand in for the station l
   yellow band glows solid with dark letters while the tip is at the setpoint (ready). While the iron's SC8815 does not answer, the
   supercap voltage shows as `---` and nothing is derived from the converter's stale readings. In °F only the tip and
   setpoint numbers change; the graphs and the dial stay in °C. The fonts are
-  Inconsolata LGC Bold and Terminus (OFL) and X11 misc-fixed 5×7 (public domain), kept with their licences in
-  `vendor/fonts/`; `make fonts` (needs Pillow) regenerates `fw/app/fonts.c` from them, with only the glyphs the screens
+  Terminus Bold (OFL; the two largest sizes are its 12×24 and 10×18 doubled pixel for pixel) and X11 misc-fixed 5×7
+  (public domain), kept with their licences in `vendor/fonts/`; `make fonts` regenerates `fw/app/fonts.c` from them, with only the glyphs the screens
   use, and the dial's tables `fw/app/dial_ring.h`; both are committed.
 - The station's encoder and buttons (`fw/app/ui_station.c`): a turn changes the target temperature (Work Temp) by Temp
   Step (1 °C or 1 °F by default; 100-400 °C, 300 at start); 0.5 s after the last step, if the iron heats, the station

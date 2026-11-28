@@ -65,7 +65,7 @@ help:
 	@echo "BTLOG=1 with make app or make flash builds the debug application into build/<board>-btlog/: its Bluetooth only broadcasts the log, no link (make btlog)"
 	@echo "make loader   build $(INSTALL_HEX): loader and app for the one-time install through the Miniware USB disk"
 	@echo "make app      build $(APP_HEX)"
-	@echo "make fonts    regenerate fw/app/fonts.c and fonts.h from vendor/fonts/ (needs Pillow) and fw/app/dial_ring.h"
+	@echo "make fonts    regenerate fw/app/fonts.c and fonts.h from vendor/fonts/ and fw/app/dial_ring.h"
 	@echo "make screens  draw the station's home screens in every test state and the menu with the firmware's code on this computer (host cc, Pillow) into build/screens/"
 	@echo "make flash    build the app and flash it over USB through $(STATION_HOST) (STATION_HOST=user@host to change)"
 	@echo "make info     print what the board reports over USB (loader or app, image id, reset reason)"

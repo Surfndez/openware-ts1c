@@ -26,11 +26,11 @@ struct font {
     const uint8_t *bitmap;
     uint8_t count;
     uint8_t digit_h;            /* the top of '0' above the baseline */
-    uint8_t cap_h;              /* the top of 'X' above the baseline (digit_h for the Inconsolata sizes) */
+    uint8_t cap_h;              /* the top of 'X' above the baseline */
 };
 
-extern const struct font font_inb40;   /* Inconsolata LGC Bold, 40 px */
-extern const struct font font_inb32;   /* Inconsolata LGC Bold, 32 px */
+extern const struct font font_ter24b2; /* Terminus Bold 12x24, doubled */
+extern const struct font font_ter18b2; /* Terminus Bold 10x18, doubled */
 extern const struct font font_ter24b;  /* Terminus Bold 12x24 */
 extern const struct font font_ter16b;  /* Terminus Bold 8x16 */
 extern const struct font font_ter12b;  /* Terminus Bold 6x12 */

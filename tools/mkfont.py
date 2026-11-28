@@ -3,20 +3,16 @@
 
   python3 tools/mkfont.py          (make fonts)
 
-The BDF fonts are taken as they are; Inconsolata Bold (an OTF) is rendered by FreeType through Pillow in mono mode,
-no anti-aliasing, at its pixel size, as u8g2's otf2bdf makes its fonts. Every glyph becomes a 1-bit bitmap cropped to
-its ink, with its offset from the pen and the baseline and its advance. Only the characters listed in STRINGS below
+The fonts are pixel-drawn BDF fonts, taken as they are or doubled pixel for pixel (the largest digits: no pixel
+font comes that big; outline fonts rasterized to one bit came out with stray pixels). Every glyph becomes a 1-bit
+bitmap cropped to its ink, with its offset from the pen and the baseline and its advance. Only the characters listed in STRINGS below
 are kept: the ones the screens draw (fw/app/home_station.c, the menu in fw/app/ui_station.c). A font's digit height is
-the top of '0' above the baseline, its capital height the top of 'X' (of '0' in the OTF, rendered without 'X'): the
-screens place text by either (oled_text(), OLED_TOP_DIGIT and OLED_TOP_CAP).
-
-Needs Pillow with FreeType (the result depends on the FreeType version: commit the generated files).
+the top of '0' above the baseline, its capital height the top of 'X': the screens place text by either (oled_text(),
+OLED_TOP_DIGIT and OLED_TOP_CAP).
 """
 
 import os
 import sys
-
-from PIL import Image, ImageDraw, ImageFont
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = os.path.join(ROOT, 'vendor', 'fonts')
@@ -27,7 +23,7 @@ DIGITS = '0123456789'
 
 # The characters each font must have: every string the screens draw in it, numbers as their digits and signs.
 STRINGS = {
-    'inb': [DIGITS, '-'],                                       # the tip temperature, '---' with no link
+    'big': [DIGITS, '-'],                                       # the tip temperature, '---' with no link
     'ter16b': [DIGITS, '-.W', 'OFF', 'CF'],                     # temperatures, watts, OFF, the unit letter
     'ter12b': [DIGITS, ':/W', 'CF',
                'NO LINK', 'OFF  HOT', 'DOCK ', 'SLEEP ', 'IDLE ', 'HEATING', 'COOLING', 'READY', 'waiting for data',
@@ -46,14 +42,16 @@ def charset(key):
     return ''.join(sorted(set(''.join(STRINGS[key]))))
 
 
-# name, kind, file, pixel size (OTF only), character set, source and licence for the header comment
+TER = 'SIL OFL 1.1, vendor/fonts/Terminus-OFL.TXT'
+
+# name, file, scale (1, or 2: every pixel doubled), character set, source and licence for the header comment
 FONTS = [
-    ('inb40', 'otf', 'inb.otf', 40, charset('inb'), 'Inconsolata LGC Bold, 40 px', 'SIL OFL 1.1, vendor/fonts/Inconsolata-OFL.txt'),
-    ('inb32', 'otf', 'inb.otf', 32, charset('inb'), 'Inconsolata LGC Bold, 32 px', 'SIL OFL 1.1, vendor/fonts/Inconsolata-OFL.txt'),
-    ('ter24b', 'bdf', 'ter-u24b.bdf', None, charset('inb'), 'Terminus Bold 12x24', 'SIL OFL 1.1, vendor/fonts/Terminus-OFL.TXT'),
-    ('ter16b', 'bdf', 'ter-u16b.bdf', None, charset('ter16b'), 'Terminus Bold 8x16', 'SIL OFL 1.1, vendor/fonts/Terminus-OFL.TXT'),
-    ('ter12b', 'bdf', 'ter-u12b.bdf', None, charset('ter12b'), 'Terminus Bold 6x12', 'SIL OFL 1.1, vendor/fonts/Terminus-OFL.TXT'),
-    ('x5x7', 'bdf', 'x11-5x7.bdf', None, charset('x5x7'), 'X11 misc-fixed 5x7', 'public domain, vendor/fonts/misc-misc-COPYING'),
+    ('ter24b2', 'ter-u24b.bdf', 2, charset('big'), 'Terminus Bold 12x24, doubled', TER),
+    ('ter18b2', 'ter-u18b.bdf', 2, charset('big'), 'Terminus Bold 10x18, doubled', TER),
+    ('ter24b', 'ter-u24b.bdf', 1, charset('big'), 'Terminus Bold 12x24', TER),
+    ('ter16b', 'ter-u16b.bdf', 1, charset('ter16b'), 'Terminus Bold 8x16', TER),
+    ('ter12b', 'ter-u12b.bdf', 1, charset('ter12b'), 'Terminus Bold 6x12', TER),
+    ('x5x7', 'x11-5x7.bdf', 1, charset('x5x7'), 'X11 misc-fixed 5x7', 'public domain, vendor/fonts/misc-misc-COPYING'),
 ]
 
 
@@ -115,35 +113,19 @@ def load_bdf(path):
     return glyphs
 
 
-def load_otf(path, size, chars):
-    """The glyphs of chars rendered by FreeType in mono mode at size pixels, cropped to their ink."""
-    font = ImageFont.truetype(path, size)
-    glyphs = {}
-    for ch in chars:
-        im = Image.new('1', (size * 3, size * 3), 0)
-        d = ImageDraw.Draw(im)
-        d.fontmode = '1'
-        base = size * 2
-        d.text((size // 2, base), ch, font=font, fill=1, anchor='ls')
-        px = im.load()
-        rows = [''.join('#' if px[x, y] else '.' for x in range(im.width)) for y in range(im.height)]
-        cropped, dx, dy = trim(rows)
-        adv = int(round(font.getlength(ch)))
-        if cropped:
-            th = len(cropped)
-            glyphs[ord(ch)] = Glyph(len(cropped[0]), th, dx - size // 2, base - (dy + th), adv, cropped)
-        else:
-            glyphs[ord(ch)] = Glyph(0, 0, 0, 0, adv, [])
-    return glyphs
+def scale(glyphs, k):
+    """The glyphs with every pixel turned into a k x k square, metrics multiplied alike."""
+    if k == 1:
+        return glyphs
+    return {c: Glyph(g.w * k, g.h * k, g.xoff * k, g.yoff * k, g.adv * k,
+                     [''.join(p * k for p in row) for row in g.rows for _ in range(k)]) for c, g in glyphs.items()}
 
 
-def heights(glyphs, kind):
-    """The top of the digits and of the capitals above the baseline, by '0' and 'X'; the OTF glyphs are rendered
-    without 'X', so its capitals are as tall as its digits there."""
+def heights(glyphs):
+    """The top of the digits and of the capitals above the baseline, by '0' and 'X'."""
     z = glyphs[ord('0')]
-    digit_h = z.yoff + z.h
-    x = glyphs.get(ord('X')) if kind == 'bdf' else None
-    return digit_h, (x.yoff + x.h) if x else digit_h
+    x = glyphs[ord('X')]
+    return z.yoff + z.h, x.yoff + x.h
 
 
 def pack(rows, w, h):
@@ -159,13 +141,9 @@ def main():
     c = []
     h = []
     total = 0
-    for name, kind, file, size, chars, desc, lic in FONTS:
-        path = os.path.join(SRC, file)
-        if kind == 'otf':
-            glyphs = load_otf(path, size, sorted(set(chars + '0')))
-        else:
-            glyphs = load_bdf(path)
-        digit_h, cap_h = heights(glyphs, kind)
+    for name, file, k, chars, desc, lic in FONTS:
+        glyphs = scale(load_bdf(os.path.join(SRC, file)), k)
+        digit_h, cap_h = heights(glyphs)
         missing = [ch for ch in chars if ord(ch) not in glyphs]
         if missing:
             sys.exit('%s has no glyph for %r' % (file, ''.join(missing)))
@@ -225,7 +203,7 @@ struct font {
     const uint8_t *bitmap;
     uint8_t count;
     uint8_t digit_h;            /* the top of '0' above the baseline */
-    uint8_t cap_h;              /* the top of 'X' above the baseline (digit_h for the Inconsolata sizes) */
+    uint8_t cap_h;              /* the top of 'X' above the baseline */
 };
 
 ''' + '\n'.join(h) + '''
@@ -237,9 +215,9 @@ struct font {
     with open(OUT_C, 'w') as f:
         f.write(header + '''
 /*
- * Sources and licences: vendor/fonts/. Inconsolata LGC Bold and Terminus Bold are under the SIL Open Font License 1.1
- * (the glyphs below are bitmaps of the Font Software, and the licence texts are kept with it); X11 misc-fixed is in the
- * public domain.
+ * Sources and licences: vendor/fonts/. Terminus Bold is under the SIL Open Font License 1.1 (the glyphs below are
+ * bitmaps of the Font Software, some doubled, and the licence text is kept with it); X11 misc-fixed is in the public
+ * domain.
  */
 
 #if defined(BOARD_STATION)

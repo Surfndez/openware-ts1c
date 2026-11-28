@@ -44,9 +44,9 @@ _Static_assert(SCREEN_COUNT == SET_SCREEN_COUNT, "the Screen item picks one of t
 #define CAP_ETA_S_NUM   27
 #define CAP_ETA_S_DEN   8000
 
-#define HERO            (&font_inb40)
-#define HERO_S          (&font_inb32)
-#define HERO_XS         (&font_ter24b)      /* the band's digits: pixel-drawn, Inconsolata at 20 px is ragged */
+#define HERO            (&font_ter24b2)
+#define HERO_S          (&font_ter18b2)
+#define HERO_XS         (&font_ter24b)
 #define MID             (&font_ter16b)
 #define SMALL           (&font_ter12b)
 #define TINY            (&font_x5x7)
