@@ -33,6 +33,13 @@
 #define BAR_Y1              62
 #define BOX_X0              90          /* the setpoint and voltage boxes */
 #define BOX_X1              127
+/* The panel's top 16 rows glow yellow, the rest blue, with a gap between: only the status bar lives above BODY_Y. */
+#define BODY_Y              16
+#define TIP_Y               (BODY_Y + 1)    /* the tip temperature, 28 rows at scale 4 */
+#define SET_Y0              BODY_Y          /* the setpoint box, 14-row text at scale 2 */
+#define SET_Y1              (BODY_Y + 16)
+#define VOLT_Y0             (BODY_Y + 19)   /* the voltage box, 7-row text */
+#define VOLT_Y1             (BODY_Y + 31)
 
 #define PIN_KEY_A           (1u << 0)   /* the buttons and the encoder phases: inputs with pull-ups, pressed = 0 */
 #define PIN_KEY_B           (1u << 1)
@@ -165,24 +172,24 @@ static void draw(const struct station_link *link)
         draw_status_bar(tel);
         int digits = number_text(text, (tel[TS1C_TEL_TIP_DC] + 5) / 10);
 
-        oled_text((3 - digits) * 24, 13, text, 4);          /* right-aligned in three digits */
+        oled_text((3 - digits) * 24, TIP_Y, text, 4);          /* right-aligned in three digits */
     } else {
-        oled_text(0, 13, "---", 4);
+        oled_text(0, TIP_Y, "---", 4);
     }
-    oled_rect(71, 13, 74, 16, OLED_STROKE);                 /* the degree sign */
-    oled_text(74, 29, "C", 2);
+    oled_rect(71, TIP_Y, 74, TIP_Y + 3, OLED_STROKE);       /* the degree sign */
+    oled_text(74, TIP_Y + 14, "C", 2);                     /* its bottom on the digits' */
 
-    oled_rect(BOX_X0, 11, BOX_X1, 28, OLED_STROKE);
-    oled_rect(BOX_X0, 32, BOX_X1, 45, OLED_STROKE);
+    oled_rect(BOX_X0, SET_Y0, BOX_X1, SET_Y1, OLED_STROKE);
+    oled_rect(BOX_X0, VOLT_Y0, BOX_X1, VOLT_Y1, OLED_STROKE);
     if (link->linked) {
         /* what heat_on() decides by: the write on its way, else the telemetry */
         int setpoint = link->write_busy ? (int)link->write_c : (int)tel[TS1C_TEL_SETPOINT_C];
 
         if (!show_target && setpoint == 0) {
-            text_centered(BOX_X0 + 1, BOX_X1 - 1, 12, "OFF", 2);
+            text_centered(BOX_X0 + 1, BOX_X1 - 1, SET_Y0 + 2, "OFF", 2);
         } else {
             number_text(text, show_target ? target_c : setpoint);
-            text_centered(BOX_X0 + 1, BOX_X1 - 1, 12, text, 2);
+            text_centered(BOX_X0 + 1, BOX_X1 - 1, SET_Y0 + 2, text, 2);
         }
         if (tel[TS1C_TEL_SC_OK] != 0) {
             unsigned tenths = (unsigned)(tel[TS1C_TEL_VBAT_MV] + 50) / 100u;
@@ -198,11 +205,11 @@ static void draw(const struct station_link *link)
             text[2] = '-';
             text[3] = '\0';
         }
-        text_centered(BOX_X0 + 1, BOX_X1 - 1, 35, text, 1);
+        text_centered(BOX_X0 + 1, BOX_X1 - 1, VOLT_Y0 + 3, text, 1);
         power = tel[TS1C_TEL_POWER_DW] > POWER_FULL_DW ? POWER_FULL_DW : tel[TS1C_TEL_POWER_DW];
     } else {
-        text_centered(BOX_X0 + 1, BOX_X1 - 1, 12, "---", 2);
-        text_centered(BOX_X0 + 1, BOX_X1 - 1, 35, "---", 1);
+        text_centered(BOX_X0 + 1, BOX_X1 - 1, SET_Y0 + 2, "---", 2);
+        text_centered(BOX_X0 + 1, BOX_X1 - 1, VOLT_Y0 + 3, "---", 1);
     }
 
     oled_text(0, 54, "Power", 1);
