@@ -28,7 +28,7 @@ Layout (flash and RAM constants are in `fw/common/ts1c.h`):
 | 0x6000-0xF9FF | application (`fw/app/`, the Bluetooth demo below): image id at 0x601C; the code and data of this repository |
 | 0xFA00-0xFBFF | left out of the image: the bench iron does not program this page (below) |
 | 0xFC00-0x3E7FF | application: the WCH BLE library (`.blelib`) |
-| 0x3E800-0x3EFFF | DataFlash; the loader may write [0x6000, 0x3F000) |
+| 0x3E800-0x3EFFF | DataFlash; the loader may write [0x6000, 0x3F000); the station application keeps its menu settings in the page 0x3E800 |
 | RAM 0x20000100-0x20006FFF | data and bss of both images; 0x20000000-0x200000FF belongs to the Miniware bootloader's vector table |
 | RAM 0x20007000-0x200077FF | NOINIT area (`struct noinit`), survives every reset except power-on; the stack is below 0x20008000 |
 
@@ -133,15 +133,18 @@ PineSAM and PineTool clients use, so that a phone can stand in for the station l
   source 0 (DC), tip resistance from the last `heat rtip`, maximum 400 °C, uptime, last movement, the
   thermocouple amplifier output in µV, operating mode (0 off, 1 soldering on the supercap, 3 sleeping
   on USB, 5 debug in `rtip` and `otg`), estimated heater power; the Hall sensor word is 0;
-  the TS1C telemetry `9eae1100-9d0d-48c5-aa55-33e27f9bc533`, ours, not IronOS: 25 words of 4 bytes
+  the TS1C telemetry `9eae1100-9d0d-48c5-aa55-33e27f9bc533`, ours, not IronOS: 27 words of 4 bytes
   little-endian, read by offset — uptime, USB-C input, dock contacts, SC8815 node and supercap
   voltages, IBUS and IBAT, whether the SC8815 answers, tip, handle, supercap and chip temperatures,
   tip µV, BC_LVL, charge state, VINREG and IBUS limit, heat mode, `reg` source, the user's and the
-  working setpoints, last pulse, duty, estimated power, tip resistance; the layout with units is
-  `enum ts1c_tel` in `fw/app/ironos.h`;
+  working setpoints, last pulse, duty, estimated power, tip resistance, whether it sleeps, the build id; the layout
+  with units is `enum ts1c_tel` in `fw/app/ironos.h`; the TS1C settings `9eae1101-9d0d-48c5-aa55-33e27f9bc533`,
+  ours, read and write, four u16 (`enum ts1c_set`: the dock preheat and the sleep setpoints in °C, the sleep and the
+  shutdown time in s), written whole;
   Build `v0.0.<image id>`,
   dotted numbers like IronOS's `v2.24`, since PineSAM parses them; DeviceID) and the Settings service
-  `f6d80000-5a10-4eba-aa55-33e27f9bc533` (SetTemperature drives heating, see below; save is
+  `f6d80000-5a10-4eba-aa55-33e27f9bc533` (SetTemperature drives heating, see below; SleepTemp
+  `f6d70001`, SleepTime `f6d70002` and ShutdownTime `f6d7000b` as in IronOS; save is
   accepted and nothing is stored). No pairing, no bonds in flash. One link at a time.
 - The station is a central. It scans for the Bulk service UUID, connects, reads DeviceID, then
   BulkData and the telemetry (each a long read by offset at the default MTU), logs them once per link
@@ -152,11 +155,17 @@ PineSAM and PineTool clients use, so that a phone can stand in for the station l
   setpoint the iron holds now (at most 150 °C in the dock or idle on USB; `OFF` at 0) and the supercap voltage at the right, a power bar (40 W full), and icons for
   the supercap level, charging, idle on USB, heating and the link; `---` until the first telemetry of a
   link.
-- The station's encoder and buttons (`fw/app/ui_station.c`): a turn changes the target temperature by 1 °C a
-  step (100-400 °C, 300 at start; it follows the iron's setpoint while the iron heats), shown in the setpoint box for 2 s; 0.5 s after the last step,
+- The station's encoder and buttons (`fw/app/ui_station.c`): a turn changes the target temperature (Work Temp) by Temp
+  Step (1 °C or 1 °F by default; 100-400 °C, 300 at start), shown in the setpoint box for 2 s; 0.5 s after the last step,
   if the iron heats, the station writes the target to the iron's SetTemperature over Bluetooth (the iron's `reg`).
-  A short press of A (released before 525 ms) turns the heat off (writes 0) or on (writes the target); taking the iron
-  out of the dock turns the heat on with the target if it is off; B does nothing yet.
+  A short press of A (released before 525 ms) turns the heat off (writes 0) or on (writes the target), or, if the iron
+  sleeps, writes the target to wake it; taking the iron out of the dock turns the heat on with the target if it is off.
+  B opens the menu of the stock station (V1.60) without Language and the disconnect: Work Temp, Preheat Temp, Sleep Temp,
+  Sleep Time (30-900 s), Idle Time (30-1800 s), Temp Unit, Temp Step (1-25), Back Light (1-10), Versions. B goes to the
+  next item and after the last one home, A goes home, the encoder changes the value at once, 10 s without input go
+  home. Preheat is at most Work and Sleep at most Preheat. The settings are kept in the DataFlash
+  (`fw/app/settings_station.c`, saved 3 s after the last change) and written to the iron over Bluetooth at every link
+  and 0.5 s after a change in the menu.
 - The station powers the dock contacts while the iron sits in it (`fw/app/dock_station.c`, as the stock does): the iron is in
   the dock when PA2 reads 0 or AIN0 is outside 1.5-2.2 V; the current-limit reference (PWM9 on PB3, 104/128, the stock's value for a 3 A PDO) goes
   on at once, PB9 powers the contacts after 2.5 s, and both go off the moment the iron leaves. A rise on PA9 (over-current)
@@ -235,6 +244,18 @@ PineSAM and PineTool clients use, so that a phone can stand in for the station l
   in place, 0 is `off`, a larger value is refused with an ATT error; when the link is lost the heat
   stops if its last command (a start or a setpoint) came over Bluetooth, not after a USB command.
   Reading SetTemperature gives the setpoint held now, 0 unless `reg` runs.
+  Sleep and shutdown: while `reg` runs a timer counts the time without work, whatever the power source. Work resets it:
+  on the supercap a pulse of at least half the longest or the tip more than 5 °C below the setpoint in force, on USB
+  out of the dock the tip cooling, taking the iron out of the dock, `reg` starting, and every setpoint or setting
+  written (also the same value). After the sleep time (300 s at the factory) `reg` holds the sleep temperature
+  (100 °C; `heat: sleep at ...`), and any reset of the timer wakes it (`heat: wake at ...: <cause>`), so lifting the
+  iron out of the dock or touching with the tip wakes it with no button; after the shutdown time (2100 s at the
+  factory, counted from the last work) the heat is off (`heat: off at ...: no work for ...`) until the station writes
+  SetTemperature again. In the dock the setpoint is at most the preheat setting (250 °C at the factory, and at most
+  150 °C on USB). The settings are in the iron's RAM and are factory values after a reset: the station writes them
+  at every link; a phone can change the sleep temperature, sleep time (IronOS steps: 0 never, 1..5 x 10 s, 6..15
+  (v - 5) min) and shutdown time (0..60 min, 0 never) with the standard IronOS settings until the next reset or station
+  link; the values out of range are refused with an ATT error.
   Charging is not stopped by `off`; after the reverse mode it starts again once the node reads below
   5 V, so that PB4 never puts 12 V onto the USB input.
   The first `rtip`, `otg` or `reg` makes PA3, PA6, PB1 and PB0 outputs at 0, the stock's idle heater state;

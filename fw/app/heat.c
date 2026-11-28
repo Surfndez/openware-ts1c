@@ -50,6 +50,15 @@
  *     in the dock: the input cannot start, or has not started REG_SWITCH_MAX_MS after the switch to usb. Out of the
  *     dock (reg.docked: the dock was seen since the last switch to cap) usb goes to cap, also while USB-C still
  *     charges.
+ *   - sleep and off: a no-work timer (idle_ticks, 100 ms ticks) runs while reg runs, whatever the source. It is
+ *     reset by work (on the supercapacitor a pulse of at least half the longest or the tip more than REG_WORK_BAND_DC
+ *     below the setpoint in force; on USB out of the dock the tip cooling), by leaving the dock, by reg starting and
+ *     by every setpoint written (Bluetooth SetTemperature, also the same value, or USB) and every setting written;
+ *     reg_resume() leaves it alone. At TS1C_SET_SLEEP_S (not 0) reg sleeps: the setpoint in force drops to the sleep
+ *     one; any reset of the timer wakes it, logged with the cause. At TS1C_SET_OFF_S (not 0) the heat is turned off.
+ *   - the setpoint in force, reg_sp(): the user's; in the dock at most the preheat setting; asleep at most the sleep
+ *     setting; on USB at most REG_IDLE_DC. The settings (enum ts1c_set) live in RAM, factory values after a reset;
+ *     the station writes them over Bluetooth (ble_iron.c).
  *   - telemetry (heat_telemetry()): the mode, source, setpoint, last pulse, duty of the last full second and
  *     estimated power (duty x V^2 / HEATER_MOHM, V of the SC8815 node) for the Bluetooth characteristic, and the
  *     last tip resistance rtip measured.
@@ -68,6 +77,7 @@
 #include "CH579SFR.h"
 #include "charge.h"
 #include "heat.h"
+#include "ironos.h"
 #include "sense.h"
 #include "../common/board.h"
 #include "../common/log.h"
@@ -97,6 +107,10 @@
 #define REG_RISE_DC         50          /* ... this much, 0.1 deg C */
 #define REG_IDLE_AFTER_MS   30000u      /* no work for this long: from the supercapacitor to USB */
 #define REG_IDLE_DC         1500        /* the setpoint ceiling on USB, 0.1 deg C */
+#define SET_PREHEAT_C       250         /* factory settings, deg C and s */
+#define SET_SLEEP_C         100
+#define SET_SLEEP_S         300
+#define SET_OFF_S           (SET_SLEEP_S + 1800)
 #define REG_IDLE_BAND_DC    100         /* on USB the tip this far below the idle setpoint is work again */
 #define REG_WORK_BAND_DC    50          /* on the supercapacitor the tip this far below the setpoint is work */
 #define REG_SWITCH_MAX_MS   5000u       /* a source switch that has not come through by then failed */
@@ -158,6 +172,16 @@ static struct {
     int32_t e_prev, integral, over;
 } ctl;
 
+/* The settings, in RAM only: factory values after a reset, written by the station and the phone. */
+static uint16_t setting[TS1C_SET_COUNT] = {
+    [TS1C_SET_PREHEAT_C] = SET_PREHEAT_C,
+    [TS1C_SET_SLEEP_C] = SET_SLEEP_C,
+    [TS1C_SET_SLEEP_S] = SET_SLEEP_S,
+    [TS1C_SET_OFF_S] = SET_OFF_S,
+};
+static uint32_t idle_ticks;         /* the no-work timer, 100 ms ticks; counts while reg runs */
+static bool asleep;                 /* reg holds the sleep setpoint */
+
 static volatile bool tmr1_done;     /* TMR1_IRQHandler: the pulse has ended */
 
 /* The power source reg is on or switching to. */
@@ -166,10 +190,29 @@ static bool reg_usb_side(void)
     return reg.src == HEAT_SRC_USB || reg.src == HEAT_SRC_TO_USB;
 }
 
-/* The setpoint the controller works to, 0.1 deg C: the user's, on USB at most the idle one. */
+/* The setpoint the controller works to, 0.1 deg C: the user's, in the dock at most the preheat one, asleep at most the
+ * sleep one, on USB at most the idle one. */
 static int32_t reg_sp(void)
 {
-    return reg_usb_side() && reg.sp_dc > REG_IDLE_DC ? REG_IDLE_DC : reg.sp_dc;
+    int32_t sp = reg.sp_dc;
+
+    if (charge_dock_present() && setting[TS1C_SET_PREHEAT_C] * 10 < sp) {
+        sp = setting[TS1C_SET_PREHEAT_C] * 10;
+    }
+    if (asleep && setting[TS1C_SET_SLEEP_C] * 10 < sp) {
+        sp = setting[TS1C_SET_SLEEP_C] * 10;
+    }
+    return reg_usb_side() && sp > REG_IDLE_DC ? REG_IDLE_DC : sp;
+}
+
+/* The timer reset: work, or the user's activity on the iron; wakes reg if it sleeps. */
+static void idle_work(const char *why)
+{
+    idle_ticks = 0;
+    if (asleep) {
+        asleep = false;
+        log_printf("heat: wake at %lus: %s\n", tick_s, why);
+    }
 }
 
 /* The tip of the last measurement and the tenths of it. */
@@ -244,6 +287,7 @@ static void reg_abort(void)
     reg.src = HEAT_SRC_CAP;
     reg.pulsing = false;
     reg.docked = false;
+    asleep = false;
     sense_tip_release();
 }
 
@@ -277,6 +321,7 @@ static void reg_setpoint(uint16_t c)
     int32_t sp = (int32_t)c * 10;
     bool changed = sp != reg.sp_dc;
 
+    idle_work("setpoint");
     reg.sp_dc = sp;
     if (reg_is_next()) {
         log_printf("heat: reg sp %ldC\n", reg.sp_dc / 10);
@@ -339,6 +384,17 @@ void heat_ble_link_lost(void)
     }
 }
 
+uint16_t heat_setting(enum ts1c_set which)
+{
+    return setting[which];
+}
+
+void heat_setting_set(enum ts1c_set which, uint16_t value)
+{
+    setting[which] = value;
+    idle_work("setting");
+}
+
 uint16_t heat_setpoint_c(void)
 {
     return reg_is_next() ? (uint16_t)(reg.sp_dc / 10) : 0u;
@@ -357,6 +413,7 @@ void heat_telemetry(struct heat_tel *t)
     /* The heater sits on the SC8815 node; V^2 / R in mW, divided before the duty so that nothing overflows 32 bits. */
     t->power_dw = t->duty_permille * (vbus_mv * vbus_mv / HEATER_MOHM) / 100000u;
     t->tip_mohm = tip_mohm;
+    t->sleep = on && asleep;
 }
 
 static void apply(void)
@@ -590,6 +647,7 @@ static void reg_measure(void)
          * the tip below the setpoint is only warming up from the dock.
          */
         if (!charge_dock_present() && reg.pv_dc < reg_sp() - REG_IDLE_BAND_DC) {
+            idle_work("idle cooled");
             reg_to_cap("idle cooled");
             return;
         }
@@ -610,6 +668,7 @@ static void reg_measure(void)
     if (reg.src == HEAT_SRC_CAP) {
         if (reg.out >= REG_OUT_MAX / 2 || reg.pv_dc < reg_sp() - REG_WORK_BAND_DC) {
             reg.work_ms = reg.ms;
+            idle_work("work");
         }
         if (!reg.window_open || reg.pv_dc - reg.window_dc >= REG_RISE_DC || reg.out < REG_OUT_MAX) {
             reg.window_open = true;
@@ -698,6 +757,7 @@ static void reg_begin(uint32_t s_now)
                    tip, handle);
     }
     heated = true;
+    idle_ticks = 0;
     reg_resume(HEAT_SRC_CAP);
     reg.pv_dc = sense_tip_dc(uv);
     reg.begin_s = s_now;
@@ -714,6 +774,22 @@ static void reg_log(uint32_t s_now)
                (unsigned)(reg.duty_us / 10000u), reg.sc[0], reg.sc[1], reg.sc[3]);
     reg.duty_last_us = reg.duty_us;
     reg.duty_us = 0;
+}
+
+/* The no-work timer's tick: sleep, then off. False once the heat is off. */
+static bool reg_idle_tick(void)
+{
+    idle_ticks++;
+    if (!asleep && setting[TS1C_SET_SLEEP_S] != 0 && idle_ticks >= setting[TS1C_SET_SLEEP_S] * 10u) {
+        asleep = true;
+        log_printf("heat: sleep at %lus, sp %ldC\n", tick_s, reg_sp() / 10);
+    }
+    if (setting[TS1C_SET_OFF_S] != 0 && idle_ticks >= setting[TS1C_SET_OFF_S] * 10u) {
+        log_printf("heat: off at %lus: no work for %lus\n", tick_s, idle_ticks / 10u);
+        heat_off();
+        return false;
+    }
+    return true;
 }
 
 /*
@@ -743,6 +819,9 @@ static void reg_tick(uint32_t ticks, bool reading)
     if (dock) {
         reg.docked = true;
     }
+    if (!reg_idle_tick()) {
+        return;
+    }
     switch (reg.src) {
     case HEAT_SRC_CAP:
         if (dock && !charge_input_can_start()) {
@@ -766,6 +845,7 @@ static void reg_tick(uint32_t ticks, bool reading)
         break;
     case HEAT_SRC_USB:
         if (!dock && reg.docked) {
+            idle_work("out of the dock");
             reg_to_cap("out of the dock");
         } else if (!charge_input_on()) {
             if (dock) {

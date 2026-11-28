@@ -5,10 +5,12 @@
  *   - Bulk: BulkData (56 bytes, long reads by offset; the measured values of sense.c, the heat state of heat.c
  *     in IronOS units), Build, DeviceID, and the TS1C's own read-only Telemetry (TS1C_TEL_COUNT words, long
  *     reads by offset: every voltage, current, temperature, the charge and heat state; see ironos.h);
+ *     and the TS1C's own Settings characteristic (TS1C_SET_COUNT u16, whole writes only; see ironos.h);
  *   - Settings: SetTemperature (written: a setpoint for heat.c, 0 stops the heat, 1..400 deg C holds the tip
  *     there, anything else is refused, and a lost link stops the heat whose last command came from here;
- *     read: the reg setpoint heat.c holds now, 0 unless reg is on or pending) and save (accepted, nothing is
- *     stored).
+ *     read: the reg setpoint heat.c holds now, 0 unless reg is on or pending), SleepTemp (10..400 deg C),
+ *     SleepTime (IronOS steps: 0 never, 1..5 x 10 s, 6..15 (v - 5) min) and ShutdownTime (0..60 min, 0 never),
+ *     which heat.c keeps in RAM, and save (accepted, nothing is stored).
  * No pairing. One link at a time; advertising restarts after a disconnect.
  */
 
@@ -64,14 +66,19 @@ static const uint8_t bulk_data_uuid[ATT_UUID_SIZE] = IRONOS_BULK_UUID(IRONOS_BUL
 static const uint8_t build_uuid[ATT_UUID_SIZE] = IRONOS_BULK_UUID(IRONOS_BULK_BUILD);
 static const uint8_t device_id_uuid[ATT_UUID_SIZE] = IRONOS_BULK_UUID(IRONOS_BULK_DEVICE_ID);
 static const uint8_t telemetry_uuid[ATT_UUID_SIZE] = IRONOS_BULK_UUID(IRONOS_BULK_TELEMETRY);
+static const uint8_t settings_uuid[ATT_UUID_SIZE] = IRONOS_BULK_UUID(IRONOS_BULK_SETTINGS);
 static const uint8_t settings_service_uuid[ATT_UUID_SIZE] = IRONOS_SETTINGS_UUID(IRONOS_SETTINGS_SERVICE);
 static const uint8_t set_temperature_uuid[ATT_UUID_SIZE] = IRONOS_SETTINGS_UUID(IRONOS_SET_TEMPERATURE);
+static const uint8_t sleep_temp_uuid[ATT_UUID_SIZE] = IRONOS_SETTINGS_UUID(IRONOS_SET_SLEEP_TEMP);
+static const uint8_t sleep_time_uuid[ATT_UUID_SIZE] = IRONOS_SETTINGS_UUID(IRONOS_SET_SLEEP_TIME);
+static const uint8_t shutdown_time_uuid[ATT_UUID_SIZE] = IRONOS_SETTINGS_UUID(IRONOS_SET_SHUTDOWN_TIME);
 static const uint8_t save_uuid[ATT_UUID_SIZE] = IRONOS_SETTINGS_UUID(IRONOS_SETTINGS_SAVE);
 
 static const gattAttrType_t bulk_service = { ATT_UUID_SIZE, bulk_service_uuid };
 static const gattAttrType_t settings_service = { ATT_UUID_SIZE, settings_service_uuid };
 
 static uint8_t props_read = GATT_PROP_READ;
+static uint8_t props_read_write = GATT_PROP_READ | GATT_PROP_WRITE;
 static uint8_t props_setting = GATT_PROP_READ | GATT_PROP_WRITE | GATT_PROP_WRITE_NO_RSP;
 
 /* Values. BulkData and Telemetry are refreshed by a read at offset 0, so a long read sees one snapshot. */
@@ -81,6 +88,10 @@ static uint8_t build[16];                   /* "v0.0." and the image id in decim
 static uint16_t build_len;
 static uint8_t device_id[8];                /* the MAC as u64 LE, as IronOS */
 static uint8_t set_temperature[2];          /* u16 LE, filled from heat_setpoint_c() on every read */
+static uint8_t sleep_temp[2];               /* u16 LE, filled from heat_setting() on every read, as the next two */
+static uint8_t sleep_time[2];
+static uint8_t shutdown_time[2];
+static uint8_t settings[TS1C_SET_SIZE];     /* enum ts1c_set, u16 LE each, filled on every read */
 static uint8_t save[2];                     /* reads as 0 */
 
 static gattAttribute_t bulk_attrs[] = {
@@ -93,12 +104,20 @@ static gattAttribute_t bulk_attrs[] = {
     { { ATT_UUID_SIZE, device_id_uuid }, GATT_PERMIT_READ, 0, device_id },
     { { ATT_BT_UUID_SIZE, characterUUID }, GATT_PERMIT_READ, 0, &props_read },
     { { ATT_UUID_SIZE, telemetry_uuid }, GATT_PERMIT_READ, 0, telemetry },
+    { { ATT_BT_UUID_SIZE, characterUUID }, GATT_PERMIT_READ, 0, &props_read_write },
+    { { ATT_UUID_SIZE, settings_uuid }, GATT_PERMIT_READ | GATT_PERMIT_WRITE, 0, settings },
 };
 
 static gattAttribute_t settings_attrs[] = {
     { { ATT_BT_UUID_SIZE, primaryServiceUUID }, GATT_PERMIT_READ, 0, (uint8_t *)&settings_service },
     { { ATT_BT_UUID_SIZE, characterUUID }, GATT_PERMIT_READ, 0, &props_setting },
     { { ATT_UUID_SIZE, set_temperature_uuid }, GATT_PERMIT_READ | GATT_PERMIT_WRITE, 0, set_temperature },
+    { { ATT_BT_UUID_SIZE, characterUUID }, GATT_PERMIT_READ, 0, &props_setting },
+    { { ATT_UUID_SIZE, sleep_temp_uuid }, GATT_PERMIT_READ | GATT_PERMIT_WRITE, 0, sleep_temp },
+    { { ATT_BT_UUID_SIZE, characterUUID }, GATT_PERMIT_READ, 0, &props_setting },
+    { { ATT_UUID_SIZE, sleep_time_uuid }, GATT_PERMIT_READ | GATT_PERMIT_WRITE, 0, sleep_time },
+    { { ATT_BT_UUID_SIZE, characterUUID }, GATT_PERMIT_READ, 0, &props_setting },
+    { { ATT_UUID_SIZE, shutdown_time_uuid }, GATT_PERMIT_READ | GATT_PERMIT_WRITE, 0, shutdown_time },
     { { ATT_BT_UUID_SIZE, characterUUID }, GATT_PERMIT_READ, 0, &props_setting },
     { { ATT_UUID_SIZE, save_uuid }, GATT_PERMIT_READ | GATT_PERMIT_WRITE, 0, save },
 };
@@ -111,6 +130,38 @@ static void put_u32(uint8_t *p, uint32_t value)
     p[3] = (uint8_t)(value >> 24);
 }
 
+static void put_u16(uint8_t *p, uint16_t value)
+{
+    p[0] = (uint8_t)value;
+    p[1] = (uint8_t)(value >> 8);
+}
+
+static uint16_t get_u16(const uint8_t *p)
+{
+    return (uint16_t)(p[0] | p[1] << 8);
+}
+
+/* IronOS SleepTime steps and seconds: 0 never, 1..5 x 10 s, 6..15 (v - 5) min. */
+#define SLEEP_STEP_MAX      15u
+#define SHUTDOWN_MAX_MIN    60u
+#define SETPOINT_MIN_C      10u         /* the lowest sleep or preheat temperature accepted */
+
+static uint16_t sleep_step_to_s(uint16_t step)
+{
+    return step <= 5u ? (uint16_t)(step * 10u) : (uint16_t)((step - 5u) * 60u);
+}
+
+static uint16_t sleep_s_to_step(uint16_t s)
+{
+    if (s == 0) {
+        return 0;
+    }
+    if (s < 60u) {
+        return s / 10u > 1u ? s / 10u : 1u;
+    }
+    return 5u + s / 60u < SLEEP_STEP_MAX ? 5u + s / 60u : SLEEP_STEP_MAX;
+}
+
 static uint32_t positive(int32_t value)
 {
     return value > 0 ? (uint32_t)value : 0u;
@@ -121,7 +172,7 @@ static uint32_t positive(int32_t value)
  * sense.c and the heat state of heat.c: the power level (PWM, 0..255 of the duty over the last full second), the
  * source (0, DC: there is no PD or QC here), the tip resistance, the maximum temperature, the operating mode
  * (HomeScreen with the heat off, DebugMenuReadout in rtip and otg, Soldering in reg from the supercapacitor,
- * Sleeping in reg from USB, where it only holds the idle setpoint) and the estimated power. Only the
+ * Sleeping in reg from USB, where it only holds the idle setpoint, and in reg's sleep) and the estimated power. Only the
  * Hall sensor word is left 0. Word 10 carries the amplifier output at PA15, not the thermocouple-referred
  * uV of IronOS: the amplifier's gain is not known. The last movement is in main loop ticks, the uptime in TMOS's:
  * the main loop does not count while ble_init() waits for the crystal (COUNTFLAG keeps one wrap), so the two
@@ -136,7 +187,8 @@ static uint32_t bulk_data_fill(void)
 
     heat_telemetry(&h);
     if (h.mode == HEAT_REG) {
-        mode = h.src == HEAT_SRC_CAP || h.src == HEAT_SRC_TO_CAP ? IRONOS_MODE_SOLDERING : IRONOS_MODE_SLEEPING;
+        mode = h.sleep || !(h.src == HEAT_SRC_CAP || h.src == HEAT_SRC_TO_CAP) ? IRONOS_MODE_SLEEPING
+                                                                              : IRONOS_MODE_SOLDERING;
     } else {
         mode = h.mode == HEAT_OFF ? IRONOS_MODE_HOME : IRONOS_MODE_DEBUG;
     }
@@ -191,6 +243,8 @@ static void telemetry_fill(void)
     put_tel(TS1C_TEL_DUTY_PERMILLE, h.duty_permille);
     put_tel(TS1C_TEL_POWER_DW, h.power_dw);
     put_tel(TS1C_TEL_TIP_MOHM, h.tip_mohm);
+    put_tel(TS1C_TEL_SLEEP, h.sleep);
+    put_tel(TS1C_TEL_IMAGE_ID, *(const volatile uint32_t *)APP_IMAGE_ID_ADDR);
 }
 
 static uint8_t read_attr(uint16_t conn_handle, gattAttribute_t *attr, uint8_t *value, uint16_t *len,
@@ -226,6 +280,20 @@ static uint8_t read_attr(uint16_t conn_handle, gattAttribute_t *attr, uint8_t *v
         set_temperature[0] = (uint8_t)c;
         set_temperature[1] = (uint8_t)(c >> 8);
         size = sizeof(set_temperature);
+    } else if (src == sleep_temp) {
+        put_u16(sleep_temp, heat_setting(TS1C_SET_SLEEP_C));
+        size = sizeof(sleep_temp);
+    } else if (src == sleep_time) {
+        put_u16(sleep_time, sleep_s_to_step(heat_setting(TS1C_SET_SLEEP_S)));
+        size = sizeof(sleep_time);
+    } else if (src == shutdown_time) {
+        put_u16(shutdown_time, heat_setting(TS1C_SET_OFF_S) / 60u);
+        size = sizeof(shutdown_time);
+    } else if (src == settings) {
+        for (unsigned i = 0; i < TS1C_SET_COUNT; i++) {
+            put_u16(&settings[i * 2u], heat_setting((enum ts1c_set)i));
+        }
+        size = sizeof(settings);
     } else if (src == save) {
         size = sizeof(save);
     } else {
@@ -241,31 +309,69 @@ static uint8_t read_attr(uint16_t conn_handle, gattAttribute_t *attr, uint8_t *v
     return SUCCESS;
 }
 
-/* Write request and write command alike: a u16 LE, whole. */
+/* Write request and write command alike: a u16 LE, or for the settings characteristic TS1C_SET_SIZE bytes, whole. */
 static uint8_t write_attr(uint16_t conn_handle, gattAttribute_t *attr, uint8_t *value, uint16_t len,
                           uint16_t offset, uint8_t method)
 {
+    const uint8_t *dst = attr->pValue;
+    uint16_t v;
+
     (void)conn_handle;
     (void)method;
-    if (attr->pValue != set_temperature && attr->pValue != save) {
+    if (dst != set_temperature && dst != sleep_temp && dst != sleep_time && dst != shutdown_time && dst != settings
+        && dst != save) {
         return ATT_ERR_ATTR_NOT_FOUND;
     }
     if (offset != 0) {
         return ATT_ERR_ATTR_NOT_LONG;
     }
-    if (len != 2) {
+    if (len != (dst == settings ? TS1C_SET_SIZE : 2u)) {
         return ATT_ERR_INVALID_VALUE_SIZE;
     }
-    if (attr->pValue == set_temperature) {
-        uint16_t c = (uint16_t)(value[0] | value[1] << 8);
-
-        if (!heat_ble_setpoint(c)) {
-            log_printf("ble: SetTemperature %u refused\n", (unsigned)c);
+    v = get_u16(value);
+    if (dst == set_temperature) {
+        if (!heat_ble_setpoint(v)) {
+            log_printf("ble: SetTemperature %u refused\n", (unsigned)v);
             return ATT_ERR_INVALID_VALUE;
         }
-        log_printf("ble: SetTemperature %u\n", (unsigned)c);
+        log_printf("ble: SetTemperature %u\n", (unsigned)v);
+    } else if (dst == sleep_temp) {
+        if (v < SETPOINT_MIN_C || v > HEAT_REG_MAX_C) {
+            log_printf("ble: SleepTemp %u refused\n", (unsigned)v);
+            return ATT_ERR_INVALID_VALUE;
+        }
+        heat_setting_set(TS1C_SET_SLEEP_C, v);
+        log_printf("ble: SleepTemp %u\n", (unsigned)v);
+    } else if (dst == sleep_time) {
+        if (v > SLEEP_STEP_MAX) {
+            log_printf("ble: SleepTime %u refused\n", (unsigned)v);
+            return ATT_ERR_INVALID_VALUE;
+        }
+        heat_setting_set(TS1C_SET_SLEEP_S, sleep_step_to_s(v));
+        log_printf("ble: SleepTime %u, %us\n", (unsigned)v, (unsigned)sleep_step_to_s(v));
+    } else if (dst == shutdown_time) {
+        if (v > SHUTDOWN_MAX_MIN) {
+            log_printf("ble: ShutdownTime %u refused\n", (unsigned)v);
+            return ATT_ERR_INVALID_VALUE;
+        }
+        heat_setting_set(TS1C_SET_OFF_S, (uint16_t)(v * 60u));
+        log_printf("ble: ShutdownTime %u min\n", (unsigned)v);
+    } else if (dst == settings) {
+        uint16_t pre = get_u16(&value[TS1C_SET_PREHEAT_C * 2u]);
+        uint16_t sleep_c = get_u16(&value[TS1C_SET_SLEEP_C * 2u]);
+
+        if (pre < SETPOINT_MIN_C || pre > HEAT_REG_MAX_C || sleep_c < SETPOINT_MIN_C || sleep_c > HEAT_REG_MAX_C) {
+            log_printf("ble: settings refused: preheat %u sleep %u\n", (unsigned)pre, (unsigned)sleep_c);
+            return ATT_ERR_INVALID_VALUE;
+        }
+        for (unsigned i = 0; i < TS1C_SET_COUNT; i++) {
+            heat_setting_set((enum ts1c_set)i, get_u16(&value[i * 2u]));
+        }
+        log_printf("ble: settings preheat %u sleep %u, sleep after %us, off after %us\n", (unsigned)pre,
+                   (unsigned)sleep_c, (unsigned)get_u16(&value[TS1C_SET_SLEEP_S * 2u]),
+                   (unsigned)get_u16(&value[TS1C_SET_OFF_S * 2u]));
     } else {
-        log_printf("ble: save %u, nothing to store\n", (unsigned)(value[0] | value[1] << 8));
+        log_printf("ble: save %u, nothing to store\n", (unsigned)v);
     }
     return SUCCESS;
 }

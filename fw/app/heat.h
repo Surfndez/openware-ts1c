@@ -12,7 +12,9 @@
  * that charges (USB-C or the dock), at most 150 deg C: it goes there at once, the tip cooling and a new setpoint do
  * not take it to the supercapacitor, an input going off or the dock coming back during a switch to the supercapacitor
  * takes it back to the input, and where it would stay on the supercapacitor it stops; lifted out, it goes to the
- * supercapacitor at the user's setpoint, also while USB-C still charges. The setpoint also comes over
+ * supercapacitor at the user's setpoint, also while USB-C still charges. A timer of no work (work on the supercapacitor,
+ * the tip cooling on USB out of the dock, leaving the dock, a setpoint or a setting written) puts reg to sleep (the sleep
+ * setpoint) and then turns the heat off; the setpoint in the dock is at most the preheat setting. The setpoint also comes over
  * Bluetooth (SetTemperature, ble_iron.c): it starts or changes the reg mode in place and, at 0, turns the heat
  * off; the loss of the link stops the heat whose last command came over Bluetooth. Nothing of it runs until
  * commanded; off stops the reverse mode, a pending pulse, the reg mode and the readings after a pulse at
@@ -29,6 +31,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "ironos.h"
 #include "../common/usb.h"
 
 /* usb_config.extra_out: REQ_HEAT with no data and wValue HEAT_OFF, HEAT_RTIP, HEAT_OTG, HEAT_PULSE or HEAT_REG;
@@ -43,6 +46,10 @@ bool heat_ble_setpoint(uint16_t c);
 
 /* The Bluetooth link ended: stops the heat if Bluetooth owns it and a mode is on or pending. */
 void heat_ble_link_lost(void);
+
+/* A setting of enum ts1c_set, in RAM, factory values after a reset; setting one counts as the user's activity (wakes reg). */
+uint16_t heat_setting(enum ts1c_set which);
+void heat_setting_set(enum ts1c_set which, uint16_t value);
 
 /* The user's reg setpoint in deg C while reg is the mode or pending, else 0, whichever power source reg is on. */
 uint16_t heat_setpoint_c(void);
@@ -62,6 +69,7 @@ struct heat_tel {
     uint32_t duty_permille;         /* heater on-time over the last full second, per mille */
     uint32_t power_dw;              /* estimated heater power, 0.1 W */
     uint32_t tip_mohm;              /* the last tip resistance measured by rtip since the reset, mOhm; 0 if none */
+    bool     sleep;                 /* reg holds the sleep setpoint */
 };
 
 /* Fills t with the values above. */

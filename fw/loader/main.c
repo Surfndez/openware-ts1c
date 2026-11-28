@@ -23,8 +23,8 @@
 
 #include <stddef.h>
 
-#include "flash.h"
 #include "../common/board.h"
+#include "../common/flash.h"
 #include "../common/ts1c.h"
 #include "../common/usb.h"
 

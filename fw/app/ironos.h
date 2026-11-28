@@ -24,8 +24,13 @@
 #define IRONOS_BULK_BUILD           0x9eae1003u     /* read: build string, no NUL */
 #define IRONOS_BULK_DEVICE_ID       0x9eae1004u     /* read: u64 LE, the MAC in IronOS */
 #define IRONOS_BULK_TELEMETRY       0x9eae1100u     /* read: TS1C_TEL_COUNT x 4 bytes LE, TS1C only (enum ts1c_tel) */
+#define IRONOS_BULK_SETTINGS        0x9eae1101u     /* read, write: TS1C_SET_COUNT x u16 LE, TS1C only (enum ts1c_set) */
 #define IRONOS_SETTINGS_SERVICE     0xf6d80000u
-#define IRONOS_SET_TEMPERATURE      0xf6d70000u     /* read, write, write without response: u16 LE, deg C */
+/* Settings are f6d7NNNN with NNNN the IronOS setting index; each is read, write, write without response: u16 LE. */
+#define IRONOS_SET_TEMPERATURE      0xf6d70000u     /* 0 SolderingTemp: deg C */
+#define IRONOS_SET_SLEEP_TEMP       0xf6d70001u     /* 1 SleepTemp: deg C */
+#define IRONOS_SET_SLEEP_TIME       0xf6d70002u     /* 2 SleepTime: 0 never, 1..5 x 10 s, 6..15 (v - 5) min */
+#define IRONOS_SET_SHUTDOWN_TIME    0xf6d7000bu     /* 11 ShutdownTime: minutes since the last work, 0 never */
 #define IRONOS_SETTINGS_SAVE        0xf6d7ffffu     /* write u16 1: store the settings to flash */
 
 /* Words of BulkData; PineTool wants all 14 (56 bytes). */
@@ -82,8 +87,26 @@ enum ts1c_tel {
     TS1C_TEL_DUTY_PERMILLE,         /* heater on-time over the last full second, per mille; 0 unless reg runs */
     TS1C_TEL_POWER_DW,              /* estimated heater power, 0.1 W; 0 unless reg runs */
     TS1C_TEL_TIP_MOHM,              /* the last tip resistance rtip measured since the reset, mOhm; 0 if none */
+    TS1C_TEL_SLEEP,                 /* 1 while reg sleeps (TS1C_SET_SLEEP_S without work), else 0 */
+    TS1C_TEL_IMAGE_ID,              /* the iron's build id (IMAGE_ID, the word at 0x601C) */
     TS1C_TEL_COUNT
 };
+
+/*
+ * Words of the settings characteristic IRONOS_BULK_SETTINGS: not IronOS, the TS1C firmware's own, u16 LE each.
+ * The iron keeps them in RAM, factory values after a reset; the station writes them at every link and on every
+ * change, and any write to it or to SetTemperature counts as the user's activity on the iron. Times count from the
+ * last work.
+ */
+enum ts1c_set {
+    TS1C_SET_PREHEAT_C,             /* the setpoint in the dock, deg C (from 5 V at most 150) */
+    TS1C_SET_SLEEP_C,               /* the setpoint in sleep, deg C */
+    TS1C_SET_SLEEP_S,               /* no work for this long: sleep; 0 never */
+    TS1C_SET_OFF_S,                 /* no work for this long: the heat off; 0 never */
+    TS1C_SET_COUNT
+};
+
+#define TS1C_SET_SIZE               (TS1C_SET_COUNT * 2u)
 
 /* Values of TS1C_TEL_CHARGE_STATE. */
 #define TS1C_TEL_CHARGE_OFF         0

@@ -1,6 +1,6 @@
 #include "flash.h"
-#include "../common/board.h"
-#include "../common/ts1c.h"
+#include "board.h"
+#include "ts1c.h"
 
 bool flash_writable(uint32_t addr, uint32_t len)
 {

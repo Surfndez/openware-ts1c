@@ -324,8 +324,8 @@ void oled_rect(int x0, int y0, int x1, int y1, uint8_t fill)
     }
 }
 
-/* nbytes bytes (the first lowest) of one column starting at row y, which need not be on a page boundary. */
-static void put_column(int x, int y, uint32_t bits, unsigned nbytes)
+/* nbytes bytes (the first lowest) of one column starting at row y, which need not be on a page boundary; lit, or cleared. */
+static void put_column(int x, int y, uint32_t bits, unsigned nbytes, bool clear)
 {
     unsigned shift = (unsigned)y & 7u;
     int page = y >> 3;
@@ -334,15 +334,15 @@ static void put_column(int x, int y, uint32_t bits, unsigned nbytes)
     for (unsigned j = 0; j < nbytes; j++) {
         uint8_t data = (uint8_t)(bits >> (8u * j));
 
-        write_data(x, page + (int)j, (uint8_t)((prev >> (8u - shift)) | (data << shift)), false);
+        write_data(x, page + (int)j, (uint8_t)((prev >> (8u - shift)) | (data << shift)), clear);
         prev = data;
     }
     if (shift != 0) {
-        write_data(x, page + (int)nbytes, (uint8_t)(prev >> (8u - shift)), false);
+        write_data(x, page + (int)nbytes, (uint8_t)(prev >> (8u - shift)), clear);
     }
 }
 
-int oled_text(int x, int y, const char *s, unsigned scale)
+static int draw_text(int x, int y, const char *s, unsigned scale, bool clear)
 {
     for (; *s != '\0'; s++) {
         unsigned c = (uint8_t)*s;
@@ -360,17 +360,27 @@ int oled_text(int x, int y, const char *s, unsigned scale)
                 }
             }
             for (unsigned k = 0; k < scale; k++) {
-                put_column(x++, y, big, scale);
+                put_column(x++, y, big, scale, clear);
             }
         }
     }
     return x;
 }
 
+int oled_text(int x, int y, const char *s, unsigned scale)
+{
+    return draw_text(x, y, s, scale, false);
+}
+
+int oled_text_inv(int x, int y, const char *s, unsigned scale)
+{
+    return draw_text(x, y, s, scale, true);
+}
+
 void oled_icon(int x, int y, const uint8_t icon[8])
 {
     for (unsigned col = 0; col < 8; col++) {
-        put_column(x + (int)col, y, icon[col], 1);
+        put_column(x + (int)col, y, icon[col], 1, false);
     }
 }
 

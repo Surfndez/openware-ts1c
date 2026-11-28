@@ -50,6 +50,9 @@ void oled_rect(int x0, int y0, int x1, int y1, uint8_t fill);
  */
 int oled_text(int x, int y, const char *s, unsigned scale);
 
+/* The same, inverted: the character pixels are cleared, for dark text on a filled box. */
+int oled_text_inv(int x, int y, const char *s, unsigned scale);
+
 /* An 8x8 bitmap at (x, y), lit pixels on the existing picture: 8 column bytes, the top pixel in bit 0 (the icons_8x8 layout). */
 void oled_icon(int x, int y, const uint8_t icon[8]);
 
