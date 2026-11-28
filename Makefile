@@ -52,13 +52,14 @@ check_sections = $(OBJDUMP) -h $(1) | awk '/^ *[0-9]+ / { name = $$2; getline; \
 
 .DEFAULT_GOAL := help
 
-.PHONY: help loader app fonts flash info heat input log log-follow fault dump screen station-env clean FORCE
+.PHONY: help loader app fonts screens flash info heat input log log-follow fault dump screen station-env clean FORCE
 
 help:
 	@echo "BOARD=station (default) or BOARD=iron selects the board for every target below, e.g. make loader BOARD=iron"
 	@echo "make loader   build $(INSTALL_HEX): loader and app for the one-time install through the Miniware USB disk"
 	@echo "make app      build $(APP_HEX)"
 	@echo "make fonts    regenerate fw/app/fonts.c and fonts.h from vendor/fonts/ (needs Pillow) and fw/app/dial_ring.h"
+	@echo "make screens  draw the station's home screens in every test state and the menu with the firmware's code on this computer (host cc, Pillow) into build/screens/"
 	@echo "make flash    build the app and flash it over USB through $(STATION_HOST) (STATION_HOST=user@host to change)"
 	@echo "make info     print what the board reports over USB (loader or app, image id, reset reason)"
 	@echo "make heat     iron only: MODE=off (default), rtip, otg, pulse or reg switches the heating (tip resistance, SC8815 reverse 12 V, one 100 ms heater pulse in otg, hold TEMP=1..400 deg C in reg)"
@@ -80,6 +81,19 @@ app: $(APP_HEX)
 fonts:
 	python3 tools/mkfont.py
 	python3 tools/mkdial.py
+
+# The station's drawing built for this computer (tools/screens/harness.c includes ui_station.c and settings_station.c);
+# -Wno-asm-operand-widths: board.h's Cortex-M inline assembly, in functions the host never calls.
+SCREENS_HARNESS := build/screens/harness
+
+$(SCREENS_HARNESS): tools/screens/harness.c fw/app/ui_station.c fw/app/settings_station.c fw/app/home_station.c \
+                    fw/app/oled.c fw/app/fonts.c $(wildcard fw/app/*.h fw/common/*.h)
+	mkdir -p $(@D)
+	cc -O1 -Wall -Wextra -Wno-asm-operand-widths -DBOARD_STATION -D__PACKED= -Ifw/app -Ivendor/wch -Ivendor/wch/ble \
+	    tools/screens/harness.c fw/app/home_station.c fw/app/oled.c fw/app/fonts.c -o $@
+
+screens: $(SCREENS_HARNESS)
+	python3 tools/screens.py $< build/screens
 
 # objcopy writes segment records; tools/mkhex.py rewrites them as linear ones, like the stock hex.
 $(APP_HEX): $(BUILD)/app/objcopy.hex tools/mkhex.py
