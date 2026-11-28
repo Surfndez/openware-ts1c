@@ -9,7 +9,6 @@
 #if defined(BOARD_STATION)
 
 #include <stdbool.h>
-#include <stdint.h>
 
 #include "ble_station.h"
 
@@ -34,17 +33,15 @@ void home_station_sample(const struct station_link *link);
 /* The link is gone: the history is emptied. */
 void home_station_clear(void);
 
-/* The home screen changes by itself: B2 with a link (the chevrons move), or the READY flash is on. */
+/* The home screen changes by itself: B2 with a link (the chevrons move). */
 bool home_station_animated(const struct station_link *link);
 
 /*
  * Draws the home screen station_settings.screen into the framebuffer (oled_fb, not sent). heat_on: the iron heats or
  * will once the write on its way lands; work_shown: Work Temp in the shown unit; show_work: with the heat off, Work Temp
- * is shown where OFF would be (it has just been turned); anim: the chevrons' phase, one more every redraw tick; now:
- * ticks of TMOS_GetSystemClock(), for the READY flash.
+ * is shown where OFF would be (it has just been turned); anim: the chevrons' phase, one more every redraw tick.
  */
-void home_station_draw(const struct station_link *link, bool heat_on, int work_shown, bool show_work, unsigned anim,
-                       uint32_t now);
+void home_station_draw(const struct station_link *link, bool heat_on, int work_shown, bool show_work, unsigned anim);
 
 #endif
 

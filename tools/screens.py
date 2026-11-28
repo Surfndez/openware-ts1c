@@ -27,7 +27,7 @@ BENCH_LOG = os.path.join(ROOT, 'tools', 'screens', 'bench.log')
 IRONOS_H = os.path.join(ROOT, 'fw', 'app', 'ironos.h')
 
 SCREENS = ['A', 'A2', 'B2', 'D', 'C1', 'C1b', 'C2']        # enum screen in home_station.h
-STATES = ['heat', 'hold', 'dock', 'sleep', 'idle', 'off', 'nolink', 'flash']
+STATES = ['heat', 'hold', 'dock', 'sleep', 'idle', 'off', 'nolink']
 MENU = [('menu_work', 0, 0, -1), ('menu_limit', 2, 0, 1), ('menu_saved', 8, 1, -1)]    # name, item, saved, limit
 WORK_C = 300                                            # Work Temp of the firmware's default settings
 HEATER_OHM = 4.19
@@ -202,9 +202,7 @@ def main():
     pics = {}
     for k, name in enumerate(SCREENS):
         for st in STATES:
-            # flash: READY reached right after heating, the frame the band flashes inverted
-            frames = [frame(s['heat'], k), frame(s['hold'], k)] if st == 'flash' else [frame(s[st], k)]
-            pics['%s_%s' % (name, st)] = picture(draw(harness, frames))
+            pics['%s_%s' % (name, st)] = picture(draw(harness, [frame(s[st], k)]))
     for name, item, saved, limit in MENU:
         pics[name] = picture(draw(harness, [frame(s['hold'], 0, item, saved, limit)]))
     for name, im in pics.items():

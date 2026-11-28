@@ -10,8 +10,7 @@
  *   TS1C_TEL_COUNT words                         the telemetry of the reading on show
  *   n, then n x (tip_dc power_dw reg_sp_c reg_src)  the readings before it, the oldest first, the last one the reading
  *                                                on show
- * Every frame starts from an empty history; the state the drawing keeps between frames (the READY flash) carries on, so
- * a frame drawn after another shows what follows that one.
+ * Every frame starts from an empty history.
  *
  * ui_station.c and settings_station.c are included, not linked: draw() and the menu's state are static there, and the
  * settings start from the firmware's defaults. What they call beyond the drawing is stubbed below. The Versions item
@@ -94,7 +93,7 @@ int main(void)
         temp_f[i] = c_to_f(*temp_c[i]);
     }
     while (read_frame()) {
-        draw(&link, 0);
+        draw(&link);
         any = true;
     }
     if (!any) {

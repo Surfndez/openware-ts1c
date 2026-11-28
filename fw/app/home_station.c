@@ -32,7 +32,6 @@ _Static_assert(SCREEN_COUNT == SET_SCREEN_COUNT, "the Screen item picks one of t
 #define BUDGET_FULL_DW  360             /* the right end of the budget bar, a square root scale */
 #define HIST_LEN        128             /* readings kept: C2 shows 128 of them, C1 64 */
 #define READY_BELOW_DC  50              /* the tip at most 5 C under the setpoint counts as at it (READY) */
-#define FLASH_TICKS     800u            /* the READY flash: 0.5 s in ticks of 625 us */
 #define BAND_H          16              /* rows 0..15 glow yellow, 16..63 cyan */
 #define PLOT_Y0         18              /* the top of the graphs of C1 and C1b */
 
@@ -892,22 +891,20 @@ static void home_b2(const struct st *st, unsigned phase)
     } else {
         put_str(s, "---");
     }
-    oled_text(HERO_XS, 41, 1, s, OLED_RIGHT, OLED_TOP_DIGIT);
-    oled_bitmap(43, 1, &icon_deg4, OLED_FILL);
-    if (off_or_nolink(st)) {
-        oled_dither(0, 1, 47, BAND_H - 1);
-    }
+    /* the digits and the phase word end on row 14: row 15 stays lit under them while READY inverts the band */
+    oled_text(HERO_XS, 41, 0, s, OLED_RIGHT, OLED_TOP_DIGIT);
+    oled_bitmap(43, 0, &icon_deg4, OLED_FILL);     /* solid with the heat off too: dithered, 2 px strokes fall apart */
     const struct oled_icon *ic = phase_icon(st->ph);
 
     if (ic != 0 && st->ph != PH_NOLINK) {
-        oled_bitmap(50, 4 - ic->h / 2, ic, OLED_FILL);
+        oled_bitmap(50, 3 - ic->h / 2, ic, OLED_FILL);
     }
     if (st->ph == PH_OFF) {
         put_str(s, tip_dc >= 500 ? "COOLING" : "COLD");
     } else {
         put_phase(s, st);
     }
-    oled_text(TINY, 50, 10, s, OLED_LEFT, OLED_TOP_CAP);
+    oled_text(TINY, 50, 9, s, OLED_LEFT, OLED_TOP_CAP);
     bt(122, 1, linked);
     if (shows_off(st)) {
         oled_text(MID, 117, 1, "OFF", OLED_RIGHT, OLED_TOP_CAP);
@@ -1164,7 +1161,7 @@ static void home_c1b(const struct st *st)
     const int x0 = 0, x1 = 126, y1 = 62, rows = 20;
     struct model m;
 
-    graph_band(st, 0, SMALL, true);
+    graph_band(st, 1, SMALL, true);           /* rows 1-8 and 9-14: clear of both edges when READY inverts the band */
     if (!st->linked) {
         plot_waiting();
         return;
@@ -1174,8 +1171,8 @@ static void home_c1b(const struct st *st)
     left[0] = right[0] = '\0';
     model(&m, st);
     budget_words(&m, left, right);
-    oled_text(TINY, 0, 10, left, OLED_LEFT, OLED_TOP_CAP);
-    oled_text(TINY, 127, 10, right, OLED_RIGHT, OLED_TOP_CAP);
+    oled_text(TINY, 0, 9, left, OLED_LEFT, OLED_TOP_CAP);
+    oled_text(TINY, 127, 9, right, OLED_RIGHT, OLED_TOP_CAP);
     /* the power comb on a square-root scale, 20 rows for 36 W: solid when the input fed the tip, every other row when
      * the supercap did */
     unsigned n = hist_n(64);
@@ -1397,22 +1394,12 @@ static void home_d(const struct st *st)
 
 /* ---- the screen --------------------------------------------------------------------------------------------------- */
 
-static enum phase last_phase = PH_NOLINK;
-static bool flash_on;                   /* the band is inverted until flash_until: READY reached */
-static uint32_t flash_until;
-
-static bool reached(uint32_t now, uint32_t t)
-{
-    return (int32_t)(now - t) >= 0;
-}
-
 bool home_station_animated(const struct station_link *link)
 {
-    return (link->linked && station_settings.screen == SCREEN_B2) || flash_on;
+    return link->linked && station_settings.screen == SCREEN_B2;
 }
 
-void home_station_draw(const struct station_link *link, bool heat_on, int work_shown, bool show_work, unsigned anim,
-                       uint32_t now)
+void home_station_draw(const struct station_link *link, bool heat_on, int work_shown, bool show_work, unsigned anim)
 {
     struct st st;
 
@@ -1440,16 +1427,8 @@ void home_station_draw(const struct station_link *link, bool heat_on, int work_s
         home_b2(&st, anim);
         break;
     }
-    /* heating -> READY: the band flashes inverted once, 0.5 s */
-    if (st.ph == PH_READY && last_phase == PH_HEAT) {
-        flash_on = true;
-        flash_until = now + FLASH_TICKS;
-    }
-    last_phase = st.ph;
-    if (flash_on && reached(now, flash_until)) {
-        flash_on = false;
-    }
-    if (flash_on) {
+    /* READY: the band glows solid yellow with dark letters for as long as the tip is at the setpoint */
+    if (st.ph == PH_READY) {
         oled_rect(0, 0, OLED_WIDTH - 1, BAND_H - 1, OLED_XOR);
     }
 }

@@ -110,7 +110,7 @@ struct key {
 
 static struct key keys[KEY_COUNT] = { [KEY_A] = { .pin = PIN_KEY_A }, [KEY_B] = { .pin = PIN_KEY_B } };
 static unsigned enc_state;              /* (PA5 << 1) | PA6; TMR2_IRQHandler only, after ui_station_init() */
-static int enc_count;                   /* transitions in one direction, +2 or -2 make a step; TMR2_IRQHandler only */
+static int enc_count;                   /* transitions since the last detent, + forward; TMR2_IRQHandler only */
 static volatile int32_t enc_steps;      /* steps counted by TMR2_IRQHandler, + clockwise; only it writes */
 static int32_t enc_taken;               /* the part of enc_steps the main loop has acted on */
 
@@ -378,21 +378,21 @@ static void draw_menu(const struct station_link *link)
     }
 }
 
-static void draw(const struct station_link *link, uint32_t now)
+static void draw(const struct station_link *link)
 {
     oled_clear();
     if (menu_item == ITEM_HOME) {
-        home_station_draw(link, heat_on(link), temp_shown(TEMP_WORK), show_target, anim, now);
+        home_station_draw(link, heat_on(link), temp_shown(TEMP_WORK), show_target, anim);
     } else {
         draw_menu(link);
     }
 }
 
-static void show(const struct station_link *link, uint32_t now)
+static void show(const struct station_link *link)
 {
     shown_seq = link->seq;
     redraw = false;
-    draw(link, now);
+    draw(link);
     oled_flush();
 }
 
@@ -513,9 +513,12 @@ static void key_pressed(unsigned key, uint32_t now)
 
 /*
  * The encoder, sampled at 1 kHz: a change of the phases one step on the way 0, 1, 3, 2, 0 counts forward, one step back
- * counts back, a jump of two is ignored; two counts in one direction make a step. The main loop takes the steps
- * (encoder_poll()).
+ * counts back, a jump of two is ignored. A click is a full cycle, four counts, from rest at ENC_DETENT to rest at it
+ * (both phases high, read on the bench at rest), so a step is counted on the return to ENC_DETENT when the net count
+ * since the last return is 2 or more either way: 4 for a click, 2 when a transition fell between two samples of a fast
+ * turn, 0 for a bounce or a half turn and back. The main loop takes the steps (encoder_poll()).
  */
+#define ENC_DETENT      3u
 void TMR2_IRQHandler(void)
 {
     static const uint8_t forward[4] = { 1, 3, 0, 2 };   /* the next state on the way 0, 1, 3, 2, 0 */
@@ -532,8 +535,10 @@ void TMR2_IRQHandler(void)
         enc_count--;
     }
     enc_state = state;
-    if (enc_count >= 2 || enc_count <= -2) {
-        enc_steps += enc_count > 0 ? 1 : -1;
+    if (state == ENC_DETENT) {
+        if (enc_count >= 2 || enc_count <= -2) {
+            enc_steps += enc_count > 0 ? 1 : -1;
+        }
         enc_count = 0;
     }
 }
@@ -592,7 +597,7 @@ void ui_station_init(void)
     }
     oled_init();
     oled_contrast((uint8_t)(station_settings.backlight * BACKLIGHT_CONTRAST));
-    show(ble_station_link(), TMOS_GetSystemClock());
+    show(ble_station_link());
 }
 
 void ui_station_poll(void)
@@ -646,7 +651,7 @@ void ui_station_poll(void)
         redraw = true;
     }
     if (link->seq != shown_seq || redraw) {
-        show(link, now);
+        show(link);
     }
 }
 

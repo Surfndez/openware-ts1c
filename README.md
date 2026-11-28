@@ -172,7 +172,7 @@ PineSAM and PineTool clients use, so that a phone can stand in for the station l
   with the budget and the power split by source; C2, the temperature large and a strip of the last 128 readings. The
   graphs take one reading a second (each new telemetry read) and start over at a disconnect. Every screen tells no link,
   off, asleep, in the dock, idle on USB (30 s without work, out of the dock), heating, cooling and ready apart; the
-  yellow band flashes inverted for 0.5 s when heating reaches the setpoint. While the iron's SC8815 does not answer, the
+  yellow band glows solid with dark letters while the tip is at the setpoint (ready). While the iron's SC8815 does not answer, the
   supercap voltage shows as `---` and nothing is derived from the converter's stale readings. In °F only the tip and
   setpoint numbers change; the graphs and the dial stay in °C. The fonts are
   Inconsolata LGC Bold and Terminus (OFL) and X11 misc-fixed 5×7 (public domain), kept with their licences in
