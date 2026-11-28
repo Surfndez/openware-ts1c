@@ -1,7 +1,8 @@
 /*
  * Bluetooth of the application: the WCH BLE library V2.10 (vendor/wch/ble/) with the HAL of the WCH
  * examples ported here (ble.c), and the board's role on top of it: the iron serves the IronOS GATT
- * services (ble_iron.c), the station finds the iron and reads them (ble_station.c).
+ * services (ble_iron.c), the station finds the iron and reads them (ble_station.c). The debug build
+ * (make BTLOG=1) has ble_log.c in place of both: the log broadcast in advertising, no link.
  */
 
 #ifndef BLE_H
@@ -19,10 +20,10 @@ bool ble_init(void);
 /* Run the library's pending events; call from the main loop when ble_init() returned true. */
 void ble_poll(void);
 
-/* The board's role, called by ble_init() once the library runs (ble_iron.c, ble_station.c). */
+/* The board's role, called by ble_init() once the library runs (ble_iron.c, ble_station.c; ble_log.c with BTLOG=1). */
 void ble_role_init(void);
 
-/* Iron only (ble_iron.c): a central (the station, a phone) is connected now. */
+/* Iron only (ble_iron.c; always false in ble_log.c): a central (the station, a phone) is connected now. */
 bool ble_iron_linked(void);
 
 #endif

@@ -11,6 +11,8 @@
  * there yet.
  */
 
+bool log_new;
+
 void log_init(void)
 {
     volatile struct log_ring *ring = &noinit.log;
@@ -18,6 +20,7 @@ void log_init(void)
     if (ring->magic != LOG_MAGIC) {
         ring->head = 0;
         ring->magic = LOG_MAGIC;
+        log_new = true;
     }
 }
 

@@ -128,6 +128,24 @@ saves the registers (`fw/app/fault.c`), logs a `fault:` line and resets into the
 Everything survives a software, watchdog, pin and loader reset; a power cycle loses it. The log is
 emptied only when its magic is wrong, so the lines before a reset are still there after it.
 
+Where no USB data lines reach the board (on a USB PD charger, say), the log can come over Bluetooth instead:
+
+- `make BTLOG=1 flash` (and `make BTLOG=1 app`, either board) builds the debug application into `build/<board>-btlog/`.
+  Its Bluetooth is `fw/app/ble_log.c` in place of the iron's and the station's roles: no link, the log ring only, in
+  non-connectable advertising every 20 ms. Each packet is one manufacturer-specific field, company id 0xFFFF: a tag
+  (`I` or `S`, bit 7 set where the ring had overwritten bytes not sent yet), the low 24 bits of the ring's byte counter
+  at its first byte, a byte that is 1 when this start emptied the ring (a power-up) and 0 when it kept it (a reset),
+  and up to 22 bytes of the ring; each packet is sent in 3 advertising events. After a start the
+  whole ring goes out first. The iron of this build is never linked and takes the dock from its contacts, so it switches
+  itself off 7 s after external power goes; the station never finds the iron. A fault restarts the application instead
+  of staying in the loader, so the ring with the `fault:` line goes out again.
+- `make btlog` (with `BOARD=` of the board) prints the log as it comes, on the host's Bluetooth adapter (`hci0`):
+  `tools/btlog.py` scans passively through a raw HCI socket with the duplicate filter off, puts the bytes back in order
+  and marks `[lost N bytes]` (`: ring overflow` where the board skipped) and `[power-up]`, after which the new log is
+  printed from its start, unless more of it was missed than the whole previous log: then only `[lost N bytes]` shows;
+  after a reset the ring sent again is not printed twice. Ctrl-C stops it. It needs
+  root and no Python packages.
+
 ## Bluetooth demo
 
 The application runs the WCH BLE library and speaks the IronOS Bluetooth protocol, the one the

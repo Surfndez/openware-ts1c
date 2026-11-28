@@ -18,7 +18,13 @@ ifeq ($(filter $(BOARD),station iron),)
 $(error BOARD must be station or iron, not '$(BOARD)')
 endif
 
-BUILD := build/$(BOARD)
+# BTLOG=1: the debug build, whose Bluetooth only broadcasts the log (ble_log.c) in place of the board's role. It has its
+# own output directory: make 3.81 compares whole seconds, so a relink in the same directory could be skipped.
+BTLOG ?=
+BLE_ROLE_OBJ := $(if $(filter 1,$(BTLOG)),ble_log.o,ble_iron.o ble_station.o)
+
+BUILD := build/$(BOARD)$(if $(filter 1,$(BTLOG)),-btlog)
+BTLOG_DEF := $(if $(filter 1,$(BTLOG)),-DBTLOG)
 
 # Identifies one build of the application: the loader reports it back after a flash.
 IMAGE_ID := $(shell date +%s)
@@ -27,13 +33,13 @@ IMAGE_ID := $(shell date +%s)
 CFLAGS  := -mcpu=cortex-m0 -mthumb -Os -Wall -Wextra -ffreestanding -MMD -MP \
            -fno-unwind-tables -fno-asynchronous-unwind-tables \
            -ffunction-sections -fdata-sections \
-           -Ivendor/wch -D__PACKED= -DBOARD_$(if $(filter iron,$(BOARD)),IRON,STATION)
+           -Ivendor/wch -D__PACKED= -DBOARD_$(if $(filter iron,$(BOARD)),IRON,STATION) $(BTLOG_DEF)
 
 LOADER_OBJ := $(addprefix $(BUILD)/loader/,main.o flash.o board.o usb.o startup.o)
 # ble_iron.c, sense.c, i2c.c, charge.c, ble_station.c, oled.c, fonts.c, home_station.c, ui_station.c, settings_station.c and
 # dock_station.c compile to nothing on the other board (BOARD_IRON, BOARD_STATION).
 APP_OBJ    := $(addprefix $(BUILD)/app/,main.o fault.o log.o board.o usb.o flash.o mem.o settings_station.o \
-                ble.o ble_iron.o ble_station.o adc.o sense.o i2c.o charge.o heat.o oled.o fonts.o home_station.o \
+                ble.o $(BLE_ROLE_OBJ) adc.o sense.o i2c.o charge.o heat.o oled.o fonts.o home_station.o \
                 ui_station.o dock_station.o startup.o)
 
 APP_HEX    := $(BUILD)/app/ts1c_app.hex
@@ -52,10 +58,11 @@ check_sections = $(OBJDUMP) -h $(1) | awk '/^ *[0-9]+ / { name = $$2; getline; \
 
 .DEFAULT_GOAL := help
 
-.PHONY: help loader app fonts screens flash info heat input log log-follow fault dump screen station-env clean FORCE
+.PHONY: help loader app fonts screens flash info heat input log log-follow btlog fault dump screen station-env clean FORCE
 
 help:
 	@echo "BOARD=station (default) or BOARD=iron selects the board for every target below, e.g. make loader BOARD=iron"
+	@echo "BTLOG=1 with make app or make flash builds the debug application into build/<board>-btlog/: its Bluetooth only broadcasts the log, no link (make btlog)"
 	@echo "make loader   build $(INSTALL_HEX): loader and app for the one-time install through the Miniware USB disk"
 	@echo "make app      build $(APP_HEX)"
 	@echo "make fonts    regenerate fw/app/fonts.c and fonts.h from vendor/fonts/ (needs Pillow) and fw/app/dial_ring.h"
@@ -66,6 +73,7 @@ help:
 	@echo "make input    station only: KEY=enc+N or enc-N (N encoder steps), a or b (a short press) feeds the user interface; dock-out, dock-in, dock-auto forces the dock sensor"
 	@echo "make log      print the application log kept in the board RAM"
 	@echo "make log-follow  follow the application log over USB (Ctrl-C to stop)"
+	@echo "make btlog    follow the log a BTLOG=1 build broadcasts, with the Bluetooth adapter of $(STATION_HOST) (Ctrl-C to stop)"
 	@echo "make fault    print the recorded fault of the application, if any"
 	@echo "make screen   station only: read the display framebuffer (oled_fb, found in the last built ELF) over USB into $(BUILD)/screen.png"
 	@echo "make dump     read the station flash over USB (BOARD=station only) into vendor/miniware/dump/"
@@ -185,6 +193,11 @@ log: station-env
 log-follow: station-env
 	rsync -aR -e '$(SSH)' tools/ts1c.py $(STATION_HOST):$(REMOTE_DIR)/
 	$(SSH) -tt $(STATION_HOST) 'cd $(REMOTE_DIR) && .venv/bin/python tools/ts1c.py --board $(BOARD) log -f'
+
+# The host's python3: tools/btlog.py needs no packages, only root for the raw HCI socket.
+btlog:
+	rsync -aR -e '$(SSH)' tools/btlog.py $(STATION_HOST):$(REMOTE_DIR)/
+	$(SSH) -tt $(STATION_HOST) 'cd $(REMOTE_DIR) && python3 tools/btlog.py --board $(BOARD)'
 
 fault: station-env
 	rsync -aR -e '$(SSH)' tools/ts1c.py $(STATION_HOST):$(REMOTE_DIR)/

@@ -3,10 +3,14 @@
 #ifndef LOG_H
 #define LOG_H
 
+#include <stdbool.h>
 #include <stddef.h>
 
 /* Keep the old contents when the ring is valid (they survive every reset but power-on), else empty it. */
 void log_init(void);
+
+/* log_init emptied the ring: its RAM had been lost, the chip was powered up rather than reset. */
+extern bool log_new;
 
 void log_write(const char *s, size_t n);
 

@@ -3,7 +3,8 @@
  * the other core vectors at it, image.ld defaults every IRQ vector the image does not handle to it;
  * this definition replaces it, so HardFault, NMI and every IRQ the application does not handle end up
  * here: the exception state goes to noinit.fault and the chip resets into the
- * loader, where tools/ts1c.py fault reads it.
+ * loader, where tools/ts1c.py fault reads it. The BTLOG=1 build restarts the application instead: with no USB to
+ * read the loader, its Bluetooth sends the ring with the fault: line again.
  */
 
 #include <stdint.h>
@@ -37,7 +38,11 @@ void fault_record_and_reset(const uint32_t *frame)
     fault->magic = FAULT_MAGIC;
 
     log_printf("fault: exc %lu pc 0x%08lx lr 0x%08lx\n", fault->ipsr, fault->pc, fault->lr);
+#if defined(BTLOG)
+    board_reset(false);             /* no USB to read it from the loader: the app starts again and broadcasts the ring */
+#else
     board_reset(true);
+#endif
 }
 
 /*

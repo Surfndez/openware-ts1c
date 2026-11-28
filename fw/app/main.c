@@ -10,7 +10,8 @@
  * time) is in the vector table, see startup.S.
  *
  * Bluetooth (ble.c): the iron serves the IronOS GATT services, the station finds the iron and reads
- * them; the station shows what it reads on its display (ui_station.c). Everything is polled from the main loop but the BLE link layer interrupt and, on the iron in the
+ * them; the station shows what it reads on its display (ui_station.c); the debug build (make BTLOG=1) only
+ * broadcasts the log instead (ble_log.c). Everything is polled from the main loop but the BLE link layer interrupt and, on the iron in the
  * reg mode of heat.c, the TMR1 interrupt that ends each heater pulse and, on the station, the GPIO interrupt of
  * the dock's over-current signal PA9 (dock_station.c) and the TMR2 interrupt that decodes the encoder at 1 kHz
  * (ui_station.c).
