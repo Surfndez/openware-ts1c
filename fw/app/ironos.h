@@ -25,6 +25,8 @@
 #define IRONOS_BULK_DEVICE_ID       0x9eae1004u     /* read: u64 LE, the MAC in IronOS */
 #define IRONOS_BULK_TELEMETRY       0x9eae1100u     /* read: TS1C_TEL_COUNT x 4 bytes LE, TS1C only (enum ts1c_tel) */
 #define IRONOS_BULK_SETTINGS        0x9eae1101u     /* read, write: TS1C_SET_COUNT x u16 LE, TS1C only (enum ts1c_set) */
+/* read, write: u16 LE, TS1C only: 1 while the station's dock sensor sees the iron in the dock, 0 while not */
+#define IRONOS_BULK_DOCK            0x9eae1102u
 #define IRONOS_SETTINGS_SERVICE     0xf6d80000u
 /* Settings are f6d7NNNN with NNNN the IronOS setting index; each is read, write, write without response: u16 LE. */
 #define IRONOS_SET_TEMPERATURE      0xf6d70000u     /* 0 SolderingTemp: deg C */

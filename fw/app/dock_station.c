@@ -9,6 +9,9 @@
  * The over-current signal is PA9, which goes high when the reference is exceeded; it is also high while the
  * reference is 0, so its rising-edge interrupt is armed only while the power is on. The interrupt cuts PB9 and
  * the next tick starts the 2.5 s wait again from 500 ms, so that the power returns 2 s later.
+ *
+ * The sensor can be forced (dock_station_force(), REQ_INPUT INPUT_DOCK): in or out of the dock whatever the pins read,
+ * a lift emulator; everything here and dock_station_iron_in() follow the forced value as they follow the sensor.
  */
 
 #if defined(BOARD_STATION)
@@ -41,6 +44,7 @@
 #define AIN_WINDOW_MIN_MV   1500        /* no iron on AIN0 between these */
 #define AIN_WINDOW_MAX_MV   2200
 
+static uint8_t forced = INPUT_DOCK_AUTO;    /* INPUT_DOCK_OUT, _IN or _AUTO */
 static bool in_dock;
 static bool powered;
 static uint32_t dock_ms;                /* time in the dock */
@@ -50,6 +54,9 @@ static bool iron_in_dock(void)
 {
     struct adc_value v;
 
+    if (forced != INPUT_DOCK_AUTO) {
+        return forced == INPUT_DOCK_IN;
+    }
     if (!(R32_PA_PIN & PIN_DOCK_SENSE)) {
         return true;
     }
@@ -138,6 +145,12 @@ void dock_station_tick(void)
         R32_PB_OUT |= PIN_DOCK_POWER;
         log_printf("dock: power on\n");
     }
+}
+
+void dock_station_force(uint8_t mode)
+{
+    forced = mode;
+    log_printf("dock: sensor %s\n", mode == INPUT_DOCK_IN ? "forced in" : mode == INPUT_DOCK_OUT ? "forced out" : "real");
 }
 
 bool dock_station_iron_in(void)

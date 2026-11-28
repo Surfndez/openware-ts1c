@@ -98,7 +98,7 @@ Needs `arm-none-eabi-gcc` (`/opt/homebrew/bin`) and Python 3.
   128×64, lit pixels white.
 
 On the host `tools/ts1c.py` also does `read ADDR LEN [-o FILE]`, `reset [--loader]`,
-`screen ADDR OUT.png`, on the station `input enc+N|enc-N|a|b` (`make input KEY=...`: the encoder's steps or a
+`screen ADDR OUT.png`, on the station `input enc+N|enc-N|a|b|dock-out|dock-in|dock-auto` (`make input KEY=...`: the encoder's steps or a
 short press of A or B, as if on the board) and, on the iron,
 `heat off|rtip|otg|pulse` and `heat reg TEMP` (heating steps 1 to 3 below).
 
@@ -140,7 +140,9 @@ PineSAM and PineTool clients use, so that a phone can stand in for the station l
   working setpoints, last pulse, duty, estimated power, tip resistance, whether it sleeps, the build id; the layout
   with units is `enum ts1c_tel` in `fw/app/ironos.h`; the TS1C settings `9eae1101-9d0d-48c5-aa55-33e27f9bc533`,
   ours, read and write, four u16 (`enum ts1c_set`: the dock preheat and the sleep setpoints in °C, the sleep and the
-  shutdown time in s), written whole;
+  shutdown time in s), written whole; and the TS1C dock word `9eae1102-9d0d-48c5-aa55-33e27f9bc533`, ours, read and
+  write, one u16 (1 while the station's dock sensor sees the iron in the dock), written by the station at every link and
+  every change and forgotten at the disconnect;
   Build `v0.0.<image id>`,
   dotted numbers like IronOS's `v2.24`, since PineSAM parses them; DeviceID) and the Settings service
   `f6d80000-5a10-4eba-aa55-33e27f9bc533` (SetTemperature drives heating, see below; SleepTemp
@@ -169,7 +171,8 @@ PineSAM and PineTool clients use, so that a phone can stand in for the station l
 - The station powers the dock contacts while the iron sits in it (`fw/app/dock_station.c`, as the stock does): the iron is in
   the dock when PA2 reads 0 or AIN0 is outside 1.5-2.2 V; the current-limit reference (PWM9 on PB3, 104/128, the stock's value for a 3 A PDO) goes
   on at once, PB9 powers the contacts after 2.5 s, and both go off the moment the iron leaves. A rise on PA9 (over-current)
-  cuts the power, which returns 2 s later.
+  cuts the power, which returns 2 s later. The sensor can be forced for a lift emulator: `make input KEY=dock-out`,
+  `dock-in` or `dock-auto` (the real one); the dock power, the word sent to the iron and the heat-on at a lift follow it.
 - `make log` and `make log BOARD=iron` show both ends: `ble: found ...`, `ble: DeviceID ...`,
   `ble: BulkData ...`, `ble: telemetry ...` on the station, `ble: advertising as ...`, `ble: connected to ...` on the iron.
 - The iron measures without heating (`fw/app/sense.c`, software I2C in `fw/app/i2c.c`), each
@@ -223,21 +226,27 @@ PineSAM and PineTool clients use, so that a phone can stand in for the station l
   the next reset. `heat: reg ...` logs the source, setpoint, tip, pulse, duty and the SC8815 once a second.
   `reg` has two power sources and starts on the first: the supercap through the reverse mode (`src cap`,
   the setpoint TEMP) and the USB input while it charges (`src usb`, pulses of ~4.8 W out of the USB node,
-  the setpoint at most 150 °C). It goes to USB when the charge could start (a source on CC or the dock, the supercap
-  NTC in range, not hot or failed) and for 30 s no pulse was 100 ms or longer and the tip was never more than 5 °C below the setpoint (`heat: reg idle from usb`); it goes
-  back to the supercap when the tip reads 10 °C below the idle setpoint (taken in hand), the charge
-  stops, or a different TEMP arrives (`heat: reg work from cap ... why ...`). A switch takes 1-2 s with
+  the setpoint at most 150 °C). One place decides which: USB is wanted while the iron is docked, or after 30 s without
+  work while the charge could start (a source on CC or the dock, the supercap NTC in range, not hot or failed);
+  otherwise the supercap. Work is a pulse of at least half the longest or a tip more than 5 °C below the setpoint on
+  the supercap, the tip 10 °C below the idle setpoint on USB (taken in hand), the iron lifted out of the dock, a
+  different or the same TEMP, a setting written, and `reg` starting; it restarts the 30 s and brings `reg` back to the
+  supercap on the next tick (`heat: reg work from cap ... why ...`). "Docked" is the station's word over Bluetooth
+  while the link lasts, else the contacts at 4 V or more; the station pausing the dock power (2.5 s after docking, 2 s
+  after an over-current) does not change the word, so the iron stays docked through it, and the dock word "in" is
+  not activity. A switch takes 1-2 s with
   no pulse (one running when the switch to the supercap begins is cut); if the charge has not started 5 s after the reverse mode stopped, it goes back to the
   supercap, and if the reverse mode has no reading 5 s after it was asked for, `reg` stops. The
-  supercap, node and no-rise stops apply on the supercap only. In the dock there is no reverse mode (a request for
-  it waits until the dock goes, while the charge runs from the dock, and for 1 s after the dock switch was let go):
+  supercap, node and no-rise stops apply on the supercap only. In the dock there is no reverse mode (`charge.c` holds
+  the ban: a request for it waits while the iron is docked, the contacts read 4 V or more, the charge runs from the dock,
+  and for 1 s after the dock switch was let go, and a running reverse mode is stopped when the first two become true):
   `reg` starts on the input that charges (USB-C or the dock) a second after it is asked for, and goes there at
   once from the supercap (`why dock present`), holding at most 150 °C; on the bench it held 148.8-150.3 °C from the
-  dock. A cooling tip or a new TEMP does not take it to the supercap there (TEMP changes in place); the input going
+  dock (before the dock word). A new TEMP changes in place there; the input going
   off, or the dock coming back while switching to the supercap, takes it back to the input; it stops
-  (`heat: reg stop ...: dock present, ...`) when the input cannot start or has not started 5 s after the switch.
+  (`heat: reg stop ...: dock present, its input did not start`) when the input has not started 5 s after the switch.
   Lifted out of the dock, `reg` goes to the supercap at TEMP (`why out of the dock`), also while USB-C still charges.
-  `otg` stops when the iron comes into a powered dock (`heat: otg off at ..., dock present`).
+  `otg` is stopped by `charge.c` when the iron comes into the dock (its request waits for the iron to leave).
   `off` stops TMR0, TMR1, the reverse mode (PSTOP = 1) and the current source (PB0 = 0) in the USB
   request handler itself.
   Over Bluetooth (PineTool, PineSAM) SetTemperature 1..400 starts `reg` at that setpoint or changes it

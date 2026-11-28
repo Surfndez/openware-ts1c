@@ -5,7 +5,9 @@
  *   - Bulk: BulkData (56 bytes, long reads by offset; the measured values of sense.c, the heat state of heat.c
  *     in IronOS units), Build, DeviceID, and the TS1C's own read-only Telemetry (TS1C_TEL_COUNT words, long
  *     reads by offset: every voltage, current, temperature, the charge and heat state; see ironos.h);
- *     and the TS1C's own Settings characteristic (TS1C_SET_COUNT u16, whole writes only; see ironos.h);
+ *     the TS1C's own Settings characteristic (TS1C_SET_COUNT u16, whole writes only; see ironos.h); and its Dock
+ *     characteristic (u16, 0 or 1: the station's dock sensor, written by the station at every link and at every change,
+ *     handed to charge.c, forgotten at the disconnect; read: charge_docked());
  *   - Settings: SetTemperature (written: a setpoint for heat.c, 0 stops the heat, 1..400 deg C holds the tip
  *     there, anything else is refused, and a lost link stops the heat whose last command came from here;
  *     read: the reg setpoint heat.c holds now, 0 unless reg is on or pending), SleepTemp (10..400 deg C),
@@ -67,6 +69,7 @@ static const uint8_t build_uuid[ATT_UUID_SIZE] = IRONOS_BULK_UUID(IRONOS_BULK_BU
 static const uint8_t device_id_uuid[ATT_UUID_SIZE] = IRONOS_BULK_UUID(IRONOS_BULK_DEVICE_ID);
 static const uint8_t telemetry_uuid[ATT_UUID_SIZE] = IRONOS_BULK_UUID(IRONOS_BULK_TELEMETRY);
 static const uint8_t settings_uuid[ATT_UUID_SIZE] = IRONOS_BULK_UUID(IRONOS_BULK_SETTINGS);
+static const uint8_t dock_uuid[ATT_UUID_SIZE] = IRONOS_BULK_UUID(IRONOS_BULK_DOCK);
 static const uint8_t settings_service_uuid[ATT_UUID_SIZE] = IRONOS_SETTINGS_UUID(IRONOS_SETTINGS_SERVICE);
 static const uint8_t set_temperature_uuid[ATT_UUID_SIZE] = IRONOS_SETTINGS_UUID(IRONOS_SET_TEMPERATURE);
 static const uint8_t sleep_temp_uuid[ATT_UUID_SIZE] = IRONOS_SETTINGS_UUID(IRONOS_SET_SLEEP_TEMP);
@@ -92,6 +95,7 @@ static uint8_t sleep_temp[2];               /* u16 LE, filled from heat_setting(
 static uint8_t sleep_time[2];
 static uint8_t shutdown_time[2];
 static uint8_t settings[TS1C_SET_SIZE];     /* enum ts1c_set, u16 LE each, filled on every read */
+static uint8_t dock[2];                     /* u16 LE, filled from charge_docked() on every read */
 static uint8_t save[2];                     /* reads as 0 */
 
 static gattAttribute_t bulk_attrs[] = {
@@ -106,6 +110,8 @@ static gattAttribute_t bulk_attrs[] = {
     { { ATT_UUID_SIZE, telemetry_uuid }, GATT_PERMIT_READ, 0, telemetry },
     { { ATT_BT_UUID_SIZE, characterUUID }, GATT_PERMIT_READ, 0, &props_read_write },
     { { ATT_UUID_SIZE, settings_uuid }, GATT_PERMIT_READ | GATT_PERMIT_WRITE, 0, settings },
+    { { ATT_BT_UUID_SIZE, characterUUID }, GATT_PERMIT_READ, 0, &props_read_write },
+    { { ATT_UUID_SIZE, dock_uuid }, GATT_PERMIT_READ | GATT_PERMIT_WRITE, 0, dock },
 };
 
 static gattAttribute_t settings_attrs[] = {
@@ -294,6 +300,9 @@ static uint8_t read_attr(uint16_t conn_handle, gattAttribute_t *attr, uint8_t *v
             put_u16(&settings[i * 2u], heat_setting((enum ts1c_set)i));
         }
         size = sizeof(settings);
+    } else if (src == dock) {
+        put_u16(dock, charge_docked() ? 1u : 0u);
+        size = sizeof(dock);
     } else if (src == save) {
         size = sizeof(save);
     } else {
@@ -319,7 +328,7 @@ static uint8_t write_attr(uint16_t conn_handle, gattAttribute_t *attr, uint8_t *
     (void)conn_handle;
     (void)method;
     if (dst != set_temperature && dst != sleep_temp && dst != sleep_time && dst != shutdown_time && dst != settings
-        && dst != save) {
+        && dst != dock && dst != save) {
         return ATT_ERR_ATTR_NOT_FOUND;
     }
     if (offset != 0) {
@@ -370,6 +379,13 @@ static uint8_t write_attr(uint16_t conn_handle, gattAttribute_t *attr, uint8_t *
         log_printf("ble: settings preheat %u sleep %u, sleep after %us, off after %us\n", (unsigned)pre,
                    (unsigned)sleep_c, (unsigned)get_u16(&value[TS1C_SET_SLEEP_S * 2u]),
                    (unsigned)get_u16(&value[TS1C_SET_OFF_S * 2u]));
+    } else if (dst == dock) {
+        if (v > 1u) {
+            log_printf("ble: dock %u refused\n", (unsigned)v);
+            return ATT_ERR_INVALID_VALUE;
+        }
+        charge_dock_word_set(v != 0);
+        log_printf("ble: dock %u\n", (unsigned)v);
     } else {
         log_printf("ble: save %u, nothing to store\n", (unsigned)v);
     }
@@ -393,6 +409,7 @@ static void state_changed(gapRole_States_t state, gapRoleEvent_t *event)
         if (event->gap.opcode == GAP_LINK_TERMINATED_EVENT) {
             log_printf("ble: disconnected, reason 0x%02x\n", (unsigned)event->linkTerminate.reason);
             linked = false;
+            charge_dock_word_clear();
             heat_ble_link_lost();
             advertise();
         }

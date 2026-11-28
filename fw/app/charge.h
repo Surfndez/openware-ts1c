@@ -10,7 +10,8 @@
  * contacts read the station's own voltage. When a source appears on USB-C or goes the charge moves to the other
  * input in the same tick. Charging writes
  * CTRL0 0x14, without EN_OTG; the converter runs the other way (EN_OTG, 12 V out of VBUS) only when heat.c asks for it with
- * charge_otg(), out of the dock, with the input switch PB4 and the dock switch off, and not within 1 s after the dock
+ * charge_otg(), out of the dock (charge_docked() false and the contacts below 4 V; a running reverse mode is stopped when
+ * either becomes true), with the input switch PB4 and the dock switch off, and not within 1 s after the dock
  * switch was let go. While the input runs the heater node is the input itself
  * (~4.4-4.9 V), which heat.c's reg mode uses to hold a low setpoint (charge_input_on()); the two directions exclude
  * each other and a change takes 1-2 s. The heater pins are not touched here. The state, VINREG and the
@@ -39,7 +40,8 @@ void charge_tick(uint32_t ticks);
 
 /*
  * Reverse mode (heat.c): true asks for the SC8815 as a 12 V source on VBUS with PB4 = 0 and the dock switch off, taken
- * up on the next charge_tick() with the dock not present, no charge running from the dock and 1 s gone since the dock
+ * up on the next charge_tick() with the iron not docked (charge_docked() false and the contacts below 4 V; a running
+ * reverse mode is stopped in the tick either turns true), no charge running from the dock and 1 s gone since the dock
  * switch was let go (until then the request waits); false stops the converter
  * (PSTOP = 1) at once if it runs in that mode, or drops a request still waiting, and
  * charging starts again by itself once the node is down below 5 V, unless it was hot or fail before
@@ -64,8 +66,17 @@ bool charge_input_on(void);
  */
 bool charge_input_can_start(void);
 
-/* True if the last reading of the dock contacts (sense.c, once a second) was 4 V or more: the iron sits in the dock. */
-bool charge_dock_present(void);
+/*
+ * The one answer to "is the iron in the dock": the station's word (charge_dock_word_set()) while one has arrived during
+ * the current Bluetooth link, else the last reading of the dock contacts (sense.c, once a second), 4 V or more. The word
+ * does not drop when the station pauses the dock power; the contacts do. Every decision of heat.c rests on this; the
+ * contacts' voltage alone stays in charge.c for "the dock can charge" and as the second ban on the reverse mode.
+ */
+bool charge_docked(void);
+
+/* The station's dock sensor, written over Bluetooth (ble_iron.c); the word is forgotten by charge_dock_word_clear() at the link's end. */
+void charge_dock_word_set(bool in);
+void charge_dock_word_clear(void);
 
 /* The state for the sense log line: "off", "on", "eoc", "hot", "fail" or "otg". */
 const char *charge_state(void);

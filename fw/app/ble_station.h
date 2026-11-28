@@ -42,6 +42,13 @@ bool ble_station_set_temperature(uint16_t c);
  */
 bool ble_station_send_settings(void);
 
+/*
+ * Writes the station's dock sensor (dock_station_iron_in(), as it is when the write starts) to the iron's TS1C dock
+ * characteristic; also done by itself at every link, before the settings. false if the link is not up or the iron has no
+ * such characteristic; otherwise queued like the settings (one waiting dock write at most).
+ */
+bool ble_station_send_dock(void);
+
 #endif
 
 #endif

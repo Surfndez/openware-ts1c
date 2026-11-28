@@ -9,7 +9,8 @@
   ts1c.py screen ADDR OUT.png        station app: read the 1024-byte display framebuffer at ADDR (oled_fb) into a 128x64 PNG
   ts1c.py heat {off,rtip,otg,pulse}  iron app: heating off, tip resistance, SC8815 reverse 12 V, one 100 ms heater pulse (in otg only)
   ts1c.py heat reg TEMP              iron app: hold the tip at TEMP deg C (1..400) from the reverse 12 V; heat off stops it
-  ts1c.py input KEY                  station app: feed the user interface a control, KEY enc+N or enc-N (N encoder steps), a or b (a short press)
+  ts1c.py input KEY                  station app: feed the user interface a control, KEY enc+N or enc-N (N encoder steps), a or b (a short press);
+                                     dock-out, dock-in or dock-auto forces the dock sensor out, in, or back to the real one
   ts1c.py flash FILE.hex             flash the application, restart it, check it runs
   ts1c.py log [-f]                   print the application log; -f keeps following it
   ts1c.py fault [--clear]            print the recorded fault; --clear forgets it
@@ -46,6 +47,8 @@ HEAT_REG_MAX = 400
 REQ_INPUT = 0x08
 INPUT_KEYS = {"a": 1, "b": 2}
 INPUT_ENC = 0
+INPUT_DOCK = 3
+INPUT_DOCK_KEYS = {"dock-out": 0, "dock-in": 1, "dock-auto": 2}
 BMREQ_VENDOR_IN = 0xC0
 BMREQ_VENDOR_OUT = 0x40
 CHUNK = 64
@@ -356,10 +359,12 @@ def cmd_input(args):
             pass
         if steps is None or args.key[3:4] not in ("+", "-") or not -32768 <= steps <= 32767:
             sys.exit("input enc needs a signed step count: enc+N or enc-N")
-    elif args.key not in INPUT_KEYS:
-        sys.exit("input KEY is enc+N, enc-N, a or b")
+    elif args.key not in INPUT_KEYS and args.key not in INPUT_DOCK_KEYS:
+        sys.exit("input KEY is enc+N, enc-N, a, b, dock-out, dock-in or dock-auto")
     dev = require_device()
-    if steps is None:
+    if args.key in INPUT_DOCK_KEYS:
+        dev.ctrl_transfer(BMREQ_VENDOR_OUT, REQ_INPUT, INPUT_DOCK, INPUT_DOCK_KEYS[args.key], None)
+    elif steps is None:
         dev.ctrl_transfer(BMREQ_VENDOR_OUT, REQ_INPUT, INPUT_KEYS[args.key], 0, None)
     else:
         dev.ctrl_transfer(BMREQ_VENDOR_OUT, REQ_INPUT, INPUT_ENC, steps & 0xFFFF, None)
@@ -482,7 +487,7 @@ def main():
     heat.add_argument("temp", nargs="?", type=int, help="setpoint in deg C, for reg only")
     heat.set_defaults(func=cmd_heat)
     inp = sub.add_parser("input")
-    inp.add_argument("key", help="enc+N, enc-N, a or b")
+    inp.add_argument("key", help="enc+N, enc-N, a, b, dock-out, dock-in or dock-auto")
     inp.set_defaults(func=cmd_input)
     flash = sub.add_parser("flash")
     flash.add_argument("file")

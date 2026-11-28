@@ -21,10 +21,11 @@
  *     (no edges) and PB8 an output at 1, as the stock holds it out of the dock.
  *   - hot: stopped by the NTC; back to off below 40 deg C, the pair ntc2_OvertempCheck 0xCF34 meant
  *     (docs/iron.md 1.5).
- *   - otg: asked for by charge_otg(true), from any state; the request waits while the dock is present (no reverse mode
- *     in the dock: the stock heats there only above 18 V, and through an open dock switch 12 V would reach the station),
- *     while the charge runs from the dock (it stops by itself once the dock goes), and for DOCK_OFF_TICKS after the
- *     dock switch was let go (it closes slowly).
+ *   - otg: asked for by charge_otg(true), from any state; the request waits while the iron is docked (charge_docked())
+ *     or its contacts read DOCK_MIN_MV or more (no reverse mode in the dock: the stock heats there only above 18 V, and
+ *     through an open dock switch 12 V would reach the station), while the charge runs from the dock (it stops by
+ *     itself once the dock goes), and for DOCK_OFF_TICKS after the dock switch was let go (it closes slowly). A
+ *     running reverse mode is stopped here the tick either of the two becomes true, and its request stays waiting.
  *     The charge stopped as above, the PB4 pin must read 0 and the TMR3 output on PA2 must be off, then with PSTOP = 1
  *     otg_table is written and read back, PSTOP = 0: 12 V out of VBUS, the stock's
  *     limits (5 A out of the node, 10 A out of the supercapacitor). Nothing else is checked while it runs. charge_otg(false) sets PSTOP = 1, then CTRL0 is
@@ -153,6 +154,8 @@ static bool draining;               /* after otg: no charge until the node has c
 static uint32_t otg_stop_ticks;
 static uint32_t tick_now;           /* the tick of the running charge_tick() */
 static uint32_t dock_off_ticks;     /* the tick stop() let the dock switch go; 0 at the reset */
+static bool dock_word_valid;        /* the station's word arrived during the current link ... */
+static bool dock_word;              /* ... and says: in the dock */
 static uint8_t ibus_lim, vinreg, status, status_before, status_after;    /* the last two: around the setup, PSTOP = 1 */
 static uint8_t regs[SC_BLOCK];      /* the last read-back of 0x00..0x0C, also for ts1c.py read */
 
@@ -170,6 +173,7 @@ static uint8_t ibus_set(uint32_t ma)
     return (uint8_t)(ma * 128u / 3000u - 1u);
 }
 
+/* The contacts read the dock's voltage; only "the dock can charge" and the second ban on 12 V rest on this alone. */
 static bool dock_present(const struct sense *s)
 {
     return s->dock_mv >= DOCK_MIN_MV;
@@ -411,10 +415,14 @@ void charge_tick(uint32_t ticks)
 {
     const struct sense *s = sense_values();
     uint32_t s_now = ticks / 10u;
-    bool otg_may = !dock_present(s) && !(state == ON && input == IN_DOCK) && ticks - dock_off_ticks >= DOCK_OFF_TICKS;
+    bool no_otg = charge_docked() || dock_present(s);   /* the ban on 12 V */
+    bool otg_may = !no_otg && !(state == ON && input == IN_DOCK) && ticks - dock_off_ticks >= DOCK_OFF_TICKS;
 
     tick_now = ticks;
-    if (otg_req == OTG_STOP || (otg_req == OTG_START && otg_may)) {
+    if (state == OTG && no_otg && otg_req != OTG_STOP) {
+        otg_stop(s, ticks);
+        otg_req = OTG_START;            /* heat.c's request waits for the dock to go, or it drops it */
+    } else if (otg_req == OTG_STOP || (otg_req == OTG_START && otg_may)) {
         enum otg_request req = otg_req;
 
         otg_req = OTG_NONE;
@@ -529,9 +537,20 @@ bool charge_input_can_start(void)
     return back == OFF && (s->bc_lvl != 0 || dock_present(s)) && ntc_ok(s);
 }
 
-bool charge_dock_present(void)
+void charge_dock_word_set(bool in)
 {
-    return dock_present(sense_values());
+    dock_word_valid = true;
+    dock_word = in;
+}
+
+void charge_dock_word_clear(void)
+{
+    dock_word_valid = false;
+}
+
+bool charge_docked(void)
+{
+    return dock_word_valid ? dock_word : dock_present(sense_values());
 }
 
 uint8_t charge_state_code(void)

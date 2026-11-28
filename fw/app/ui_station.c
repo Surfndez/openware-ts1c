@@ -623,6 +623,9 @@ void ui_station_poll(void)
 
     encoder_poll(now);
     keys_poll(now);
+    if (dock_station_iron_in() != iron_docked) {
+        ble_station_send_dock();                    /* the iron decides where to heat from by this word */
+    }
     if (iron_docked && !dock_station_iron_in() && link->linked && !heat_on(link)) {
         heat_write(station_settings.work_c);        /* taken out of the dock: soldering starts, the heat comes on */
     }
@@ -656,10 +659,13 @@ bool ui_station_usb_out(const struct usb_setup *req, const uint8_t *data, uint16
     uint32_t now = TMOS_GetSystemClock();
 
     (void)data;
-    if (req->bRequest != REQ_INPUT || len != 0 || req->wValue > INPUT_B) {
+    if (req->bRequest != REQ_INPUT || len != 0 || req->wValue > INPUT_DOCK
+        || (req->wValue == INPUT_DOCK && req->wIndex > INPUT_DOCK_AUTO)) {
         return false;
     }
-    if (req->wValue == INPUT_ENC) {
+    if (req->wValue == INPUT_DOCK) {
+        dock_station_force((uint8_t)req->wIndex);
+    } else if (req->wValue == INPUT_ENC) {
         int steps = (int16_t)req->wIndex;
 
         for (; steps > 0; steps--) {

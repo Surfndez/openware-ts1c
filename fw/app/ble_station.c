@@ -1,11 +1,13 @@
 /*
  * The station as an IronOS central (role of Central/APP/central.c of the WCH SDK, reworked): it scans
  * for a device whose advertising carries the IronOS Bulk service UUID, connects, finds the Bulk
- * service, reads DeviceID by UUID, finds the SetTemperature and TS1C settings characteristics, then reads BulkData and
+ * service, reads DeviceID by UUID, finds the SetTemperature, TS1C settings and TS1C dock characteristics, then reads BulkData and
  * the TS1C telemetry characteristic, each a long read by offset at the default MTU of 23, once per link, and logs them,
  * then keeps the link and reads the telemetry again, 1 s after each read ends, without a log line, for the user
  * interface (ble_station.h). SetTemperature and the settings (settings_station.h) are written on the user interface's
- * request, between the reads, and the settings at every link. After a disconnect it scans again. No pairing.
+ * request, between the reads, and the settings at every link. The dock sensor (dock_station_iron_in()) is written to the
+ * iron's dock characteristic before the settings at every link and, on the user interface's request, at every change.
+ * After a disconnect it scans again. No pairing.
  */
 
 #if defined(BOARD_STATION)
@@ -16,6 +18,7 @@
 
 #include "ble.h"
 #include "ble_station.h"
+#include "dock_station.h"
 #include "ironos.h"
 #include "settings_station.h"
 #include "../common/log.h"
@@ -40,6 +43,8 @@ enum step {
     STEP_SETTINGS_HANDLE,   /* finding the TS1C settings characteristic by UUID */
     STEP_WRITE,             /* writing SetTemperature */
     STEP_WRITE_SETTINGS,    /* writing the TS1C settings */
+    STEP_DOCK_HANDLE,       /* finding the TS1C dock characteristic by UUID */
+    STEP_WRITE_DOCK,        /* writing the dock sensor */
     STEP_READ_HANDLE,       /* reading the current long_reads[] characteristic by UUID, for its handle */
     STEP_READ_DATA,         /* long read of it */
 };
@@ -62,6 +67,9 @@ static uint16_t read_handle;                /* its handle, 0 = not found */
 static uint16_t tel_handle;                 /* the telemetry's, found by the first pass of the link, 0 = not yet */
 static uint16_t set_handle;                 /* SetTemperature's, found by the first pass of the link, 0 = none */
 static uint16_t settings_handle;            /* the TS1C settings characteristic's, likewise */
+static uint16_t dock_handle;                /* the TS1C dock characteristic's, likewise */
+static bool dock_pending;                   /* the dock sensor waits for the GATT procedures to be idle; it is read when the write starts */
+static uint8_t dock_written;                /* the one being written */
 static bool settings_pending;               /* the settings wait for the GATT procedures to be idle; they are read when the write starts */
 static bool write_pending;                  /* a SetTemperature value waits for the GATT procedures to be idle */
 static uint16_t write_value;                /* the value waiting */
@@ -76,6 +84,7 @@ static const uint8_t device_id_uuid[ATT_UUID_SIZE] = IRONOS_BULK_UUID(IRONOS_BUL
 static const uint8_t telemetry_uuid[ATT_UUID_SIZE] = IRONOS_BULK_UUID(IRONOS_BULK_TELEMETRY);
 static const uint8_t set_temperature_uuid[ATT_UUID_SIZE] = IRONOS_SETTINGS_UUID(IRONOS_SET_TEMPERATURE);
 static const uint8_t settings_uuid[ATT_UUID_SIZE] = IRONOS_BULK_UUID(IRONOS_BULK_SETTINGS);
+static const uint8_t dock_uuid[ATT_UUID_SIZE] = IRONOS_BULK_UUID(IRONOS_BULK_DOCK);
 
 static uint32_t get_u32(const uint8_t *p)
 {
@@ -88,7 +97,7 @@ static void gatt_idle(void)
     step = STEP_IDLE;
     if (link_state.linked) {
         tmos_start_task(station_task, TEL_READ_EVT, TEL_PERIOD);
-        if (write_pending || settings_pending) {
+        if (write_pending || settings_pending || dock_pending) {
             tmos_set_event(station_task, WRITE_EVT);
         }
     }
@@ -280,13 +289,24 @@ static void settings_words(uint8_t out[TS1C_SET_SIZE])
     }
 }
 
-/* Sends a waiting write, the settings first, if the link is up and idle; otherwise, or if it cannot start, it stays waiting. */
+/*
+ * Sends a waiting write, the dock sensor first (the iron decides "docked" by it), then the settings, then
+ * SetTemperature, if the link is up and idle; otherwise, or if it cannot start, it stays waiting.
+ */
 static void write_start(void)
 {
     if (conn_handle == GAP_CONNHANDLE_INIT || step != STEP_IDLE) {
         return;
     }
-    if (settings_pending) {
+    if (dock_pending) {
+        uint8_t value[2] = { dock_station_iron_in() ? 1u : 0u, 0u };
+
+        if (write_request(dock_handle, value, sizeof(value))) {
+            dock_pending = false;
+            dock_written = value[0];
+            step = STEP_WRITE_DOCK;
+        }
+    } else if (settings_pending) {
         uint8_t value[TS1C_SET_SIZE];
 
         settings_words(value);
@@ -387,6 +407,22 @@ static void gatt_message(gattMsgEvent_t *msg)
             } else {
                 settings_pending = true;        /* goes out when this pass of the link ends */
             }
+            dock_handle = 0;
+            step = STEP_DOCK_HANDLE;
+            read_by_uuid(dock_uuid, service_start, service_end);
+        }
+        break;
+
+    case STEP_DOCK_HANDLE:
+        if (has_pairs) {
+            dock_handle = BUILD_UINT16(msg->msg.readByTypeRsp.pDataList[0], msg->msg.readByTypeRsp.pDataList[1]);
+        }
+        if (read_by_type_done) {
+            if (dock_handle == 0) {
+                log_printf("ble: no dock characteristic, dock state not sent\n");
+            } else {
+                dock_pending = true;            /* before the settings */
+            }
             start_read(READ_BULK);
         }
         break;
@@ -405,6 +441,15 @@ static void gatt_message(gattMsgEvent_t *msg)
     case STEP_WRITE_SETTINGS:
         if (msg->method == ATT_WRITE_RSP) {
             log_printf("ble: settings written\n");
+        }
+        if (error || msg->method == ATT_WRITE_RSP) {
+            gatt_idle();
+        }
+        break;
+
+    case STEP_WRITE_DOCK:
+        if (msg->method == ATT_WRITE_RSP) {
+            log_printf("ble: dock %u written\n", (unsigned)dock_written);
         }
         if (error || msg->method == ATT_WRITE_RSP) {
             gatt_idle();
@@ -522,8 +567,10 @@ static void central_event(gapRoleEvent_t *event)
         tel_handle = 0;
         set_handle = 0;
         settings_handle = 0;
+        dock_handle = 0;
         write_pending = false;
         settings_pending = false;
+        dock_pending = false;
         write_done = false;
         link_state.write_busy = false;
         link_state.linked = false;
@@ -617,6 +664,16 @@ bool ble_station_send_settings(void)
         return false;
     }
     settings_pending = true;
+    tmos_set_event(station_task, WRITE_EVT);
+    return true;
+}
+
+bool ble_station_send_dock(void)
+{
+    if (!link_state.linked || dock_handle == 0) {
+        return false;
+    }
+    dock_pending = true;
     tmos_set_event(station_task, WRITE_EVT);
     return true;
 }
