@@ -2,8 +2,8 @@
  * The station's dock power, after the stock's dock task (docs/station.md 4.2-4.5), for the station only.
  *
  * Every 100 ms: the iron is in the dock when PA2 reads 0 (the dock sensor) or the voltage on AIN0 (PA4, read as the
- * stock reads it, adc.c) is outside 1.5..2.2 V. When it is first seen the current-limit reference goes on (PWM9 on PB3, data 46 of 128, the stock's
- * value for 1500 mA on HW 1.80); after 2.5 s in the dock PB9 powers the contacts. When the iron leaves, the
+ * stock reads it, adc.c) is outside 1.5..2.2 V. When it is first seen the current-limit reference goes on (PWM9 on PB3, data 104 of 128, the stock's
+ * value for 3000 mA on HW 1.80); after 2.5 s in the dock PB9 powers the contacts. When the iron leaves, the
  * power and the reference go off at once (the stock drops PB9 up to 300 ms late).
  *
  * The over-current signal is PA9, which goes high when the reference is exceeded; it is also high while the
@@ -34,7 +34,7 @@
 #define TICK_MS             100u
 #define POWER_AFTER_MS      2500u       /* the power comes on once the iron has been in the dock more than this */
 #define RETRY_FROM_MS       500u        /* after an over-current: 2 s more of waiting */
-#define ILIMIT_PWM_DATA     46          /* the stock's HW 1.80 formula for 1500 mA: 36 % of 128 */
+#define ILIMIT_PWM_DATA     104         /* the stock's HW 1.80 formula for 3000 mA (a 5 V 3 A PDO): 81 % of 128 */
 #define ILIMIT_PWM_DIV      25          /* 10 kHz with 128 clocks to a cycle */
 #define ILIMIT_PWM_7BIT     0x04        /* RB_PWM_CYC_MOD: 7 bit data, RB_PWM_CYCLE_SEL 0: 128 clocks */
 #define AIN_DOCK            0u          /* AIN0 = PA4 */

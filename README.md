@@ -158,7 +158,7 @@ PineSAM and PineTool clients use, so that a phone can stand in for the station l
   A short press of A (released before 525 ms) turns the heat off (writes 0) or on (writes the target); taking the iron
   out of the dock turns the heat on with the target if it is off; B does nothing yet.
 - The station powers the dock contacts while the iron sits in it (`fw/app/dock_station.c`, as the stock does): the iron is in
-  the dock when PA2 reads 0 or AIN0 is outside 1.5-2.2 V; the current-limit reference (PWM9 on PB3, 46/128, the stock's value for a 1.5 A PDO) goes
+  the dock when PA2 reads 0 or AIN0 is outside 1.5-2.2 V; the current-limit reference (PWM9 on PB3, 104/128, the stock's value for a 3 A PDO) goes
   on at once, PB9 powers the contacts after 2.5 s, and both go off the moment the iron leaves. A rise on PA9 (over-current)
   cuts the power, which returns 2 s later.
 - `make log` and `make log BOARD=iron` show both ends: `ble: found ...`, `ble: DeviceID ...`,
