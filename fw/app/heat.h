@@ -8,7 +8,11 @@
  * supercapacitor, goes to USB after 30 s with no work while the charge could start, and back when the tip cools 10
  * deg C below the idle setpoint (in hand), the input goes, or a different setpoint arrives. A switch that has not
  * come through in 5 s goes back to the supercapacitor (the input did not start) or stops reg (the reverse mode did
- * not start). Only the source cap has the VBAT, VBUS and no-rise protections. The setpoint also comes over
+ * not start). Only the source cap has the VBAT, VBUS and no-rise protections. In the dock reg runs only from the input
+ * that charges (USB-C or the dock), at most 150 deg C: it goes there at once, the tip cooling and a new setpoint do
+ * not take it to the supercapacitor, an input going off or the dock coming back during a switch to the supercapacitor
+ * takes it back to the input, and where it would stay on the supercapacitor it stops; lifted out, it goes to the
+ * supercapacitor at the user's setpoint, also while USB-C still charges. The setpoint also comes over
  * Bluetooth (SetTemperature, ble_iron.c): it starts or changes the reg mode in place and, at 0, turns the heat
  * off; the loss of the link stops the heat whose last command came over Bluetooth. Nothing of it runs until
  * commanded; off stops the reverse mode, a pending pulse, the reg mode and the readings after a pulse at

@@ -1,12 +1,17 @@
 /*
- * The iron charges its supercapacitor from the USB-C input (charge.c), with the SC8815 set up as the
+ * The iron charges its supercapacitor from the USB-C input or the dock (charge.c), with the SC8815 set up as the
  * stock firmware sets it up for charging (sc_Init 0xEC98, sc_SetMode 0xED0C: 1S at 4.1 V, IBAT_LIM
  * 3.05 A) except CTRL1, the end of charge judged by IBUS, and VINREG at 40x, kept 0.3 V above the
  * supercapacitor within 3.72-4.48 V (charge.c). From any
  * 5 V source: the input current limit follows what the source advertises on CC (FUSB302 BC_LVL 1, 2, 3
- * -> 2, 1.5, 3 A); when that changes the charge stops and starts again with the new limit. Charging writes
+ * -> 2, 1.5, 3 A); when that changes the charge stops and starts again with the new limit. USB-C comes before the
+ * dock: the dock (its contacts at 4 V or more) is the input only while USB-C has no source, through its switch (TMR3
+ * PWM on PA2, PB8 pulled low) with PB4 off, at 1 A; otherwise the dock switch stays off (PB8 an output at 1), and the
+ * contacts read the station's own voltage. When a source appears on USB-C or goes the charge moves to the other
+ * input in the same tick. Charging writes
  * CTRL0 0x14, without EN_OTG; the converter runs the other way (EN_OTG, 12 V out of VBUS) only when heat.c asks for it with
- * charge_otg(), with the input switch PB4 off. While the input runs the heater node is the USB input itself
+ * charge_otg(), out of the dock, with the input switch PB4 and the dock switch off, and not within 1 s after the dock
+ * switch was let go. While the input runs the heater node is the input itself
  * (~4.4-4.9 V), which heat.c's reg mode uses to hold a low setpoint (charge_input_on()); the two directions exclude
  * each other and a change takes 1-2 s. The heater pins are not touched here. The state, VINREG and the
  * IBUS limit are also read out for the telemetry characteristic (ble_iron.c). The station builds none of it.
@@ -20,7 +25,10 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-/* Once, after sense_init() (which leaves PSTOP = 1): the input switch PB4 an output at 0. */
+/*
+ * Once, after sense_init() (which leaves PSTOP = 1): the input switch PB4 and the dock switch's PA2 outputs at 0, PB8
+ * an output at 1 (the dock switch off).
+ */
 void charge_init(void);
 
 /*
@@ -30,8 +38,10 @@ void charge_init(void);
 void charge_tick(uint32_t ticks);
 
 /*
- * Reverse mode (heat.c): true asks for the SC8815 as a 12 V source on VBUS with PB4 = 0, taken up on the
- * next charge_tick(); false stops the converter (PSTOP = 1) at once if it runs in that mode, and
+ * Reverse mode (heat.c): true asks for the SC8815 as a 12 V source on VBUS with PB4 = 0 and the dock switch off, taken
+ * up on the next charge_tick() with the dock not present, no charge running from the dock and 1 s gone since the dock
+ * switch was let go (until then the request waits); false stops the converter
+ * (PSTOP = 1) at once if it runs in that mode, or drops a request still waiting, and
  * charging starts again by itself once the node is down below 5 V, unless it was hot or fail before
  * (those stay). Charging itself is not stopped.
  */
@@ -41,17 +51,21 @@ void charge_otg(bool on);
 bool charge_otg_active(void);
 
 /*
- * True while the input runs: the state is on or eoc, so PB4 = 1 and the converter is set up and started. heat.c
- * (reg mode, USB source) uses it to know that the USB node is there to pulse from, and that it is gone again.
+ * True while the input runs: the state is on or eoc, so PB4 = 1 or the dock switch on and the converter is set up and
+ * started. heat.c (reg mode, USB source) uses it to know that the input node is there to pulse from, and that it is
+ * gone again.
  */
 bool charge_input_on(void);
 
 /*
- * True if the input would start once the reverse mode stops (or now, out of it): a source on CC, the supercapacitor
- * NTC above 0 and at or below 50 deg C, the state not fail and not hot (or hot but the NTC already below 40 deg C).
- * heat.c checks it before it leaves the reverse mode for the USB node.
+ * True if the input would start once the reverse mode stops (or now, out of it): the dock present or a source on CC,
+ * the supercapacitor NTC above 0 and at or below 50 deg C, the state not fail and not hot (or hot but the NTC already
+ * below 40 deg C). heat.c checks it before it leaves the reverse mode for the input node.
  */
 bool charge_input_can_start(void);
+
+/* True if the last reading of the dock contacts (sense.c, once a second) was 4 V or more: the iron sits in the dock. */
+bool charge_dock_present(void);
 
 /* The state for the sense log line: "off", "on", "eoc", "hot", "fail" or "otg". */
 const char *charge_state(void);

@@ -1,7 +1,7 @@
 /*
  * Stub application of the TS1C station or iron: on the station powers the dock while the iron sits in it
- * (dock_station.c); on the iron holds the power (PA9) and releases it after 7 s without external power on PA5 and
- * without a Bluetooth link,
+ * (dock_station.c); on the iron holds the power (PA9) and releases it after 7 s without external power on PA5 or PA12
+ * and without a Bluetooth link,
  * or, with the link, once the supercapacitor reads below 2.6 V (power_hold_poll). It feeds
  * the watchdog and answers the common vendor requests (INFO, READ, POKE, RESET)
  * over USB, so the loader tooling can be exercised and the application
@@ -15,7 +15,7 @@
  * the dock's over-current signal PA9 (dock_station.c).
  *
  * The iron also measures (sense.c), logs its values once a minute instead of "alive" and charges its
- * supercapacitor from USB-C (charge.c). A vendor request (heat.c) measures the tip resistance, runs the
+ * supercapacitor from USB-C or the dock (charge.c). A vendor request (heat.c) measures the tip resistance, runs the
  * SC8815 in reverse mode at 12 V and, in that mode, fires one 100 ms heater pulse or holds the tip at a setpoint.
  */
 
@@ -55,17 +55,17 @@ static void stack_paint(void)
 }
 
 #if defined(BOARD_IRON)
-#define EXT_POWER_MV        3500    /* autoOff_Task 0x1ABA0: PA5 below 3.5 V is no external power */
+#define EXT_POWER_MV        3500    /* autoOff_Task 0x1ABA0: PA5 and PA12 below 3.5 V are no external power */
 #define HOLD_VBAT_MIN_MV    2600    /* heat.c's reg stops here too; the supercapacitor's minimum is 2.5 V */
 #define PIN_POWER_HOLD      (1u << 9)
 
 /*
- * The iron lets go of its power hold (PA9) after POWER_OFF_MS with no external power on PA5 and, while a
- * Bluetooth link exists, the supercapacitor not read at HOLD_VBAT_MIN_MV or more by an answering SC8815.
+ * The iron lets go of its power hold (PA9) after POWER_OFF_MS with no external power on PA5 (USB-C) or PA12 (the
+ * dock) and, while a Bluetooth link exists, the supercapacitor not read at HOLD_VBAT_MIN_MV or more by an answering
+ * SC8815.
  * Heating alone does not hold it: in use the heat is commanded over Bluetooth and ends with the link, a
  * heat request over USB is for debugging. External power is the stock's criterion for the USB-C
- * input and the link is its other one (autoOff_Task 0x1ABA0; the stock also stays on with dock voltage on
- * PA12), not USB suspended that long as the loader does (power_poll): a charger with no USB host suspends
+ * input and the dock and the link is its other one (autoOff_Task 0x1ABA0), not USB suspended that long as the loader does (power_poll): a charger with no USB host suspends
  * the bus, and the iron must stay on to charge. The station holds its link all the time, so with the link
  * alone the iron goes off once the supercapacitor runs down, or 7 s after the SC8815 stops answering.
  */
@@ -75,7 +75,8 @@ static void power_hold_poll(uint32_t now_ms)
     static uint32_t since;
     const struct sense *s = sense_values();
 
-    if (s->vin_mv >= EXT_POWER_MV || (ble_iron_linked() && sense_sc_ok() && s->sc_vbat_mv >= HOLD_VBAT_MIN_MV)) {
+    if (s->vin_mv >= EXT_POWER_MV || s->dock_mv >= EXT_POWER_MV
+        || (ble_iron_linked() && sense_sc_ok() && s->sc_vbat_mv >= HOLD_VBAT_MIN_MV)) {
         low = false;
     } else if (!low) {
         low = true;

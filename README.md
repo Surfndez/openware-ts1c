@@ -44,8 +44,8 @@ application again.
 
 On the iron the loader and the application hold the power (PA9). The loader releases it after USB
 has been suspended for 7 s (no host on the bus, or the host suspended the port); the application
-after 7 s with the USB-C input on PA5 below 3.5 V and no Bluetooth link (the stock's criteria; the
-stock also stays on with dock voltage on PA12), so that a charger with no USB host keeps the iron on
+after 7 s with the USB-C input on PA5 and the dock contacts on PA12 below 3.5 V and no Bluetooth link (the stock's
+criteria), so that a charger with no USB host keeps the iron on
 while it charges, and an iron off USB keeps running (and heating) from its supercap while the station
 or a phone is connected; heating started over USB, a debugging aid, does not hold the power. With the
 link it still goes off 7 s after
@@ -178,7 +178,15 @@ PineSAM and PineTool clients use, so that a phone can stand in for the station l
   4.48 V, moved as it charges), reads every register back, then PB4 = 1
   and PSTOP = 0. It stops (PSTOP = 1, then PB4 = 0) when the source goes, its BC_LVL changes
   (started again with the new limit), the supercap NTC passes 50 °C (again below 40 °C) or reads
-  0 °C (open: no charge), or the SC8815 stops answering. Unlike the stock the end of charge is
+  0 °C (open: no charge), or the SC8815 stops answering. USB-C comes before the dock: the dock (contacts at 4 V or
+  more) is the input only while USB-C has no source on CC; then the charge runs from it at IBUS_LIM 1 A with PB4 = 0,
+  through the dock switch, which needs both pins: TMR3 on PA2 at 500 Hz, 1 %, and PB8 pulled low for 10 ms while that
+  runs (PB8 is a latch that holds the switch off while high; on the bench the PWM alone left it off). Otherwise the
+  switch is off, TMR3 cleared and PB8 an output at 1 as the stock holds it out of the dock: through an open switch
+  the node, fed from USB-C, kept the contacts at 4.20-4.46 V with the station's power off, so a lifted iron would not
+  be seen. A source appearing on CC while charging from the dock, or going while charging from USB-C in the dock,
+  moves the charge to the other input in the same tick; `charge: start ... from the dock` or `from USB-C` says
+  which. Unlike the stock the end of charge is
   judged by IBUS (CTRL1 0x45, not 0xC5): a 5 V source gives the supercap less than 1/10 of
   IBAT_LIM, and by IBAT the SC8815 reports the end at once. VINREG is lowered from the stock 4.5 V:
   the converter steps up as well as down, and at 4.5 V the bench port was held at IBUS 0.2-0.28 A,
@@ -189,7 +197,7 @@ PineSAM and PineTool clients use, so that a phone can stand in for the station l
   `make heat BOARD=iron MODE=off|rtip|otg|pulse`, `make heat BOARD=iron MODE=reg TEMP=1..400`
   (`ts1c.py --board iron heat ...`; MODE defaults to off). `rtip` measures the tip resistance once a second as the stock does: PA15 with the PB0 current
   source on and off, R = ΔV·1000/91/0.45·0.818 Ω, logged as `heat: rtip ...`. `otg` stops the charge,
-  checks that the PB4 pin reads 0 and runs the SC8815 in reverse mode as the stock: 12 V on its VBUS
+  checks that the PB4 pin reads 0 and the TMR3 output on PA2 is off, and runs the SC8815 in reverse mode as the stock: 12 V on its VBUS
   node, 4.99 A output limit and 9.96 A out of the supercap, logging
   `heat: otg ...` once a second. `pulse`, accepted only in `otg` and fired only when the node reads at
   least 10.8 V right before it, drives the heater once for 100 ms: TMR0 on PA3 at 100 kHz, 50 %, as the
@@ -206,13 +214,21 @@ PineSAM and PineTool clients use, so that a phone can stand in for the station l
   the next reset. `heat: reg ...` logs the source, setpoint, tip, pulse, duty and the SC8815 once a second.
   `reg` has two power sources and starts on the first: the supercap through the reverse mode (`src cap`,
   the setpoint TEMP) and the USB input while it charges (`src usb`, pulses of ~4.8 W out of the USB node,
-  the setpoint at most 150 °C). It goes to USB when the charge could start (a source on CC, the supercap
+  the setpoint at most 150 °C). It goes to USB when the charge could start (a source on CC or the dock, the supercap
   NTC in range, not hot or failed) and for 30 s no pulse was 100 ms or longer and the tip was never more than 5 °C below the setpoint (`heat: reg idle from usb`); it goes
   back to the supercap when the tip reads 10 °C below the idle setpoint (taken in hand), the charge
   stops, or a different TEMP arrives (`heat: reg work from cap ... why ...`). A switch takes 1-2 s with
   no pulse (one running when the switch to the supercap begins is cut); if the charge has not started 5 s after the reverse mode stopped, it goes back to the
   supercap, and if the reverse mode has no reading 5 s after it was asked for, `reg` stops. The
-  supercap, node and no-rise stops apply on the supercap only.
+  supercap, node and no-rise stops apply on the supercap only. In the dock there is no reverse mode (a request for
+  it waits until the dock goes, while the charge runs from the dock, and for 1 s after the dock switch was let go):
+  `reg` starts on the input that charges (USB-C or the dock) a second after it is asked for, and goes there at
+  once from the supercap (`why dock present`), holding at most 150 °C; on the bench it held 148.8-150.3 °C from the
+  dock. A cooling tip or a new TEMP does not take it to the supercap there (TEMP changes in place); the input going
+  off, or the dock coming back while switching to the supercap, takes it back to the input; it stops
+  (`heat: reg stop ...: dock present, ...`) when the input cannot start or has not started 5 s after the switch.
+  Lifted out of the dock, `reg` goes to the supercap at TEMP (`why out of the dock`), also while USB-C still charges.
+  `otg` stops when the iron comes into a powered dock (`heat: otg off at ..., dock present`).
   `off` stops TMR0, TMR1, the reverse mode (PSTOP = 1) and the current source (PB0 = 0) in the USB
   request handler itself.
   Over Bluetooth (PineTool, PineSAM) SetTemperature 1..400 starts `reg` at that setpoint or changes it
