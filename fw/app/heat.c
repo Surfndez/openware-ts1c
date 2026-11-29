@@ -15,8 +15,9 @@
  *     voltages and currents are read before, during and after it; the main loop waits for the pulse and
  *     the 50 ms after it, and the tip is then read 0.1 .. 1.0 s after the pulse.
  *   - reg (heat reg TEMP, or SetTemperature over Bluetooth, 1..400 deg C): the SC8815 as in otg (the power source
- *     "cap", see below); once a reading taken in reverse mode exists, heat_poll() cycles without blocking: tip and SC8815 are measured, the stock's controller (heat_Controller
- *     0xD670, all in 0.1 deg C) gives a pulse length in 50 us units, 0..4000, the pulse is PA3 driven by TMR0 as
+ *     "cap", see below); once a reading taken in reverse mode exists, heat_poll() cycles without blocking: tip and SC8815 are measured, the controller of the response preset
+ *     (TS1C_SET_RESPONSE, reg_controller(), all in 0.1 deg C) gives a pulse length in 50 us units, up to 4000 (Precise)
+ *     or 8000 (Fast), the pulse is PA3 driven by TMR0 as
  *     in a pulse request, and the next measurement comes 45 ms after the pulse (70 ms after a measurement
  *     with no pulse). TMR1 ends every pulse in its interrupt, so it ends even if the main loop stalls. The
  *     mode stops (off) on: no SC8815 answer, no reading in reverse mode REG_SWITCH_MAX_MS after a switch to cap
@@ -36,7 +37,7 @@
  *   - one source decision, reg_tick(): usb is wanted while the iron is docked (charge_docked(): the station's word
  *     over Bluetooth, else the contacts' voltage) or has seen no work for REG_IDLE_AFTER_MS; else cap. The one "last
  *     work" moment is idle_ticks (100 ms ticks since it, counted while reg runs, reset by idle_work()): work is, on the
- *     supercapacitor, a pulse of at least half the longest or a tip more than REG_WORK_BAND_DC below the setpoint in
+ *     supercapacitor, a pulse of at least 100 ms or a tip more than REG_WORK_BAND_DC below the setpoint in
  *     force, on USB out of the dock the tip cooling REG_IDLE_BAND_DC below the idle setpoint, the iron leaving the
  *     dock (docked true -> false), every setpoint written (Bluetooth SetTemperature, also the same value, or USB),
  *     every setting written, the handle's button held, and reg starting. The dock word "in" is no activity. Switches are not separate events:
@@ -108,9 +109,9 @@
 
 #define REG_VBAT_MIN_MV     2600        /* the supercapacitor below this: stop */
 #define REG_MAX_DC          (HEAT_REG_MAX_C * 10)   /* 0.1 deg C units: the stock's ceiling; no pulse from here */
-#define REG_OUT_MAX         4000u       /* controller output and pulse length, 50 us units */
+#define REG_OUT_MAX         4000u       /* the stock's longest pulse (200 ms), 50 us units: Precise's; Fast's is twice */
 #define REG_OUT_STEP_CLK    (F_SYS_HZ / 20000u)     /* one 50 us unit in TMR1 clocks */
-#define REG_AFTER_MS        45u         /* the stock: 5 ms + 4 x 10 ms after a pulse */
+#define REG_AFTER_MS        45u         /* the stock: 5 ms + 4 x 10 ms after a pulse; the bench kept it (docs/iron.md 4.7) */
 #define REG_IDLE_MS         70u         /* the next measurement after one with no pulse */
 #define REG_WINDOW_MS       2000u       /* full pulses of this total must warm the tip by ... */
 #define REG_RISE_DC         50          /* ... this much, 0.1 deg C */
@@ -169,6 +170,7 @@ static struct {
     uint32_t switch_ms;             /* reg.ms when the current switch (a TO_ state) started */
     uint32_t next_ms;               /* the next measurement */
     uint32_t out;                   /* the last pulse length, 50 us units */
+    bool full;                      /* ... the longest of the preset that gave it */
     uint32_t duty_us;               /* pulse time since the last log line */
     uint32_t duty_last_us;          /* pulse time of the last full second, kept by reg_log() */
     int32_t pv_dc;                  /* the last measurement */
@@ -179,10 +181,35 @@ static struct {
     bool dock_prev;                 /* charge_docked() at the last tick: leaving the dock is work */
 } reg;
 
-/* The stock controller's state; reg_resume() resets it at the start and at every source switch as 0xD64C does,
- * and the overshoot count (0x20000180, a byte in the stock) too, which 0xD64C leaves. */
+/*
+ * A response preset of the controller (TS1C_SET_RESPONSE), 0.1 deg C and 50 us units: out = kp x e + ki x I + bias
+ * within 0..out_max, e = sp - pv. Tuned with heat steps on the bench (docs/iron.md 4.8).
+ */
+struct reg_tune {
+    int32_t kp, ki, bias;
+    int32_t i_band;                 /* I sums and counts only while e is below this */
+    int32_t i_reset;                /* the tip above sp by more than this: I = 0 */
+    int32_t i_max;                  /* ki x I kept within +-i_max */
+    int32_t rush_dc;                /* on the supercapacitor the rush ends once the tip reaches sp + this */
+    int32_t out_max;                /* the longest pulse */
+};
+
+#define REG_RUSH_DC         200         /* a new setpoint this far above the tip starts the rush: full output */
+#define REG_RUSH_USB_DC     (-50)       /* on USB the rush of both presets ends 5 deg C below the setpoint */
+
+static const struct reg_tune reg_presets[2] = {
+    [TS1C_RESPONSE_FAST] = { .kp = 6, .ki = 1, .bias = 110, .i_band = 200, .i_reset = 50, .i_max = 800, .rush_dc = 100,
+                             .out_max = 2 * REG_OUT_MAX },
+    [TS1C_RESPONSE_PRECISE] = { .kp = 6, .ki = 1, .bias = 110, .i_band = 200, .i_reset = 50, .i_max = 800, .rush_dc = -50,
+                                .out_max = REG_OUT_MAX },
+};
+
+/* The controller's state; reg_resume() resets it at the start and at every source switch. */
 static struct {
-    int32_t e_prev, integral, over;
+    int32_t integral;
+    int32_t sp_prev;                /* the setpoint of the last cycle; 0 after a resume */
+    uint32_t out_prev;              /* the output of the last cycle */
+    bool rush;
 } ctl;
 
 /* The settings, in RAM only: factory values after a reset, written by the station and the phone. */
@@ -192,7 +219,14 @@ static uint16_t setting[TS1C_SET_COUNT] = {
     [TS1C_SET_SLEEP_S] = SET_SLEEP_S,
     [TS1C_SET_OFF_S] = SET_OFF_S,
     [TS1C_SET_BOOST_C] = SET_BOOST_C,
+    [TS1C_SET_RESPONSE] = TS1C_RESPONSE_FAST,
 };
+
+/* The preset in force. */
+static const struct reg_tune *reg_tune_now(void)
+{
+    return &reg_presets[setting[TS1C_SET_RESPONSE] == TS1C_RESPONSE_PRECISE];
+}
 
 /* The handle button, sampled by button_poll(). */
 static struct {
@@ -614,39 +648,45 @@ static void reg_pulse(uint32_t out)
     irq_restore(primask);
 }
 
-/* heat_Controller 0xD670, its state reset in reg_resume(): the pulse length, 50 us units. */
-static uint32_t reg_controller(int32_t sp, int32_t pv)
+/*
+ * The controller of the preset p, its state reset in reg_resume(): the pulse length, 50 us units. cap: reg is on the
+ * supercapacitor. The rush: a setpoint in force new since the last cycle (or the first cycle after a resume) more than
+ * REG_RUSH_DC above the tip gives full output until the tip reaches sp + the preset's rush_dc (on USB sp +
+ * REG_RUSH_USB_DC; or the ceiling); I is cleared when the rush starts. I sums only while e is below i_band and not
+ * while the last output was full with the tip below sp (no wind-up while the heater cannot give more); it is kept
+ * within +-i_max, cleared once the tip is more than i_reset above sp, and always counts in the output.
+ */
+static uint32_t reg_controller(const struct reg_tune *p, int32_t sp, int32_t pv, bool cap)
 {
-    int32_t e = sp - pv, de, i_en, d_en, out;
+    int32_t rush = cap ? p->rush_dc : REG_RUSH_USB_DC;
+    int32_t e = sp - pv, i_lim, out;
 
-    if (pv > sp + 30) {
-        ctl.over++;
-    }
-    if (ctl.over > 10) {
-        ctl.integral = 0;
-    }
-    if (pv > sp + 120 || pv < sp) {
-        ctl.over = 0;
-    }
-    i_en = 0;
-    if (e < 300) {
-        i_en = 1;
-        if (ctl.over == 0) {
-            ctl.integral += e;
+    if (sp != ctl.sp_prev) {
+        ctl.rush = e > REG_RUSH_DC;
+        ctl.sp_prev = sp;
+        if (ctl.rush) {
+            ctl.integral = 0;
         }
     }
-    if (pv > sp && pv - sp > 50) {
+    if (ctl.rush) {
+        if (pv < sp + rush && pv < REG_MAX_DC) {
+            ctl.out_prev = (uint32_t)p->out_max;
+            return (uint32_t)p->out_max;
+        }
+        ctl.rush = false;
+    }
+    if (e < p->i_band && !(ctl.out_prev >= (uint32_t)p->out_max && e > 0)) {
+        ctl.integral += e;
+    }
+    if (pv - sp > p->i_reset) {
         ctl.integral = 0;
-        i_en = 0;
     }
-    de = e - ctl.e_prev;
-    d_en = (e < 31 && e > -31) ? 0 : 1;
-    if ((e > 30 && de < 0) || (e < -30 && de > 0)) {
-        d_en = 0;
-    }
-    ctl.e_prev = e;
-    out = 15 * e + 2 * ctl.integral * i_en + 20 * d_en * de + 50;
-    return out < 1 ? 0u : out > (int32_t)REG_OUT_MAX ? REG_OUT_MAX : (uint32_t)out;
+    i_lim = p->i_max / p->ki;
+    ctl.integral = ctl.integral > i_lim ? i_lim : ctl.integral < -i_lim ? -i_lim : ctl.integral;
+    out = p->kp * e + p->ki * ctl.integral + p->bias;
+    out = out < 1 ? 0 : out > p->out_max ? p->out_max : out;
+    ctl.out_prev = (uint32_t)out;
+    return (uint32_t)out;
 }
 
 /* sc: reg.sc holds this measurement's SC8815 values (not after a NACK). */
@@ -666,6 +706,7 @@ static void reg_stop(const char *why, bool sc)
 static void reg_measure(void)
 {
     int32_t uv = sense_tc_uv();
+    const struct reg_tune *tune;
 
     sense_tip_set(uv);
     reg.pv_dc = sense_tip_dc(uv);
@@ -693,15 +734,17 @@ static void reg_measure(void)
             return;
         }
     }
-    reg.out = reg_controller(reg_sp(), reg.pv_dc);
+    tune = reg_tune_now();
+    reg.out = reg_controller(tune, reg_sp(), reg.pv_dc, reg.src == HEAT_SRC_CAP);
     if (reg.pv_dc >= REG_MAX_DC) {
         reg.out = 0;
     }
+    reg.full = reg.out == (uint32_t)tune->out_max;
     if (reg.src == HEAT_SRC_CAP) {
         if (reg.out >= REG_OUT_MAX / 2 || reg.pv_dc < reg_sp() - REG_WORK_BAND_DC) {
             idle_work("work");
         }
-        if (!reg.window_open || reg.pv_dc - reg.window_dc >= REG_RISE_DC || reg.out < REG_OUT_MAX) {
+        if (!reg.window_open || reg.pv_dc - reg.window_dc >= REG_RISE_DC || !reg.full) {
             reg.window_open = true;
             reg.window_dc = reg.pv_dc;
             reg.window_ms = 0;
@@ -781,8 +824,8 @@ void heat_poll(void)
         }
         reg.pulsing = false;
         reg.duty_us += reg.out * 50u;
-        if (reg.out == REG_OUT_MAX) {
-            reg.window_ms += REG_OUT_MAX / 20u;
+        if (reg.full) {
+            reg.window_ms += reg.out / 20u;
         }
     }
     if ((reg.src == HEAT_SRC_CAP || reg.src == HEAT_SRC_USB) && (int32_t)(reg.ms - reg.next_ms) >= 0) {
@@ -796,9 +839,10 @@ void heat_poll(void)
  */
 static void reg_resume(enum heat_src src)
 {
-    ctl.e_prev = 0;
     ctl.integral = 0;
-    ctl.over = 0;
+    ctl.sp_prev = 0;
+    ctl.out_prev = 0;
+    ctl.rush = false;
     reg.clk = 0;
     reg.last = SYST_CVR;
     reg.ms = 0;

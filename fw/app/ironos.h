@@ -114,10 +114,15 @@ enum ts1c_set {
     TS1C_SET_SLEEP_S,               /* no work for this long: sleep; 0 never */
     TS1C_SET_OFF_S,                 /* no work for this long: the heat off; 0 never */
     TS1C_SET_BOOST_C,               /* the setpoint while the button is held out of the dock, deg C */
+    TS1C_SET_RESPONSE,              /* the controller's preset: TS1C_RESPONSE_FAST or TS1C_RESPONSE_PRECISE */
     TS1C_SET_COUNT
 };
 
 #define TS1C_SET_SIZE               (TS1C_SET_COUNT * 2u)
+
+/* Values of TS1C_SET_RESPONSE. */
+#define TS1C_RESPONSE_FAST          0   /* heats up faster, overshoots */
+#define TS1C_RESPONSE_PRECISE       1   /* does not overshoot, heats up slower */
 
 /* Values of TS1C_TEL_CHARGE_STATE. */
 #define TS1C_TEL_CHARGE_OFF         0

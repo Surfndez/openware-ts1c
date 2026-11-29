@@ -12,7 +12,7 @@
  * main loop takes the steps it has counted. The buttons are polled from the main loop.
  *
  * Button B opens the menu: the stock station's items (docs/station.md 1.7) without Language and the disconnect, with
- * the Boost Temp and Screen items added; the navigation is not the stock's. The menu has two modes. In the list the encoder moves the
+ * the Boost Temp, Response and Screen items added; the navigation is not the stock's. The menu has two modes. In the list the encoder moves the
  * selection, one item a click, stopping at the first and the last; A starts editing the selected item, B goes home.
  * While editing, the encoder changes the value of the item at once, and A or B go back to the list with the same item
  * selected; Versions has no value, A shows its page instead. 10 s without input go home from either mode. Every change
@@ -85,12 +85,13 @@ enum temp { TEMP_WORK, TEMP_PREHEAT, TEMP_SLEEP, TEMP_BOOST, TEMP_COUNT };
 
 enum item {
     ITEM_HOME = -1,
-    ITEM_WORK, ITEM_BOOST, ITEM_PREHEAT, ITEM_SLEEP, ITEM_SLEEP_TIME, ITEM_IDLE_TIME, ITEM_UNIT, ITEM_STEP, ITEM_LIGHT,
-    ITEM_SCREEN, ITEM_VERSIONS, ITEM_COUNT
+    ITEM_WORK, ITEM_BOOST, ITEM_RESPONSE, ITEM_PREHEAT, ITEM_SLEEP, ITEM_SLEEP_TIME, ITEM_IDLE_TIME, ITEM_UNIT, ITEM_STEP,
+    ITEM_LIGHT, ITEM_SCREEN, ITEM_VERSIONS, ITEM_COUNT
 };
 
 static const char *const item_label[ITEM_COUNT] = {
-    [ITEM_WORK] = "Work Temp", [ITEM_BOOST] = "Boost Temp", [ITEM_PREHEAT] = "Preheat Temp", [ITEM_SLEEP] = "Sleep Temp",
+    [ITEM_WORK] = "Work Temp", [ITEM_BOOST] = "Boost Temp", [ITEM_RESPONSE] = "Response", [ITEM_PREHEAT] = "Preheat Temp",
+    [ITEM_SLEEP] = "Sleep Temp",
     [ITEM_SLEEP_TIME] = "Sleep Time", [ITEM_IDLE_TIME] = "Idle Time", [ITEM_UNIT] = "Temp Unit",
     [ITEM_STEP] = "Temp Step", [ITEM_LIGHT] = "Back Light", [ITEM_SCREEN] = "Screen", [ITEM_VERSIONS] = "Versions",
 };
@@ -246,7 +247,7 @@ static int div_round(int a, int b)
 /* How the value of a menu item is shown: a temperature (the degree sign and the unit after it), the unit itself, plain. */
 enum value_kind { VALUE_NONE, VALUE_DEGREE, VALUE_UNIT, VALUE_PLAIN };
 
-/* The value of the menu item as text: temperatures and Temp Step as numbers, the times as m:ss. */
+/* The value of the menu item as text: temperatures and Temp Step as numbers, the times as m:ss, Response by name. */
 static enum value_kind item_value(int item, char *text)
 {
     const struct station_settings *set = &station_settings;
@@ -267,6 +268,9 @@ static enum value_kind item_value(int item, char *text)
         *text++ = (char)('0' + v % 60u / 10u);
         *text++ = (char)('0' + v % 10u);
         *text = '\0';
+        return VALUE_PLAIN;
+    case ITEM_RESPONSE:
+        put_str(text, set->response == TS1C_RESPONSE_FAST ? "Fast" : "Precise");
         return VALUE_PLAIN;
     case ITEM_UNIT:
         put_str(text, set->fahrenheit ? "F" : "C");
@@ -456,6 +460,9 @@ static void menu_encoder_step(int dir, uint32_t now)
         return;
     case ITEM_BOOST:
         temp_step(TEMP_BOOST, dir);
+        break;
+    case ITEM_RESPONSE:
+        set->response = (uint8_t)clamp_int(set->response + dir, TS1C_RESPONSE_FAST, TS1C_RESPONSE_PRECISE);
         break;
     case ITEM_PREHEAT:
     case ITEM_SLEEP:
