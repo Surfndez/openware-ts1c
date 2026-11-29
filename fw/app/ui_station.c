@@ -334,7 +334,7 @@ static void draw_menu(const struct station_link *link)
     int idx = menu_item;
     int first = idx - 1 < ITEM_COUNT - MENU_ROWS ? idx - 1 : ITEM_COUNT - MENU_ROWS;
     bool page = menu_edit && idx == ITEM_VERSIONS;
-    char text[12];
+    char text[24];
 
     first = first < 0 ? 0 : first;
     oled_text(small, 0, 4, "SETTINGS", OLED_LEFT, OLED_TOP_CAP);
