@@ -201,7 +201,8 @@ static struct {
 #define REG_I_RESET         50          /* the tip above sp by more than this: I = 0 */
 #define REG_I_MAX           800         /* REG_KI x I kept within +-this */
 #define REG_RUSH_DC         200         /* a new setpoint this far above the tip starts the rush: full output */
-#define REG_RUSH_END_DC     (-50)       /* the rush ends once the tip reaches sp + this */
+#define REG_RUSH_END_DC     (-50)       /* the rush ends once the tip reaches sp + this, on the supercapacitor */
+#define REG_RUSH_END_USB_DC 0           /* ... on USB: the bench reached +-2 C 3.5 s sooner (docs/iron.md 4.8) */
 
 /* The controller's state; reg_resume() resets it at the start and at every source switch. */
 static struct {
@@ -683,14 +684,15 @@ static void reg_pulse(uint32_t out, uint32_t pb1)
 /*
  * The controller, its state reset in reg_resume(): the pulse length, 50 us units. The rush: a setpoint in force new
  * since the last cycle (or the first cycle after a resume) more than REG_RUSH_DC above the tip gives full output until
- * the tip reaches sp + REG_RUSH_END_DC (or the ceiling); I is cleared when the rush starts. I sums only while e is below
- * REG_I_BAND and not while the last output was full with the tip below sp (no wind-up while the heater cannot give
- * more); it is kept within +-REG_I_MAX / REG_KI, cleared once the tip is more than REG_I_RESET above sp, and always
- * counts in the output.
+ * the tip reaches sp + REG_RUSH_END_DC (cap: reg is on the supercapacitor; REG_RUSH_END_USB_DC on USB; or the
+ * ceiling); I is cleared when the rush starts. I sums only while e is below REG_I_BAND and not while the last output
+ * was full with the tip below sp (no wind-up while the heater cannot give more); it is kept within
+ * +-REG_I_MAX / REG_KI, cleared once the tip is more than REG_I_RESET above sp, and always counts in the output.
  */
-static uint32_t reg_controller(int32_t sp, int32_t pv)
+static uint32_t reg_controller(int32_t sp, int32_t pv, bool cap)
 {
     int32_t e = sp - pv, i_lim, out;
+    int32_t rush_end = cap ? REG_RUSH_END_DC : REG_RUSH_END_USB_DC;
 
     if (sp != ctl.sp_prev) {
         ctl.rush = e > REG_RUSH_DC;
@@ -700,7 +702,7 @@ static uint32_t reg_controller(int32_t sp, int32_t pv)
         }
     }
     if (ctl.rush) {
-        if (pv < sp + REG_RUSH_END_DC && pv < REG_MAX_DC) {
+        if (pv < sp + rush_end && pv < REG_MAX_DC) {
             ctl.out_prev = REG_OUT_MAX;
             return REG_OUT_MAX;
         }
@@ -835,7 +837,7 @@ static void reg_measure(void)
             return;
         }
     }
-    reg.out = reg_controller(reg_sp(), reg.pv_dc);
+    reg.out = reg_controller(reg_sp(), reg.pv_dc, reg.src == HEAT_SRC_CAP);
     if (reg.pv_dc >= REG_MAX_DC) {
         reg.out = 0;
     }
