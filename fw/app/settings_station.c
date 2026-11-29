@@ -9,7 +9,6 @@
 #include "../common/log.h"
 #include "../common/ts1c.h"
 #include "home_station.h"
-#include "ironos.h"
 #include "settings_station.h"
 
 #define RECORD_ADDR         0x0003E800u         /* the first page of the DataFlash; the BLE library's SNV is not used (SNVAddr 0) */
@@ -29,7 +28,7 @@ static uint32_t save_at;
 
 static const struct station_settings defaults = {
     .work_c = 300, .boost_c = 400, .preheat_c = 250, .sleep_c = 100, .sleep_s = 300, .idle_s = 1800,
-    .fahrenheit = 0, .step = 1, .backlight = 5, .screen = SCREEN_FLOW, .response = TS1C_RESPONSE_FAST,
+    .fahrenheit = 0, .step = 1, .backlight = 5, .screen = SCREEN_FLOW,
     .nopd_heat = 0,
 };
 
@@ -77,7 +76,6 @@ static bool valid(const struct record *r)
            && in_range(s->step, SET_STEP_MIN, SET_STEP_MAX)
            && in_range(s->backlight, SET_LIGHT_MIN, SET_LIGHT_MAX)
            && s->screen < SET_SCREEN_COUNT
-           && s->response <= TS1C_RESPONSE_PRECISE
            && s->nopd_heat <= 1u;
 }
 

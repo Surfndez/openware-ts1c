@@ -37,7 +37,6 @@ struct station_settings {
     uint8_t step;               /* Temp Step, in the shown unit */
     uint8_t backlight;          /* Back Light: the display contrast is 25 times this */
     uint8_t screen;             /* Screen: the home screen, enum screen in home_station.h, < SET_SCREEN_COUNT */
-    uint8_t response;           /* Response: the iron's controller preset, TS1C_RESPONSE_FAST or TS1C_RESPONSE_PRECISE */
     uint8_t nopd_heat;          /* No-PD Heat: 1 = the heat may be turned on while the USB-C source offers no PD above 5 V */
 };
 

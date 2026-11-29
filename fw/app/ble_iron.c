@@ -373,21 +373,19 @@ static uint8_t write_attr(uint16_t conn_handle, gattAttribute_t *attr, uint8_t *
         uint16_t pre = get_u16(&value[TS1C_SET_PREHEAT_C * 2u]);
         uint16_t sleep_c = get_u16(&value[TS1C_SET_SLEEP_C * 2u]);
         uint16_t boost = get_u16(&value[TS1C_SET_BOOST_C * 2u]);
-        uint16_t response = get_u16(&value[TS1C_SET_RESPONSE * 2u]);
 
         if (pre < SETPOINT_MIN_C || pre > HEAT_REG_MAX_C || sleep_c < SETPOINT_MIN_C || sleep_c > HEAT_REG_MAX_C
-            || boost < SETPOINT_MIN_C || boost > HEAT_REG_MAX_C || response > TS1C_RESPONSE_PRECISE) {
-            log_printf("ble: settings refused: preheat %u sleep %u boost %u response %u\n", (unsigned)pre,
-                       (unsigned)sleep_c, (unsigned)boost, (unsigned)response);
+            || boost < SETPOINT_MIN_C || boost > HEAT_REG_MAX_C) {
+            log_printf("ble: settings refused: preheat %u sleep %u boost %u\n", (unsigned)pre, (unsigned)sleep_c,
+                       (unsigned)boost);
             return ATT_ERR_INVALID_VALUE;
         }
         for (unsigned i = 0; i < TS1C_SET_COUNT; i++) {
             heat_setting_set((enum ts1c_set)i, get_u16(&value[i * 2u]));
         }
-        log_printf("ble: settings preheat %u sleep %u boost %u, sleep after %us, off after %us, response %s\n",
+        log_printf("ble: settings preheat %u sleep %u boost %u, sleep after %us, off after %us\n",
                    (unsigned)pre, (unsigned)sleep_c, (unsigned)boost, (unsigned)get_u16(&value[TS1C_SET_SLEEP_S * 2u]),
-                   (unsigned)get_u16(&value[TS1C_SET_OFF_S * 2u]),
-                   response == TS1C_RESPONSE_FAST ? "fast" : "precise");
+                   (unsigned)get_u16(&value[TS1C_SET_OFF_S * 2u]));
     } else if (dst == dock) {
         uint16_t mv = get_u16(&value[TS1C_DOCKW_MV * 2u]);
         uint16_t budget = get_u16(&value[TS1C_DOCKW_BUDGET_MA * 2u]);

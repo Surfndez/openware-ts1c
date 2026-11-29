@@ -27,7 +27,7 @@ STRINGS = {
     'ter16b': [DIGITS, '-.W', 'OFF', 'CF'],                     # temperatures, watts, OFF, the unit letter
     'ter12b': [DIGITS, ':/W', 'CF',
                'NO LINK', 'OFF  HOT', 'DOCK ', 'SLEEP ', 'IDLE ', 'HEATING', 'COOLING', 'READY', 'waiting for data',
-               'SETTINGS', 'Work Temp', 'Boost Temp', 'Response', 'Fast', 'Precise', 'Preheat Temp', 'Sleep Temp',
+               'SETTINGS', 'Work Temp', 'Boost Temp', 'Preheat Temp', 'Sleep Temp',
                'Sleep Time', 'Idle Time', 'Temp Unit', 'Temp Step', 'Back Light', 'Screen', 'No-PD Heat', 'PD', 'Versions',
                'NO PD', 'Off', 'On',                            # NO PD in place of OFF; the No-PD Heat item's values
                'Classic', 'Budget', 'Power flow', 'Dial', 'Graph', 'Sources', 'Trend',  # the Screen item's values

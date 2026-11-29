@@ -30,9 +30,9 @@ IRONOS_H = os.path.join(ROOT, 'fw', 'app', 'ironos.h')
 SCREENS = ['classic', 'budget', 'flow', 'dial', 'graph', 'sources', 'trend']     # enum screen in home_station.h
 STATES = ['heat', 'hold', 'dock', 'sleep', 'idle', 'off', 'nolink']
 # name, item, edit, saved, limit
-MENU = [('menu_list', 0, 0, 0, -1), ('menu_list_end', 13, 0, 0, -1), ('menu_work', 0, 1, 0, -1),
-        ('menu_limit', 4, 1, 0, 1), ('menu_saved', 0, 1, 1, -1), ('menu_time', 5, 1, 0, -1),
-        ('menu_response', 2, 1, 0, -1), ('menu_nopd', 11, 1, 0, -1), ('menu_pd', 12, 1, 0, -1)]
+MENU = [('menu_list', 0, 0, 0, -1), ('menu_list_end', 12, 0, 0, -1), ('menu_work', 0, 1, 0, -1),
+        ('menu_limit', 3, 1, 0, 1), ('menu_saved', 0, 1, 1, -1), ('menu_time', 4, 1, 0, -1),
+        ('menu_nopd', 10, 1, 0, -1), ('menu_pd', 11, 1, 0, -1)]
 WORK_C = 300                                            # Work Temp of the firmware's default settings
 HEATER_OHM = 4.19
 HIST_LEN = 128

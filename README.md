@@ -206,7 +206,7 @@ PineSAM and PineTool clients use, so that a phone can stand in for the station l
   Neither turns the heat on while the USB-C source offers no PD above 5 V and the No-PD Heat item is Off: the home screen
   shows `NO PD` for 2 s where it shows `OFF`.
   B opens the menu with the stock station's items (V1.60) without Language and the disconnect, with Boost Temp,
-  Response, Screen, No-PD Heat and PD items: Work Temp, Boost Temp, Response (Fast, Precise), Preheat Temp, Sleep Temp, Sleep Time (30-900 s), Idle Time (30-1800 s), Temp Unit, Temp Step (1-25), Back Light
+  Screen, No-PD Heat and PD items: Work Temp, Boost Temp, Preheat Temp, Sleep Temp, Sleep Time (30-900 s), Idle Time (30-1800 s), Temp Unit, Temp Step (1-25), Back Light
   (1-10), Screen (Classic, Budget, Power flow, Dial, Graph, Sources, Trend), No-PD Heat (Off, On; Off by default), PD (the state of the USB-C power source: its PD state, the CC and its Type-C current, the contract and the dock's budget, the source's PDOs, the 5 V-only block, the longest service of the PD interrupt; redrawn every 250 ms while open), Versions (the Miniware loader's version and the station's build id,
   `S: 1.8 <id>`, and the iron's, `P: <id>`, while linked). It is a list of four rows with their values: a caret on the
   selected item, a scroll bar, the value of the item being edited between turn marks, the times as m:ss; `saved` once a change is saved, and
@@ -263,8 +263,8 @@ PineSAM and PineTool clients use, so that a phone can stand in for the station l
   stock; `heat: pulse ...` logs the tip and the SC8815 before it, the SC8815 during it (min/avg/max)
   and the tip 50 ms and 0.1-1.0 s after it; the main loop waits ~150 ms for it. `reg TEMP` runs the
   reverse mode as `otg` and, a second after it starts, holds the tip at TEMP °C (at most 400, the
-  stock's ceiling) with the controller of the Response preset (Fast, the default, or Precise, set by the station; tuned
-  on the bench, docs/iron.md 4.8): a pulse of 0-400 ms (Fast) or 0-200 ms (Precise) on PA3 as in `pulse`, ended by
+  stock's ceiling) with the controller (tuned
+  on the bench, docs/iron.md 4.8): a pulse of 0-200 ms on PA3 as in `pulse`, ended by
   the TMR1 interrupt, then the tip measured 45 ms after it; no pulse while the tip
   reads 400 °C or more. A new TEMP while `reg` runs on the supercap changes the setpoint in place,
   without restarting the reverse mode. It stops on its own, with a `heat: reg stop` line, when the SC8815 does not answer, the supercap

@@ -114,15 +114,10 @@ enum ts1c_set {
     TS1C_SET_SLEEP_S,               /* no work for this long: sleep; 0 never */
     TS1C_SET_OFF_S,                 /* no work for this long: the heat off; 0 never */
     TS1C_SET_BOOST_C,               /* the setpoint while the button is held out of the dock, deg C */
-    TS1C_SET_RESPONSE,              /* the controller's preset: TS1C_RESPONSE_FAST or TS1C_RESPONSE_PRECISE */
     TS1C_SET_COUNT
 };
 
 #define TS1C_SET_SIZE               (TS1C_SET_COUNT * 2u)
-
-/* Values of TS1C_SET_RESPONSE. */
-#define TS1C_RESPONSE_FAST          0   /* heats up faster, overshoots */
-#define TS1C_RESPONSE_PRECISE       1   /* does not overshoot, heats up slower */
 
 /*
  * Words of the dock characteristic IRONOS_BULK_DOCK: not IronOS, the TS1C firmware's own, u16 LE each, written whole by

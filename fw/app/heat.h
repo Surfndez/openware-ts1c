@@ -2,7 +2,7 @@
  * Heating the iron (heat.c): a vendor USB request (REQ_HEAT) switches the iron between off, a measurement
  * of the tip resistance and the SC8815 in reverse mode at 12 V; in the reverse mode it also fires one 100 ms
  * heater pulse out of the 12 V node and logs the tip and the SC8815 around it; the reg mode holds the tip at a
- * setpoint up to 400 deg C with the controller of the response preset (Fast or Precise) and four protections. The reg mode has two power sources:
+ * setpoint up to 400 deg C with its controller and four protections. The reg mode has two power sources:
  * the supercapacitor through the reverse mode at 12 V (the user's setpoint, or the boost one while the handle's button
  * is held out of the dock), and the USB input through the charge
  * mode (pulses of ~4.8 W, enough for about 150 deg C: the setpoint is then at most 150 deg C). It starts on the

@@ -16,9 +16,8 @@
  *     voltages and currents are read before, during and after it; the main loop waits for the pulse and
  *     the 50 ms after it, and the tip is then read 0.1 .. 1.0 s after the pulse.
  *   - reg (heat reg TEMP, or SetTemperature over Bluetooth, 1..400 deg C): the SC8815 as in otg (the power source
- *     "cap", see below); once a reading taken in reverse mode exists, heat_poll() cycles without blocking: tip and SC8815 are measured, the controller of the response preset
- *     (TS1C_SET_RESPONSE, reg_controller(), all in 0.1 deg C) gives a pulse length in 50 us units, up to 4000 (Precise)
- *     or 8000 (Fast), the pulse is PA3 driven by TMR0 as
+ *     "cap", see below); once a reading taken in reverse mode exists, heat_poll() cycles without blocking: tip and SC8815 are measured, the controller
+ *     (reg_controller(), all in 0.1 deg C) gives a pulse length in 50 us units, up to REG_OUT_MAX (4000, 200 ms), the pulse is PA3 driven by TMR0 as
  *     in a pulse request, and the next measurement comes 45 ms after the pulse (70 ms after a measurement
  *     with no pulse). TMR1 ends every pulse in its interrupt, so it ends even if the main loop stalls. The
  *     mode stops (off) on: no SC8815 answer, no reading in reverse mode REG_SWITCH_MAX_MS after a switch to cap
@@ -120,7 +119,7 @@
 
 #define REG_VBAT_MIN_MV     2600        /* the supercapacitor below this: stop */
 #define REG_MAX_DC          (HEAT_REG_MAX_C * 10)   /* 0.1 deg C units: the stock's ceiling; no pulse from here */
-#define REG_OUT_MAX         4000u       /* the stock's longest pulse (200 ms), 50 us units: Precise's; Fast's is twice */
+#define REG_OUT_MAX         4000u       /* the stock's longest pulse (200 ms), 50 us units */
 #define REG_OUT_STEP_CLK    (F_SYS_HZ / 20000u)     /* one 50 us unit in TMR1 clocks */
 #define REG_AFTER_MS        45u         /* the stock: 5 ms + 4 x 10 ms after a pulse; the bench kept it (docs/iron.md 4.7) */
 #define REG_IDLE_MS         70u         /* the next measurement after one with no pulse */
@@ -181,7 +180,6 @@ static struct {
     uint32_t switch_ms;             /* reg.ms when the current switch (a TO_ state) started */
     uint32_t next_ms;               /* the next measurement */
     uint32_t out;                   /* the last pulse length, 50 us units */
-    bool full;                      /* ... the longest of the preset that gave it */
     uint32_t duty_us;               /* pulse time since the last log line */
     uint32_t duty_last_us;          /* pulse time of the last full second, kept by reg_log() */
     int32_t pv_dc;                  /* the last measurement */
@@ -193,27 +191,17 @@ static struct {
 } reg;
 
 /*
- * A response preset of the controller (TS1C_SET_RESPONSE), 0.1 deg C and 50 us units: out = kp x e + ki x I + bias
- * within 0..out_max, e = sp - pv. Tuned with heat steps on the bench (docs/iron.md 4.8).
+ * The controller, 0.1 deg C and 50 us units: out = REG_KP x e + REG_KI x I + REG_BIAS within 0..REG_OUT_MAX, e = sp - pv.
+ * Tuned with heat steps on the bench (docs/iron.md 4.8).
  */
-struct reg_tune {
-    int32_t kp, ki, bias;
-    int32_t i_band;                 /* I sums and counts only while e is below this */
-    int32_t i_reset;                /* the tip above sp by more than this: I = 0 */
-    int32_t i_max;                  /* ki x I kept within +-i_max */
-    int32_t rush_dc;                /* on the supercapacitor the rush ends once the tip reaches sp + this */
-    int32_t out_max;                /* the longest pulse */
-};
-
+#define REG_KP              6
+#define REG_KI              1
+#define REG_BIAS            110
+#define REG_I_BAND          200         /* I sums only while e is below this */
+#define REG_I_RESET         50          /* the tip above sp by more than this: I = 0 */
+#define REG_I_MAX           800         /* REG_KI x I kept within +-this */
 #define REG_RUSH_DC         200         /* a new setpoint this far above the tip starts the rush: full output */
-#define REG_RUSH_USB_DC     (-50)       /* on USB the rush of both presets ends 5 deg C below the setpoint */
-
-static const struct reg_tune reg_presets[2] = {
-    [TS1C_RESPONSE_FAST] = { .kp = 6, .ki = 1, .bias = 110, .i_band = 200, .i_reset = 50, .i_max = 800, .rush_dc = 100,
-                             .out_max = 2 * REG_OUT_MAX },
-    [TS1C_RESPONSE_PRECISE] = { .kp = 6, .ki = 1, .bias = 110, .i_band = 200, .i_reset = 50, .i_max = 800, .rush_dc = -50,
-                                .out_max = REG_OUT_MAX },
-};
+#define REG_RUSH_END_DC     (-50)       /* the rush ends once the tip reaches sp + this */
 
 /* The controller's state; reg_resume() resets it at the start and at every source switch. */
 static struct {
@@ -230,14 +218,7 @@ static uint16_t setting[TS1C_SET_COUNT] = {
     [TS1C_SET_SLEEP_S] = SET_SLEEP_S,
     [TS1C_SET_OFF_S] = SET_OFF_S,
     [TS1C_SET_BOOST_C] = SET_BOOST_C,
-    [TS1C_SET_RESPONSE] = TS1C_RESPONSE_FAST,
 };
-
-/* The preset in force. */
-static const struct reg_tune *reg_tune_now(void)
-{
-    return &reg_presets[setting[TS1C_SET_RESPONSE] == TS1C_RESPONSE_PRECISE];
-}
 
 /* The handle button, sampled by button_poll(). */
 static struct {
@@ -700,16 +681,15 @@ static void reg_pulse(uint32_t out, uint32_t pb1)
 }
 
 /*
- * The controller of the preset p, its state reset in reg_resume(): the pulse length, 50 us units. cap: reg is on the
- * supercapacitor. The rush: a setpoint in force new since the last cycle (or the first cycle after a resume) more than
- * REG_RUSH_DC above the tip gives full output until the tip reaches sp + the preset's rush_dc (on USB sp +
- * REG_RUSH_USB_DC; or the ceiling); I is cleared when the rush starts. I sums only while e is below i_band and not
- * while the last output was full with the tip below sp (no wind-up while the heater cannot give more); it is kept
- * within +-i_max, cleared once the tip is more than i_reset above sp, and always counts in the output.
+ * The controller, its state reset in reg_resume(): the pulse length, 50 us units. The rush: a setpoint in force new
+ * since the last cycle (or the first cycle after a resume) more than REG_RUSH_DC above the tip gives full output until
+ * the tip reaches sp + REG_RUSH_END_DC (or the ceiling); I is cleared when the rush starts. I sums only while e is below
+ * REG_I_BAND and not while the last output was full with the tip below sp (no wind-up while the heater cannot give
+ * more); it is kept within +-REG_I_MAX / REG_KI, cleared once the tip is more than REG_I_RESET above sp, and always
+ * counts in the output.
  */
-static uint32_t reg_controller(const struct reg_tune *p, int32_t sp, int32_t pv, bool cap)
+static uint32_t reg_controller(int32_t sp, int32_t pv)
 {
-    int32_t rush = cap ? p->rush_dc : REG_RUSH_USB_DC;
     int32_t e = sp - pv, i_lim, out;
 
     if (sp != ctl.sp_prev) {
@@ -720,22 +700,22 @@ static uint32_t reg_controller(const struct reg_tune *p, int32_t sp, int32_t pv,
         }
     }
     if (ctl.rush) {
-        if (pv < sp + rush && pv < REG_MAX_DC) {
-            ctl.out_prev = (uint32_t)p->out_max;
-            return (uint32_t)p->out_max;
+        if (pv < sp + REG_RUSH_END_DC && pv < REG_MAX_DC) {
+            ctl.out_prev = REG_OUT_MAX;
+            return REG_OUT_MAX;
         }
         ctl.rush = false;
     }
-    if (e < p->i_band && !(ctl.out_prev >= (uint32_t)p->out_max && e > 0)) {
+    if (e < REG_I_BAND && !(ctl.out_prev >= REG_OUT_MAX && e > 0)) {
         ctl.integral += e;
     }
-    if (pv - sp > p->i_reset) {
+    if (pv - sp > REG_I_RESET) {
         ctl.integral = 0;
     }
-    i_lim = p->i_max / p->ki;
+    i_lim = REG_I_MAX / REG_KI;
     ctl.integral = ctl.integral > i_lim ? i_lim : ctl.integral < -i_lim ? -i_lim : ctl.integral;
-    out = p->kp * e + p->ki * ctl.integral + p->bias;
-    out = out < 1 ? 0 : out > p->out_max ? p->out_max : out;
+    out = REG_KP * e + REG_KI * ctl.integral + REG_BIAS;
+    out = out < 1 ? 0 : out > (int32_t)REG_OUT_MAX ? (int32_t)REG_OUT_MAX : out;
     ctl.out_prev = (uint32_t)out;
     return (uint32_t)out;
 }
@@ -827,7 +807,6 @@ static bool node_pulse_ok(uint32_t *pb1)
 static void reg_measure(void)
 {
     int32_t uv = sense_tc_uv();
-    const struct reg_tune *tune;
     uint32_t pb1 = 0;               /* PWM7 data of this pulse: 0, PB1 at 0, unless node_pulse_ok() sets it */
 
     sense_tip_set(uv);
@@ -856,17 +835,15 @@ static void reg_measure(void)
             return;
         }
     }
-    tune = reg_tune_now();
-    reg.out = reg_controller(tune, reg_sp(), reg.pv_dc, reg.src == HEAT_SRC_CAP);
+    reg.out = reg_controller(reg_sp(), reg.pv_dc);
     if (reg.pv_dc >= REG_MAX_DC) {
         reg.out = 0;
     }
-    reg.full = reg.out == (uint32_t)tune->out_max;
     if (reg.src == HEAT_SRC_CAP) {
         if (reg.out >= REG_OUT_MAX / 2 || reg.pv_dc < reg_sp() - REG_WORK_BAND_DC) {
             idle_work("work");
         }
-        if (!reg.window_open || reg.pv_dc - reg.window_dc >= REG_RISE_DC || !reg.full) {
+        if (!reg.window_open || reg.pv_dc - reg.window_dc >= REG_RISE_DC || reg.out < REG_OUT_MAX) {
             reg.window_open = true;
             reg.window_dc = reg.pv_dc;
             reg.window_ms = 0;
@@ -954,8 +931,8 @@ void heat_poll(void)
         }
         reg.pulsing = false;
         reg.duty_us += reg.out * 50u;
-        if (reg.full) {
-            reg.window_ms += reg.out / 20u;
+        if (reg.out == REG_OUT_MAX) {
+            reg.window_ms += REG_OUT_MAX / 20u;
         }
     }
     if ((reg.src == HEAT_SRC_CAP || reg.src == HEAT_SRC_USB) && (int32_t)(reg.ms - reg.next_ms) >= 0) {
