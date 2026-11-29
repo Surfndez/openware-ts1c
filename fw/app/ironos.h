@@ -32,9 +32,7 @@
 #define IRONOS_SETTINGS_SERVICE     0xf6d80000u
 /* Settings are f6d7NNNN with NNNN the IronOS setting index; each is read, write, write without response: u16 LE. */
 #define IRONOS_SET_TEMPERATURE      0xf6d70000u     /* 0 SolderingTemp: deg C */
-#define IRONOS_SET_SLEEP_TEMP       0xf6d70001u     /* 1 SleepTemp: deg C */
-#define IRONOS_SET_SLEEP_TIME       0xf6d70002u     /* 2 SleepTime: 0 never, 1..5 x 10 s, 6..15 (v - 5) min */
-#define IRONOS_SET_SHUTDOWN_TIME    0xf6d7000bu     /* 11 ShutdownTime: minutes since the last work, 0 never */
+#define IRONOS_SET_SHUTDOWN_TIME    0xf6d7000bu     /* 11 ShutdownTime: minutes since the start or the last button press, 0 never */
 #define IRONOS_SETTINGS_SAVE        0xf6d7ffffu     /* write u16 1: store the settings to flash */
 
 /* Words of BulkData; PineTool wants all 14 (56 bytes). */
@@ -91,7 +89,6 @@ enum ts1c_tel {
     TS1C_TEL_DUTY_PERMILLE,         /* heater on-time over the last full second, per mille; 0 unless reg runs */
     TS1C_TEL_POWER_DW,              /* estimated heater power, 0.1 W; 0 unless reg runs */
     TS1C_TEL_TIP_MOHM,              /* the last tip resistance rtip measured since the reset, mOhm; 0 if none */
-    TS1C_TEL_SLEEP,                 /* 1 while reg sleeps (TS1C_SET_SLEEP_S without work), else 0 */
     TS1C_TEL_IMAGE_ID,              /* the iron's build id (IMAGE_ID, the word at 0x601C) */
     TS1C_TEL_SWITCHES,              /* the power switches as the pins and timers are at the snapshot: TS1C_SW_* bits */
     /* 1 if the iron's USB-C source can give more than 5 V (its caps hold a fixed PDO that pd_caps_power_hv() takes above
@@ -110,14 +107,11 @@ enum ts1c_tel {
 /*
  * Words of the settings characteristic IRONOS_BULK_SETTINGS: not IronOS, the TS1C firmware's own, u16 LE each.
  * The iron keeps them in RAM, factory values after a reset; the station writes them at every link and on every
- * change, and any write to it or to SetTemperature counts as the user's activity on the iron. Times count from the
- * last work.
+ * change.
  */
 enum ts1c_set {
     TS1C_SET_PREHEAT_C,             /* the setpoint in the dock, deg C (from 5 V at most 150) */
-    TS1C_SET_SLEEP_C,               /* the setpoint in sleep, deg C */
-    TS1C_SET_SLEEP_S,               /* no work for this long: sleep; 0 never */
-    TS1C_SET_OFF_S,                 /* no work for this long: the heat off; 0 never */
+    TS1C_SET_OFF_S,                 /* this long after the start of reg or the last press of the button: the heat off; 0 never */
     TS1C_SET_BOOST_C,               /* the setpoint while the button is held out of the dock, deg C */
     TS1C_SET_COUNT
 };

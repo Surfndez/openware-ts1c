@@ -1,4 +1,4 @@
-# The "heat: reg" lines of a bench run of the iron (make BOARD=iron log-follow): asleep and holding on USB in the dock,
+# The "heat: reg" lines of a bench run of the iron (make BOARD=iron log-follow): holding on USB in the dock,
 # two lifts heating from the supercapacitor to 300 C, back in the dock. tools/screens.py builds the test states of the
 # station screens from them; the seconds missing here are interpolated.
 heat: reg 43s src usb sp 150C pv 151.5C out 200ms duty 80% vbus 4925mV vbat 4000mV ibat 50mA

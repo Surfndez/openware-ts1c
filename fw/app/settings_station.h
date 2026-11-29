@@ -15,10 +15,8 @@
 /* The ranges, as the stock menu's; the times are multiples of SET_TIME_STEP_S. */
 #define SET_TEMP_MIN_C      100
 #define SET_TEMP_MAX_C      400
-#define SET_SLEEP_MIN_S     30
-#define SET_SLEEP_MAX_S     900
 #define SET_IDLE_MIN_S      30
-#define SET_IDLE_MAX_S      1800        /* the stock stops at 900 */
+#define SET_IDLE_MAX_S      2400        /* the stock stops at 900 */
 #define SET_TIME_STEP_S     30
 #define SET_STEP_MIN        1
 #define SET_STEP_MAX        25
@@ -30,9 +28,7 @@ struct station_settings {
     uint16_t work_c;            /* Work Temp: the home screen's setpoint */
     uint16_t boost_c;           /* Boost Temp: the setpoint while the iron's button is held out of the dock */
     uint16_t preheat_c;         /* Preheat Temp, <= work_c */
-    uint16_t sleep_c;           /* Sleep Temp, <= preheat_c */
-    uint16_t sleep_s;           /* Sleep Time */
-    uint16_t idle_s;            /* Idle Time: from the sleep to the heat off */
+    uint16_t idle_s;            /* Idle Time: from the start of the heat or the last press of the iron's button to the heat off */
     uint8_t fahrenheit;         /* Temp Unit: 1 = deg F; the temperatures above stay in deg C */
     uint8_t step;               /* Temp Step, in the shown unit */
     uint8_t backlight;          /* Back Light: the display contrast is 25 times this */

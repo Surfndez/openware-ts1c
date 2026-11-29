@@ -836,6 +836,11 @@ uint32_t charge_dock_heater_ma(void)
     return dock_word_mv * 1000u / HEATER_MOHM;
 }
 
+bool charge_dock_word_valid(void)
+{
+    return dock_word_valid;
+}
+
 bool charge_docked(void)
 {
     return dock_word_valid ? dock_word : dock_present(sense_values());

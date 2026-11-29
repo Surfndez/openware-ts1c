@@ -226,13 +226,14 @@ static char *put_time(char *s, int secs)
 /* ---- the state, as the station derives it from the telemetry ---------------------------------------------------- */
 
 /*
- * PH_IDLE: no work for 30 s, reg holds the tip from the USB input (REG_SRC usb or to-usb) out of the dock (the station's
- * sensor and the contacts of the same reading both say so).
+ * PH_IDLE: the rest, reg holds the tip from the USB input (REG_SRC usb or to-usb) out of the dock (the station's
+ * sensor and the contacts of the same reading both say so) below the user's setpoint; on the 9-12 V wire it holds the
+ * user's and is heating or ready.
  */
-enum phase { PH_NOLINK, PH_OFF, PH_SLEEP, PH_DOCK, PH_IDLE, PH_HEAT, PH_COOL, PH_READY };
+enum phase { PH_NOLINK, PH_OFF, PH_DOCK, PH_IDLE, PH_HEAT, PH_COOL, PH_READY };
 
 static const char *const phase_word[] = {
-    [PH_NOLINK] = "NO LINK", [PH_OFF] = "OFF", [PH_SLEEP] = "SLEEP", [PH_DOCK] = "DOCK", [PH_IDLE] = "IDLE",
+    [PH_NOLINK] = "NO LINK", [PH_OFF] = "OFF", [PH_DOCK] = "DOCK", [PH_IDLE] = "IDLE",
     [PH_HEAT] = "HEATING", [PH_COOL] = "COOLING", [PH_READY] = "READY",
 };
 
@@ -240,7 +241,6 @@ struct st {
     bool linked;
     bool fahrenheit;
     bool docked;                        /* the station's own dock sensor, known without a link too */
-    bool sleep;
     bool sc_ok;                         /* the SC8815's words are current */
     bool show_work;                     /* heat off: Work Temp shown in place of OFF */
     bool no_pd;                         /* heat off: NO PD shown in place of OFF, the heat was refused without PD */
@@ -266,9 +266,6 @@ static enum phase phase(const struct st *st)
     if (st->sp_user == 0) {
         return PH_OFF;
     }
-    if (st->sleep) {
-        return PH_SLEEP;
-    }
     if (st->docked && st->sp_force < st->sp_user) {
         return PH_DOCK;
     }
@@ -276,7 +273,7 @@ static enum phase phase(const struct st *st)
      * "Out of the dock" from the same reading as the source: just after a lift the station's sensor already says
      * out while the last reading still has the docked iron on its usb source.
      */
-    if (!st->docked && st->dock_mv < TS1C_DOCK_MIN_MV
+    if (!st->docked && st->dock_mv < TS1C_DOCK_MIN_MV && st->sp_force < st->sp_user
         && (st->src == TS1C_TEL_SRC_USB || st->src == TS1C_TEL_SRC_TO_USB)) {
         return PH_IDLE;
     }
@@ -306,7 +303,6 @@ static void state(struct st *st, const struct station_link *link, bool heat_on, 
     st->tip_dc = tel[TS1C_TEL_TIP_DC];
     /* reg has not started yet (about 1 s after the heat went on): it is about to work to the user's setpoint */
     st->sp_force = tel[TS1C_TEL_REG_SP_C] != 0 ? (int)tel[TS1C_TEL_REG_SP_C] : st->sp_user;
-    st->sleep = tel[TS1C_TEL_SLEEP] != 0;
     st->sc_ok = tel[TS1C_TEL_SC_OK] != 0;
     st->power_dw = tel[TS1C_TEL_POWER_DW];
     st->duty = tel[TS1C_TEL_DUTY_PERMILLE];
@@ -398,11 +394,11 @@ static const char *unit(const struct st *st)
     return st->fahrenheit ? "F" : "C";
 }
 
-/* The state word: DOCK, SLEEP and IDLE with the setpoint they hold. */
+/* The state word: DOCK and IDLE with the setpoint they hold. */
 static char *put_phase(char *s, const struct st *st)
 {
     s = put_str(s, phase_word[st->ph]);
-    if (st->ph == PH_DOCK || st->ph == PH_SLEEP || st->ph == PH_IDLE) {
+    if (st->ph == PH_DOCK || st->ph == PH_IDLE) {
         s = put_int(put_str(s, " "), shown_c(st, st->sp_force));
     }
     return s;
@@ -415,9 +411,8 @@ static const struct oled_icon *phase_icon(enum phase ph)
         return &icon_flame;
     case PH_READY:
         return &icon_check;
-    case PH_SLEEP:
     case PH_IDLE:
-        return &icon_sleep;
+        return &icon_rest;
     case PH_DOCK:
         return &icon_dock;
     case PH_COOL:

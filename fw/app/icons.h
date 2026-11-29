@@ -20,9 +20,9 @@ static const struct oled_icon icon_bt_off = { 7, 9, bt_rows };
 /* 5x8, charging */
 static const uint16_t bolt_rows[] = { 0x018, 0x00c, 0x006, 0x01f, 0x00c, 0x006, 0x003, 0x001 };
 static const struct oled_icon icon_bolt = { 5, 8, bolt_rows };
-/* 10x8, asleep or idle: "Zz" */
-static const uint16_t sleep_rows[] = { 0x01f, 0x008, 0x004, 0x1e2, 0x09f, 0x040, 0x1e0, 0x000 };
-static const struct oled_icon icon_sleep = { 10, 8, sleep_rows };
+/* 10x8, resting on USB: "Zz" */
+static const uint16_t rest_rows[] = { 0x01f, 0x008, 0x004, 0x1e2, 0x09f, 0x040, 0x1e0, 0x000 };
+static const struct oled_icon icon_rest = { 10, 8, rest_rows };
 /* 7x9, heating */
 static const uint16_t flame_rows[] = { 0x008, 0x018, 0x01c, 0x05e, 0x07e, 0x077, 0x063, 0x063, 0x036 };
 static const struct oled_icon icon_flame = { 7, 9, flame_rows };

@@ -94,6 +94,9 @@ bool charge_docked(void);
 void charge_dock_word_set(bool in, uint16_t mv, uint16_t budget_ma);
 void charge_dock_word_clear(void);
 
+/* A station's word arrived during the current link: the link is the station's, not a phone's. */
+bool charge_dock_word_valid(void);
+
 /* The word's voltage and budget; 0 without a word. */
 uint16_t charge_dock_word_mv(void);
 uint16_t charge_dock_word_budget_ma(void);

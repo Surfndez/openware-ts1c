@@ -29,43 +29,48 @@
  *     difference until the next reset. While it runs
  *     the tip values of sense.c are the ones measured here. A setpoint for reg while reg is already the mode (or
  *     pending) changes only the setpoint, in place: on cap no restart of the reverse mode, the controller keeps its
- *     state; every setpoint written is work (below), so out of the dock on usb it leads to cap.
+ *     state; it does not touch the rest (below).
  *   - reg's power source, reg.src: "cap" (reverse mode at 12 V from the supercapacitor, the setpoint is the user's, or
  *     the boost one while the button is held out of the dock)
  *     or "usb" (charge mode, the pulses come out of the USB node, ~4.4-4.9 V, ~4.8 W per pulse: enough to hold
- *     about 150 deg C and no more; the setpoint is the idle one, the user's but at most REG_IDLE_DC). reg starts in
- *     cap.
+ *     about 150 deg C and no more; the setpoint is the rest one, the user's but at most REG_IDLE_DC). reg starts in
+ *     cap, or in usb when usb is wanted from the start (below).
+ *   - the rest: out of the dock on a 5 V source the iron may be held at the rest setpoint on usb, charging the
+ *     supercapacitor; `rest` says so. Nothing in the tip's behaviour decides it, only the user: a start over Bluetooth
+ *     (SetTemperature starting reg) from a phone sets it, one from the station (a dock word in this link:
+ *     charge_dock_word_valid()), over USB (REQ_HEAT reg) or by the button clears it, a short press
+ *     of the handle's button with reg running toggles it (rest to work: the user's setpoint from the supercapacitor), and
+ *     leaving the dock clears it. A setpoint written while reg runs leaves it as it is.
  *   - one source decision, reg_tick(): usb is wanted while the iron is docked (charge_docked(): the station's word
- *     over Bluetooth, else the contacts' voltage) or has seen no work for REG_IDLE_AFTER_MS; else cap. The one "last
- *     work" moment is idle_ticks (100 ms ticks since it, counted while reg runs, reset by idle_work()): work is, on the
- *     supercapacitor, a pulse of at least 100 ms or a tip more than REG_WORK_BAND_DC below the setpoint in
- *     force, on USB out of the dock the tip cooling REG_IDLE_BAND_DC below the idle setpoint, the iron leaving the
- *     dock (docked true -> false), every setpoint written (Bluetooth SetTemperature, also the same value, or USB),
- *     every setting written, the handle's button held, and reg starting. The dock word "in" is no activity. Switches are not separate events:
- *     the work resets the timer and the decision follows on the next tick.
- *     cap -> usb: wanted, no pulse runs (docked: a running one is cut), and out of the dock the input could start
- *     (charge_input_can_start(): the dock or a source on CC, the NTC in range, not hot or failed); charge_otg(false), and once
- *     charge_input_on() the cycling resumes from usb; if the input is not on REG_SWITCH_MAX_MS after, back to cap
- *     (docked: reg stops). Out of the dock that failure, and the input going off on usb, put the next try at usb
- *     REG_IDLE_AFTER_MS later (usb_after_ticks); it is no work, so the sleep and off timers keep running.
- *     usb -> cap: usb is no longer wanted, or the input is gone (charge_input_on() false: source gone, hot, fail; docked:
- *     back to usb); a running pulse is cut, charge_otg(true), and once a reading taken in reverse mode after that
- *     exists the cycling resumes from cap at the user's setpoint (the boost one while the button is held); with none REG_SWITCH_MAX_MS after, reg stops. Every
+ *     over Bluetooth, else the contacts' voltage), with a USB-C source that can give 9-12 V by the rule by power
+ *     (pd_source_power_hv()), or in the rest; else cap. cap -> usb: wanted, no pulse runs (docked: a running one is cut), and
+ *     out of the dock the input could start (charge_input_can_start(): the dock or a source on CC, the NTC in range, not hot
+ *     or failed; if it could not, the rest is cleared and reg stays on cap); charge_otg(false), and once charge_input_on()
+ *     the cycling resumes from usb; if the input is not on REG_SWITCH_MAX_MS after, back to cap (docked: reg stops), the rest
+ *     cleared. usb -> cap: usb is no longer wanted (the button, leaving the dock), or the input is gone (charge_input_on()
+ *     false: source gone, hot, fail; docked: back to usb; out of the dock the rest is cleared); a running pulse is cut,
+ *     charge_otg(true), and once a reading taken in reverse mode after that exists the cycling resumes from cap at the user's
+ *     setpoint (the boost one while the button is held); with none REG_SWITCH_MAX_MS after, reg stops. Every
  *     resume resets the controller, closes the no-rise window and restarts the timing, and takes no new
  *     cold-junction zero. Each switch is logged. off from any of these states just stops: charge_otg(false) is
  *     harmless when the converter is not in reverse mode.
- *   - reg in the dock: no reverse mode there (charge.c stops it and holds a request for it until the iron is out).
- *     The first cycle comes a second after the mode was applied and goes to usb at once, and so does cap; usb is
- *     whichever input charges, USB-C or the dock. The input going off on usb (a running pulse cut) and the dock coming
- *     back while switching to cap lead to the switch to usb. The station pauses the dock power now and then (2.5 s after
- *     docking, 2 s after an over-current): the word does not follow it, so while the link holds the iron stays docked
- *     through the pause. A station reset drops the link (~1 s supervision timeout): the word is forgotten, the
- *     contacts decide, and its ~4 s power pause is a lift.
- *   - sleep and off: at TS1C_SET_SLEEP_S (not 0) without work reg sleeps: the setpoint in force drops to the sleep
- *     one; any work wakes it (idle_work(), logged with the cause). At TS1C_SET_OFF_S (not 0) the heat is turned off.
+ *   - reg in the dock or at a source above 5 V: no reverse mode there (charge.c stops it and holds a request for it until
+ *     the iron is out). There, and in the rest with a charge running or able to start, reg asks for no reverse mode at its start (only
+ *     a first cycle on cap does, reg_otg_asked): the first cycle comes a second after the mode was applied and goes to usb
+ *     at once, and so does cap in the dock; usb is whichever input charges, USB-C or the dock. The input going
+ *     off on usb (a running pulse cut) and the dock coming back while switching to cap lead to the switch to usb. The
+ *     station pauses the dock power now and then (2.5 s after docking, 2 s after an over-current): the word does not follow
+ *     it, so while the link holds the iron stays docked through the pause. A station reset drops the link (~1 s supervision
+ *     timeout): the word is forgotten, the contacts decide, and its ~4 s power pause is a lift.
+ *   - the off timer: TS1C_SET_OFF_S (not 0) seconds after the start of reg or the last press of the handle's button,
+ *     whichever is later, the heat is turned off (on_ticks, 100 ms ticks); a press starts reg again.
  *   - the button (PA0, button_poll()): held out of the dock, the setpoint is TS1C_SET_BOOST_C; out of the dock three
- *     short presses in a row turn the heat off; a held button is work. With the heat off it does nothing.
- *   - the setpoint in force, reg_sp(): the user's, or the boost one while the button is held out of the dock; docked at most the preheat setting; asleep at most the sleep
+ *     short presses in a row turn the heat off. A single tap (shorter than BUTTON_TAP_TICKS; with the heat off any short press), acted on once
+ *     BUTTON_GAP_TICKS pass after its release with no next press: heat off with a setpoint known (reg.sp_dc, the last one
+ *     written) starts reg at it and clears the rest; reg running, out of the dock and with no source above 5 V, toggles
+ *     the rest; otherwise nothing. Held past BUTTON_TAP_TICKS in the rest it clears the rest, so the boost holds from the
+ *     supercapacitor, and a longer hold for the boost never toggles the rest on its release.
+ *   - the setpoint in force, reg_sp(): the user's, or the boost one while the button is held out of the dock; docked at most the preheat
  *     setting; on USB at most REG_IDLE_DC, but not in an HV dock with a budget (charge_dock_hv()) nor in an HV USB-C charge (charge_usb_hv()). The
  *     settings (enum ts1c_set) live in RAM, factory values after a reset; the station writes them over Bluetooth (ble_iron.c).
  *   - an HV dock with a budget (9 or 12 V): while reg is on usb there (to-usb included) charge.c leaves the heater's PB1
@@ -79,9 +84,8 @@
  *   - a USB-C source that can give 9-12 V (pd_source_power_hv()): the iron "on the wire". There is no reverse mode
  *     under its contract (charge.c), so usb is the only source, as in the dock (reg_tick(), reason "USB-C above 5 V"), and once the charge
  *     runs from USB-C under a 9 or 12 V contract with 1 A or more after the 200 mA (charge_usb_hv()) reg heats from the node at the user's
- *     setpoint, with no REG_IDLE_DC ceiling and the supercapacitor's rules: work is a pulse of at least 100 ms or a tip
- *     below the setpoint (no "idle cooled" rest), the controller's rush and the no-rise stop as on cap; the stops by VBAT and
- *     VBUS stay with cap. The converter stands for each pulse (reg_pulse() gate: charge_heat_pulse(true), PSTOP = 1, before
+ *     setpoint, with no REG_IDLE_DC ceiling and the supercapacitor's rules: the controller's rush and the no-rise stop as on
+ *     cap; the stops by VBAT and VBUS stay with cap. The converter stands for each pulse (reg_pulse() gate: charge_heat_pulse(true), PSTOP = 1, before
  *     PB1 and PA3; the pulse's end in TMR1_IRQHandler, reg_pulse_cut() and pulse_abort() let it go with
  *     charge_heat_pulse(false)), so the heater gets the whole budget of the contract (its current less 200 mA): PB1's PWM7
  *     duty is the least whose k keeps k x V / R within it (node_pulse_ok()), the node at most 10 % above the contract's
@@ -138,19 +142,15 @@
 /* full pulses of this total, at the supercapacitor's power (a weaker wire's count their share), must warm the tip by ... */
 #define REG_WINDOW_MS       2000u
 #define REG_RISE_DC         50          /* ... this much, 0.1 deg C */
-#define REG_IDLE_AFTER_MS   30000u      /* no work for this long: from the supercapacitor to USB */
 #define REG_IDLE_DC         1500        /* the setpoint ceiling on USB, 0.1 deg C */
 #define SET_PREHEAT_C       250         /* factory settings, deg C and s */
-#define SET_SLEEP_C         100
-#define SET_SLEEP_S         300
-#define SET_OFF_S           (SET_SLEEP_S + 1800)
+#define SET_OFF_S           2400
 #define SET_BOOST_C         400
 #define BUTTON_SAMPLE_TICKS 32u         /* TMOS_GetSystemClock() ticks of 625 us: the stock samples the button every 20 ms */
 #define BUTTON_LONG_TICKS   4000u       /* 2.5 s: a press this long or longer is not a short one */
 #define BUTTON_GAP_TICKS    320u        /* 200 ms: the longest gap between presses of a series */
+#define BUTTON_TAP_TICKS    800u        /* 0.5 s: a single press this short toggles the rest; longer is a hold */
 #define BUTTON_SERIES       3u          /* short presses of a series that turn the heat off */
-#define REG_IDLE_BAND_DC    100         /* on USB the tip this far below the idle setpoint is work again */
-#define REG_WORK_BAND_DC    50          /* on the supercapacitor the tip this far below the setpoint is work */
 #define REG_SWITCH_MAX_MS   5000u       /* a source switch that has not come through by then failed */
 /*
  * The tip taken as cold for the zero: at most ZERO_WARM_DC above the handle and ZERO_COLD_DC below it, in 0.1 deg C. A
@@ -208,7 +208,7 @@ static struct {
     uint32_t pulse_permille;        /* the last pulse's power against the supercapacitor's (12 V, PB1 0), 1/1000 */
     int32_t window_dc;              /* tip at its start */
     bool window_open;
-    bool dock_prev;                 /* charge_docked() at the last tick: leaving the dock is work */
+    bool dock_prev;                 /* charge_docked() at the last tick: leaving the dock clears the rest */
 } reg;
 
 /*
@@ -236,8 +236,6 @@ static struct {
 /* The settings, in RAM only: factory values after a reset, written by the station and the phone. */
 static uint16_t setting[TS1C_SET_COUNT] = {
     [TS1C_SET_PREHEAT_C] = SET_PREHEAT_C,
-    [TS1C_SET_SLEEP_C] = SET_SLEEP_C,
-    [TS1C_SET_SLEEP_S] = SET_SLEEP_S,
     [TS1C_SET_OFF_S] = SET_OFF_S,
     [TS1C_SET_BOOST_C] = SET_BOOST_C,
 };
@@ -251,13 +249,12 @@ static struct {
     uint32_t down_at;               /* the last debounced press and release */
     uint32_t up_at;
     unsigned series;                /* short presses of the series so far */
+    bool tap;                       /* the last press was shorter than BUTTON_TAP_TICKS */
 } button;
-static uint32_t idle_ticks;         /* 100 ms ticks since the last work; counts while reg runs */
-/* idle_ticks from which usb is wanted out of the dock: REG_IDLE_AFTER_MS, or 30 s more after the input failed on the
- * way to usb or went off on it, so that a failing input is retried every 30 s without being taken for work */
-static uint32_t usb_after_ticks = REG_IDLE_AFTER_MS / 100u;
-static const char *work_why = "";   /* what the last work was, the reason of a switch it causes */
-static bool asleep;                 /* reg holds the sleep setpoint */
+static bool reg_otg_asked;          /* reg's first cycle has asked charge.c for the reverse mode */
+static uint32_t on_ticks;           /* 100 ms ticks since the start of reg or the last press of the button */
+static bool rest;                   /* out of the dock the iron is wanted on USB at the rest setpoint, charging */
+static const char *cap_why = "";    /* why the rest was cleared since reg_to_usb(): the reason of the way back to cap */
 
 static volatile bool tmr1_done;     /* TMR1_IRQHandler: the pulse has ended */
 static volatile bool pulse_gated;   /* the running pulse holds the converter stopped (charge_heat_pulse()) */
@@ -291,7 +288,7 @@ static bool reg_usb_hv(void)
 }
 
 /* The setpoint the controller works to, 0.1 deg C: the user's, or the boost one while the button is held out of the
- * dock; docked at most the preheat one, asleep at most the sleep one, on USB at most the idle one. */
+ * dock; docked at most the preheat one, on USB at most the rest one. */
 static int32_t reg_sp(void)
 {
     int32_t sp = button.held && !charge_docked() ? setting[TS1C_SET_BOOST_C] * 10 : reg.sp_dc;
@@ -299,23 +296,8 @@ static int32_t reg_sp(void)
     if (charge_docked() && setting[TS1C_SET_PREHEAT_C] * 10 < sp) {
         sp = setting[TS1C_SET_PREHEAT_C] * 10;
     }
-    if (asleep && setting[TS1C_SET_SLEEP_C] * 10 < sp) {
-        sp = setting[TS1C_SET_SLEEP_C] * 10;
-    }
     /* an HV dock with a budget, or an HV USB-C charge, holds the setpoint in force, not only what 5 V gives */
     return reg_usb_side() && !charge_dock_hv() && !charge_usb_hv() && sp > REG_IDLE_DC ? REG_IDLE_DC : sp;
-}
-
-/* The last work moment: work, or the user's activity on the iron; wakes reg if it sleeps, and is the only wake. */
-static void idle_work(const char *why)
-{
-    idle_ticks = 0;
-    usb_after_ticks = REG_IDLE_AFTER_MS / 100u;
-    work_why = why;
-    if (asleep) {
-        asleep = false;
-        log_printf("heat: wake at %lus: %s\n", tick_s, why);
-    }
 }
 
 /* The tip of the last measurement and the tenths of it. */
@@ -325,6 +307,7 @@ static void idle_work(const char *why)
 /* cap -> usb: no new pulse (the caller checked that none runs), the reverse mode stopped, the input comes back. */
 static void reg_to_usb(const char *why)
 {
+    cap_why = "";                   /* only a rest cleared during this stay on usb names the way back */
     reg.src = HEAT_SRC_TO_USB;
     reg.switch_ms = reg.ms;
     charge_otg(false);
@@ -421,7 +404,6 @@ static void reg_abort(void)
     reg.on = false;
     reg.src = HEAT_SRC_CAP;
     reg.pulsing = false;
-    asleep = false;
     sense_tip_release();
 }
 
@@ -446,13 +428,11 @@ static bool reg_is_next(void)
 }
 
 /*
- * A reg setpoint, deg C: work. While reg is already the mode (or pending) only the setpoint changes: the stock reads
- * it every cycle, so the reverse mode and the controller are left alone (out of the dock, reg_tick() takes a USB rest
- * to the supercapacitor on the work). Otherwise reg is requested.
+ * A reg setpoint, deg C. While reg is already the mode (or pending) only the setpoint changes: the stock reads
+ * it every cycle, so the reverse mode and the controller are left alone. Otherwise reg is requested.
  */
 static void reg_setpoint(uint16_t c)
 {
-    idle_work("setpoint");
     reg.sp_dc = (int32_t)c * 10;
     if (reg_is_next()) {
         log_printf("heat: reg sp %ldC\n", reg.sp_dc / 10);
@@ -479,6 +459,9 @@ bool heat_usb_out(const struct usb_setup *req, const uint8_t *data, uint16_t len
         pulse_req = true;
     } else {
         if (req->wValue == HEAT_REG) {
+            if (!reg_is_next()) {
+                rest = false;
+            }
             reg_setpoint(req->wIndex);
         } else {
             requested = (enum mode)req->wValue;
@@ -498,6 +481,10 @@ bool heat_ble_setpoint(uint16_t c)
         heat_off();
         log_printf("heat: mode off (ble)\n");
         return true;
+    }
+    /* a phone's start rests; the station's (button A, the lift from the dock) is work, as a lift has always been */
+    if (!reg_is_next()) {
+        rest = !charge_dock_word_valid();
     }
     reg_setpoint(c);
     ble_owns = true;
@@ -520,7 +507,6 @@ uint16_t heat_setting(enum ts1c_set which)
 void heat_setting_set(enum ts1c_set which, uint16_t value)
 {
     setting[which] = value;
-    idle_work("setting");
 }
 
 uint16_t heat_setpoint_c(void)
@@ -541,7 +527,6 @@ void heat_telemetry(struct heat_tel *t)
     /* The heater sits on the SC8815 node; V^2 / R in mW, divided before the duty so that nothing overflows 32 bits. */
     t->power_dw = t->duty_permille * (vbus_mv * vbus_mv / HEATER_MOHM) / 100000u * pulse_k / 1000u;
     t->tip_mohm = tip_mohm;
-    t->sleep = on && asleep;
     t->heater_on = (R8_TMR0_CTRL_MOD & RB_TMR_OUT_EN) != 0;
 }
 
@@ -565,9 +550,10 @@ static void apply(void)
         NVIC_ICPR = 1u << TMR1_IRQn;
         NVIC_ISER = 1u << TMR1_IRQn;
     }
-    if (mode == MODE_OTG || mode == MODE_REG) {
+    if (mode == MODE_OTG) {
         charge_otg(true);
     }
+    reg_otg_asked = false;
     if (mode == MODE_REG) {
         log_printf("heat: mode reg, sp %ldC\n", reg.sp_dc / 10);
     } else {
@@ -882,7 +868,7 @@ static void reg_measure(void)
 {
     int32_t uv = sense_tc_uv();
     uint32_t pb1 = 0;               /* PWM7 data of this pulse: 0, PB1 at 0, unless node_pulse_ok() sets it */
-    /* a source of the heater's full power, the supercapacitor or the HV wire: its rush, work rule and no-rise stop */
+    /* a source of the heater's full power, the supercapacitor or the HV wire: its rush and no-rise stop */
     bool full = reg.src == HEAT_SRC_CAP || reg_usb_hv();
 
     sense_tip_set(uv);
@@ -891,19 +877,7 @@ static void reg_measure(void)
         reg_stop("SC8815 does not answer", false);
         return;
     }
-    if (reg.src == HEAT_SRC_USB) {
-        /*
-         * The tip cools: in hand, work. No pulse of this cycle; reg_tick() takes it to the supercapacitor on the work.
-         * In the dock the tip below the setpoint is only warming up from the dock, and so it is with a USB-C source that
-         * can give 9-12 V while the contract is still 5 V (usb is the only source then). On an HV USB-C charge there is no
-         * such rest: the wire gives the setpoint's power, and the work rule below is the supercapacitor's.
-         */
-        if (!full && !charge_docked() && !pd_source_power_hv() && reg.pv_dc < reg_sp() - REG_IDLE_BAND_DC) {
-            idle_work("idle cooled");
-            reg.next_ms = reg.ms + REG_IDLE_MS;
-            return;
-        }
-    } else {
+    if (reg.src != HEAT_SRC_USB) {
         if (reg.sc[1] < REG_VBAT_MIN_MV) {
             reg_stop("VBAT below " STR(REG_VBAT_MIN_MV) " mV", true);
             return;
@@ -918,9 +892,6 @@ static void reg_measure(void)
         reg.out = 0;
     }
     if (full) {
-        if (reg.out >= REG_OUT_MAX / 2 || reg.pv_dc < reg_sp() - REG_WORK_BAND_DC) {
-            idle_work("work");
-        }
         if (!reg.window_open || reg.pv_dc - reg.window_dc >= REG_RISE_DC || reg.out < REG_OUT_MAX) {
             reg.window_open = true;
             reg.window_dc = reg.pv_dc;
@@ -956,10 +927,37 @@ static void reg_measure(void)
 }
 
 /*
+ * A single short press, acted on once its series is over: with the heat off it starts reg at the last setpoint known
+ * and clears the rest (the press is the user's own start, not Bluetooth's); with reg running, out of the dock and with
+ * no source above 5 V, it toggles the rest: on to the rest setpoint from USB, off back to the user's from the
+ * supercapacitor.
+ */
+static void button_single(void)
+{
+    if (mode == MODE_OFF && !pending) {
+        if (reg.sp_dc != 0) {
+            rest = false;
+            ble_owns = false;
+            requested = MODE_REG;
+            pending = true;
+            log_printf("heat: on, button, sp %ldC\n", reg.sp_dc / 10);
+        } else {
+            log_printf("heat: button, no setpoint to start with\n");
+        }
+    } else if (mode == MODE_REG && !charge_docked() && !pd_source_power_hv()) {
+        rest = !rest;
+        if (!rest) {
+            cap_why = "button";
+        }
+        log_printf(rest ? "heat: button, rest\n" : "heat: button, work\n");
+    }
+}
+
+/*
  * The button, as the stock's button_Sample20ms 0xF60C and button_Task80ms 0x1A8B0 take it: sampled every 20 ms, held out
  * of the dock it sets the boost setpoint (reg_sp()), and out of the dock a series of BUTTON_SERIES short presses
- * (under 2.5 s, each starting within 200 ms of the release of the one before) turns the heat off. A held button is work, the only effect
- * it has on the idle timer: it wakes reg from sleep and out of the dock takes a USB rest to the supercapacitor.
+ * (under 2.5 s, each starting within 200 ms of the release of the one before) turns the heat off. A series of one press
+ * is button_single(), a series of two nothing. Every press restarts the off timer (on_ticks).
  */
 static void button_poll(void)
 {
@@ -975,11 +973,13 @@ static void button_poll(void)
         button.held = pressed;
         if (pressed) {
             button.down_at = now;
+            on_ticks = 0;
             if (now - button.up_at > BUTTON_GAP_TICKS) {
                 button.series = 0;
             }
         } else {
             button.up_at = now;
+            button.tap = now - button.down_at < BUTTON_TAP_TICKS;
             button.series = now - button.down_at < BUTTON_LONG_TICKS ? button.series + 1u : 0u;
             if (button.series == BUTTON_SERIES) {
                 button.series = 0;
@@ -991,8 +991,18 @@ static void button_poll(void)
         }
     }
     button.raw = pressed;
-    if (button.held && reg.on) {
-        idle_work("button");
+    if (!button.held && button.series != 0 && now - button.up_at > BUTTON_GAP_TICKS) {
+        /* with the heat off there is no boost to tell a hold from: any short press starts it */
+        if (button.series == 1u && (button.tap || (mode == MODE_OFF && !pending))) {
+            button_single();
+        }
+        button.series = 0;
+    }
+    /* a hold in the rest is for the boost, which the rest's 150 deg C ceiling would hide: to work */
+    if (button.held && now - button.down_at >= BUTTON_TAP_TICKS && rest && reg.on && !charge_docked()) {
+        rest = false;
+        cap_why = "button held";
+        log_printf("heat: button held, work\n");
     }
     /* logged as reg_sp() applies it: a press in the dock boosts once the iron is lifted, a docked iron stops it */
     if ((button.held && reg.on && !charge_docked()) != button.boosting) {
@@ -1028,7 +1038,7 @@ void heat_poll(void)
 
 /*
  * Cycling (re)starts from the source src, at the first cycle and after each switch: the controller's state is
- * reset, the no-rise window closed, the timing restarted, the idle timer too. A switch brings no new zero.
+ * reset, the no-rise window closed, the timing restarted. A switch brings no new zero.
  */
 static void reg_resume(enum heat_src src)
 {
@@ -1085,7 +1095,7 @@ static void reg_begin(uint32_t s_now)
     heated = true;
     dock_refused_logged = false;
     pb1_logged = -1;
-    idle_work("reg start");
+    on_ticks = 0;
     reg.dock_prev = charge_docked();
     reg_resume(HEAT_SRC_CAP);
     reg.pv_dc = sense_tip_dc(uv);
@@ -1105,30 +1115,15 @@ static void reg_log(uint32_t s_now)
     reg.duty_us = 0;
 }
 
-/* The no-work timer's tick: sleep, then off. False once the heat is off. */
-static bool reg_idle_tick(void)
-{
-    idle_ticks++;
-    if (!asleep && setting[TS1C_SET_SLEEP_S] != 0 && idle_ticks >= setting[TS1C_SET_SLEEP_S] * 10u) {
-        asleep = true;
-        log_printf("heat: sleep at %lus, sp %ldC\n", tick_s, reg_sp() / 10);
-    }
-    if (setting[TS1C_SET_OFF_S] != 0 && idle_ticks >= setting[TS1C_SET_OFF_S] * 10u) {
-        log_printf("heat: off at %lus: no work for %lus\n", tick_s, idle_ticks / 10u);
-        heat_off();
-        return false;
-    }
-    return true;
-}
-
 /*
- * The reg mode's part of a tick: the first cycle, then the one source decision and the switches that are decided by the
- * charge state (the work that feeds it is in reg_measure() and idle_work()), then the 1 Hz line. reading: the reverse
- * mode holds a reading taken in it. Docked, or with a USB-C source that can give 9-12 V by the rule by power
- * (pd_source_power_hv(): pd.c holds its contract at 5 V until the reverse mode has stopped and the node come down, and
- * charge.c bars the reverse mode above 5 V), usb is the only source: the first cycle, a second after the mode was
- * applied, goes to usb at once, so do cap and to-cap, an input that goes off on usb is waited for there, and one that
- * does not start stops reg; lifting is work, so out of the dock without such a source usb goes to cap.
+ * The reg mode's part of a tick: the first cycle, then the off timer, the one source decision and the switches that are
+ * decided by the charge state, then the 1 Hz line. reading: the reverse mode holds a reading taken in it. Docked, or
+ * with a USB-C source that can give 9-12 V by the rule by power (pd_source_power_hv(): pd.c holds its contract at 5 V
+ * until the reverse mode has stopped and the node come down, and charge.c bars the reverse mode above 5 V), usb is the
+ * only source: the first cycle, a second after the mode was applied, goes to usb at once, so do cap and to-cap, an input
+ * that goes off on usb is waited for there, and one that does not start stops reg; lifting clears the rest, so out of the
+ * dock without such a source usb goes to cap. In the rest, out of the dock, usb is wanted too, but its input may fail:
+ * then the rest is cleared and cap is the source.
  */
 static void reg_tick(uint32_t ticks, bool reading)
 {
@@ -1139,34 +1134,52 @@ static void reg_tick(uint32_t ticks, bool reading)
 
     tick_s = ticks / 10u;
     if (!reg.on) {
-        if (no_rev ? ticks - applied >= 10u : reading) {
+        /* a charge already running counts too: the rest takes it as it is */
+        bool usb_first = no_rev || (rest && (charge_input_on() || charge_input_can_start()));
+
+        /* only a start on the supercapacitor asks for the reverse mode: one going to usb leaves the charge running */
+        if (!usb_first && !reg_otg_asked) {
+            charge_otg(true);
+            reg_otg_asked = true;
+        }
+        if (usb_first ? ticks - applied >= 10u : reading) {
             reg_begin(tick_s);
-            if (no_rev) {
-                reg_to_usb(why);
+            if (usb_first) {
+                reg_to_usb(no_rev ? why : "rest");
             }
         }
         return;
     }
     if (reg.dock_prev && !dock) {
-        idle_work("out of the dock");
+        rest = false;
+        cap_why = "out of the dock";
     }
     reg.dock_prev = dock;
-    if (!reg_idle_tick()) {
+    want_usb = no_rev || rest;
+    on_ticks++;
+    if (setting[TS1C_SET_OFF_S] != 0 && on_ticks >= setting[TS1C_SET_OFF_S] * 10u) {
+        log_printf("heat: off at %lus: %lus since the start or the button\n", tick_s, on_ticks / 10u);
+        heat_off();
         return;
     }
-    want_usb = no_rev || idle_ticks >= usb_after_ticks;
     switch (reg.src) {
     case HEAT_SRC_CAP:
         if (no_rev) {
             reg_pulse_cut();        /* the reverse mode is being stopped under it */
         }
-        if (want_usb && !reg.pulsing && (no_rev || charge_input_can_start())) {
-            reg_to_usb(no_rev ? why : "no work for 30 s");
+        if (want_usb && !reg.pulsing) {
+            if (no_rev || charge_input_can_start()) {
+                reg_to_usb(no_rev ? why : "rest");
+            } else {
+                rest = false;
+                log_printf("heat: no rest at %lus, the input cannot start\n", tick_s);
+            }
         }
         break;
     case HEAT_SRC_TO_USB:
         if (!want_usb) {
-            reg_to_cap(work_why);           /* lifted or worked while switching: the same decision as on usb */
+            /* the rest cleared or the dock left while switching, else the source above 5 V is gone */
+            reg_to_cap(*cap_why != '\0' ? cap_why : "USB-C no longer above 5 V");
         } else if (charge_input_on()) {
             reg_resume(HEAT_SRC_USB);
         } else if (reg.ms - reg.switch_ms >= REG_SWITCH_MAX_MS) {
@@ -1175,19 +1188,19 @@ static void reg_tick(uint32_t ticks, bool reading)
                          false);
                 return;
             }
-            usb_after_ticks = idle_ticks + REG_IDLE_AFTER_MS / 100u;
+            rest = false;
             reg_to_cap("input did not come back");
         }
         break;
     case HEAT_SRC_USB:
         if (!want_usb) {
-            reg_to_cap(work_why);
+            reg_to_cap(*cap_why != '\0' ? cap_why : "USB-C no longer above 5 V");
         } else if (!charge_input_on()) {
             if (no_rev) {
                 reg_pulse_cut();
                 reg_to_usb(dock ? "dock present, input off" : "USB-C above 5 V, input off");
             } else {
-                usb_after_ticks = idle_ticks + REG_IDLE_AFTER_MS / 100u;
+                rest = false;
                 reg_to_cap("input off");
             }
         }

@@ -26,17 +26,17 @@ STRINGS = {
     'big': [DIGITS, '-'],                                       # the tip temperature, '---' with no link
     'ter16b': [DIGITS, '-.W', 'OFF', 'CF'],                     # temperatures, watts, OFF, the unit letter
     'ter12b': [DIGITS, ':/W', 'CF',
-               'NO LINK', 'OFF  HOT', 'DOCK ', 'SLEEP ', 'IDLE ', 'HEATING', 'COOLING', 'READY', 'waiting for data',
-               'SETTINGS', 'Work Temp', 'Boost Temp', 'Preheat Temp', 'Sleep Temp',
-               'Sleep Time', 'Idle Time', 'Temp Unit', 'Temp Step', 'Back Light', 'Screen', 'No-PD Heat', 'PD', 'Versions',
+               'NO LINK', 'OFF  HOT', 'DOCK ', 'IDLE ', 'HEATING', 'COOLING', 'READY', 'waiting for data',
+               'SETTINGS', 'Work Temp', 'Boost Temp', 'Preheat Temp',
+               'Idle Time', 'Temp Unit', 'Temp Step', 'Back Light', 'Screen', 'No-PD Heat', 'PD', 'Versions',
                'NO PD', 'Off', 'On',                            # NO PD in place of OFF; the No-PD Heat item's values
                'Classic', 'Budget', 'Power flow', 'Dial', 'Graph', 'Sources', 'Trend',  # the Screen item's values
                'HW / FW', 'S: 1.80', 'P: --'],                 # the Versions rows; the loader's version is "1.80"
     'x5x7': [DIGITS, '.:+-mVW', '---',
-             'A: on', 'search', 'searching', 'DOCK ', 'SLEEP ', 'IDLE ', 'COOLING', 'COLD', 'HEATING', 'READY',
+             'A: on', 'search', 'searching', 'DOCK ', 'IDLE ', 'COOLING', 'COLD', 'HEATING', 'READY',
              'NO LINK',
              'SC', 'CHG', 'FULL', 'HEAT', 'OFF', 'ERR', 'EMPTY', 'TIP ', 'LEFT ', 'FULL ', 'USB ', 'CAP ONLY',
-             'NO INPUT', 'CAP FULL', 'CAP +', 'SET', 'saved', 'max = Preheat Temp', 'max = Work Temp',
+             'NO INPUT', 'CAP FULL', 'CAP +', 'SET', 'saved', 'max = Work Temp',
              'NO CHIP', 'NO SOURCE', 'NO PD', 'WAIT CAPS', 'NEGOTIATING', 'CC1 USB', 'CC2 1.5A', '3A',  # the PD page
              ' dock ', 'PPS ', 'AVS', 'BAT', 'VAR', '5V ONLY', 'svc max ', 'us', 'PD3 ', 'V CHANGE', 'req ', '+'],
 }

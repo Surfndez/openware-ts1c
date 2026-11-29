@@ -5,8 +5,7 @@
  * The controls, after the stock station's (docs/station.md 3.4): the encoder moves the target temperature (Work Temp
  * of the settings) by Temp Step a step, in the unit of Temp Unit; 0.5 s after the last step, if the iron is heating,
  * the target is written to it over Bluetooth; with the heat off the home screen shows the target for 2 s where it shows
- * OFF. A short press of button A turns the heat off (writes 0) or on (writes the target); with the iron asleep it writes
- * the target, which wakes it. Taking the iron out of the dock turns the heat on with the target if it is off. Neither
+ * OFF. A short press of button A turns the heat off (writes 0) or on (writes the target). Taking the iron out of the dock turns the heat on with the target if it is off. Neither
  * turns it on while neither the station's USB-C source (pd_source_hv()) nor the iron's (its telemetry word PD_HV) offers
  * PD above 5 V and No-PD Heat is Off: the home screen shows NO PD for 2 s where it shows OFF.
  *
@@ -85,19 +84,18 @@ static uint32_t nopd_until;
 static uint32_t anim_at;                /* the next redraw tick */
 
 /* The first TEMP_CHAIN temperatures, in this order, are each at most the one before; Boost stands apart from them. */
-enum temp { TEMP_WORK, TEMP_PREHEAT, TEMP_SLEEP, TEMP_BOOST, TEMP_COUNT };
+enum temp { TEMP_WORK, TEMP_PREHEAT, TEMP_BOOST, TEMP_COUNT };
 #define TEMP_CHAIN          TEMP_BOOST
 
 enum item {
     ITEM_HOME = -1,
-    ITEM_WORK, ITEM_BOOST, ITEM_PREHEAT, ITEM_SLEEP, ITEM_SLEEP_TIME, ITEM_IDLE_TIME, ITEM_UNIT, ITEM_STEP,
+    ITEM_WORK, ITEM_BOOST, ITEM_PREHEAT, ITEM_IDLE_TIME, ITEM_UNIT, ITEM_STEP,
     ITEM_LIGHT, ITEM_SCREEN, ITEM_NOPD, ITEM_PD, ITEM_VERSIONS, ITEM_COUNT
 };
 
 static const char *const item_label[ITEM_COUNT] = {
     [ITEM_WORK] = "Work Temp", [ITEM_BOOST] = "Boost Temp", [ITEM_PREHEAT] = "Preheat Temp",
-    [ITEM_SLEEP] = "Sleep Temp",
-    [ITEM_SLEEP_TIME] = "Sleep Time", [ITEM_IDLE_TIME] = "Idle Time", [ITEM_UNIT] = "Temp Unit",
+    [ITEM_IDLE_TIME] = "Idle Time", [ITEM_UNIT] = "Temp Unit",
     [ITEM_STEP] = "Temp Step", [ITEM_LIGHT] = "Back Light", [ITEM_SCREEN] = "Screen",
     [ITEM_NOPD] = "No-PD Heat", [ITEM_PD] = "PD", [ITEM_VERSIONS] = "Versions",
 };
@@ -106,9 +104,9 @@ static int menu_item = ITEM_HOME;       /* the selected item, ITEM_HOME outside 
 static bool menu_edit;                  /* the selected item is being edited, on Versions and PD its page shown; never at home */
 static uint32_t menu_until;             /* home at this time */
 static bool menu_saved;                 /* the last change has been saved, no input since */
-static int menu_limit = -1;             /* the last step stopped at this temperature (enum temp), no input since */
+static bool menu_capped;                /* the last Preheat Temp step stopped at Work Temp, no input since */
 static uint16_t *const temp_c[TEMP_COUNT] = {
-    &station_settings.work_c, &station_settings.preheat_c, &station_settings.sleep_c, &station_settings.boost_c,
+    &station_settings.work_c, &station_settings.preheat_c, &station_settings.boost_c,
 };
 static int temp_f[TEMP_COUNT];          /* the temperatures in deg F; the one the encoder steps while Temp Unit is deg F */
 
@@ -163,8 +161,6 @@ static enum temp item_temp(int item)
         return TEMP_BOOST;
     case ITEM_PREHEAT:
         return TEMP_PREHEAT;
-    case ITEM_SLEEP:
-        return TEMP_SLEEP;
     default:
         return TEMP_WORK;
     }
@@ -281,12 +277,10 @@ static enum value_kind item_value(int item, char *text)
     case ITEM_WORK:
     case ITEM_BOOST:
     case ITEM_PREHEAT:
-    case ITEM_SLEEP:
         put_uint(text, (unsigned)temp_shown(item_temp(item)));
         return VALUE_DEGREE;
-    case ITEM_SLEEP_TIME:
     case ITEM_IDLE_TIME:
-        v = item == ITEM_SLEEP_TIME ? set->sleep_s : set->idle_s;
+        v = set->idle_s;
         text = put_uint(text, v / 60u);
         *text++ = ':';
         *text++ = (char)('0' + v % 60u / 10u);
@@ -553,13 +547,12 @@ static void draw_menu(const struct station_link *link)
 
     oled_line_v_dashed(126, MENU_Y, MENU_Y + list_h - 1, 1);
     oled_rect(125, ty0, 127, ty0 + th - 1, OLED_FILL);
-    if (menu_limit >= 0) {
+    if (menu_capped) {
         /* the ceiling: a hint in place of the row below */
         int y = MENU_Y + (idx - first + 1) * MENU_ROW_H;
 
         oled_rect(0, y, 123, y + MENU_ROW_H - 1, OLED_CLEAR);
-        put_str(put_str(put_str(text, "max = "), menu_limit == TEMP_WORK ? "Work" : "Preheat"), " Temp");
-        oled_text(&font_x5x7, 7, y + 3, text, OLED_LEFT, OLED_TOP_CAP);
+        oled_text(&font_x5x7, 7, y + 3, "max = Work Temp", OLED_LEFT, OLED_TOP_CAP);
         oled_bitmap(0, y + 3, &icon_lock, OLED_FILL);
     }
 }
@@ -616,13 +609,7 @@ static void menu_encoder_step(int dir, uint32_t now)
         temp_step(TEMP_BOOST, dir);
         break;
     case ITEM_PREHEAT:
-    case ITEM_SLEEP:
-        if (temp_step(item_temp(menu_item), dir)) {
-            menu_limit = item_temp(menu_item) - 1;      /* the temperature above it */
-        }
-        break;
-    case ITEM_SLEEP_TIME:
-        set->sleep_s = (uint16_t)clamp_int(set->sleep_s + dir * SET_TIME_STEP_S, SET_SLEEP_MIN_S, SET_SLEEP_MAX_S);
+        menu_capped = temp_step(TEMP_PREHEAT, dir);
         break;
     case ITEM_IDLE_TIME:
         set->idle_s = (uint16_t)clamp_int(set->idle_s + dir * SET_TIME_STEP_S, SET_IDLE_MIN_S, SET_IDLE_MAX_S);
@@ -659,7 +646,7 @@ static void menu_input(uint32_t now)
 {
     menu_until = now + MENU_TIMEOUT_TICKS;
     menu_saved = false;
-    menu_limit = -1;
+    menu_capped = false;
     redraw = true;
 }
 
@@ -697,7 +684,7 @@ static void heat_write(uint16_t c)
 
 /*
  * A short press and release of a button. At home B opens the menu on its first item, and A turns the heat off, or on
- * with the target; an iron asleep is woken with the target instead of being turned off. In the menu list A starts editing
+ * with the target. In the menu list A starts editing
  * the selected item and B goes home; while editing A and B go back to the list.
  */
 static void key_pressed(unsigned key, uint32_t now)
@@ -725,7 +712,7 @@ static void key_pressed(unsigned key, uint32_t now)
         return;
     }
     if (heat_on(link)) {
-        heat_write(link->tel[TS1C_TEL_SLEEP] == 0 ? 0u : station_settings.work_c);
+        heat_write(0);
     } else if (heat_may_start(now)) {
         heat_write(station_settings.work_c);
     }

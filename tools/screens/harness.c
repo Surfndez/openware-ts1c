@@ -4,9 +4,9 @@
  * 1024 bytes) goes to stdout. tools/screens.py writes the frames and turns the framebuffers into PNGs.
  *
  * A frame, whitespace-separated numbers:
- *   screen item edit saved limit anim linked docked
+ *   screen item edit saved capped anim linked docked
  *                                                station_settings.screen; the menu item (-1 home); whether it is
- *                                                being edited (0 the list); its saved mark; its ceiling hint (-1 none);
+ *                                                being edited (0 the list); its saved mark; whether the ceiling hint shows (0/1);
  *                                                the chevrons' phase; the link; the station's dock sensor
  *   TS1C_TEL_COUNT words                         the telemetry of the reading on show
  *   n, then n x (tip_dc power_dw reg_sp_c reg_src)  the readings before it, the oldest first, the last one the reading
@@ -69,16 +69,16 @@ static bool read_int(int *v)
 /* One frame from stdin into the link, the history and the user interface's state; false at the end of the input. */
 static bool read_frame(void)
 {
-    int screen, item, edit, saved, limit, anim_phase, linked, dk, n, v;
+    int screen, item, edit, saved, capped, anim_phase, linked, dk, n, v;
 
-    if (scanf("%d %d %d %d %d %d %d %d", &screen, &item, &edit, &saved, &limit, &anim_phase, &linked, &dk) != 8) {
+    if (scanf("%d %d %d %d %d %d %d %d", &screen, &item, &edit, &saved, &capped, &anim_phase, &linked, &dk) != 8) {
         return false;
     }
     station_settings.screen = (uint8_t)screen;
     menu_item = item;
     menu_edit = edit != 0;
     menu_saved = saved != 0;
-    menu_limit = limit;
+    menu_capped = capped != 0;
     anim = (unsigned)anim_phase;
     docked = dk != 0;
     for (unsigned i = 0; i < TS1C_TEL_COUNT; i++) {

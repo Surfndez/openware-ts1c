@@ -7,18 +7,19 @@
  * is held out of the dock), and the USB input through the charge
  * mode (pulses of ~4.8 W, enough for about 150 deg C: the setpoint is then at most 150 deg C). It starts on the
  * supercapacitor and decides the source in one place: USB while the iron is docked (charge_docked(): the station's word
- * over Bluetooth, else the dock contacts' voltage) or after 30 s with no work while the charge could start, the
- * supercapacitor otherwise. Work (a pulse of at least 100 ms or a tip 5 deg C below the setpoint on the
- * supercapacitor, the tip cooling 10 deg C below the idle setpoint on USB, leaving the dock, a setpoint or a setting
- * written, the handle's button held) restarts that 30 s and brings reg back to the supercapacitor; the input going off does too. A switch that has not
- * come through in 5 s goes back to the supercapacitor (the input did not start) or stops reg (the reverse mode did
- * not start, or the dock's input did not start). Only the source cap has the VBAT, VBUS and no-rise protections. In
- * the dock reg runs only from the input that charges (USB-C or the dock), at most 150 deg C: it goes there at once,
- * the tip cooling and a new setpoint do not matter there, and an input going off or the dock coming back during a
- * switch to the supercapacitor takes it back to the input; lifted out, it goes to the supercapacitor at the user's
- * setpoint (the boost one while the button is held), also while USB-C still charges. Out of the dock three short
- * presses of the button turn the heat off; heat_init() sets the button's pin up. The same last-work moment puts reg to sleep (the sleep
- * setpoint) and then turns the heat off; the setpoint in the dock is at most the preheat setting. The setpoint also comes over
+ * over Bluetooth, else the dock contacts' voltage), with a USB-C source that can give 9-12 V, or in the rest, the
+ * supercapacitor otherwise. The rest is the user's: a phone's start over Bluetooth sets it, a start by the station, over
+ * USB or by the button clears it, a short press of the handle's button with reg running toggles it (out of the dock, on a 5 V source), and
+ * leaving the dock clears it; nothing in the tip's temperature or the time decides it. A switch that has not
+ * come through in 5 s goes back to the supercapacitor (the input did not start, the rest is cleared) or stops reg (the
+ * reverse mode did not start, or the dock's input did not start). Only the source cap has the VBAT, VBUS and no-rise
+ * protections. In the dock reg runs only from the input that charges (USB-C or the dock), at most 150 deg C: it goes
+ * there at once, and an input going off or the dock coming back during a switch to the supercapacitor takes it back to
+ * the input; lifted out, it goes to the supercapacitor at the user's setpoint (the boost one while the button is held),
+ * also while USB-C still charges. Out of the dock three short presses of the button turn the heat off, a single one
+ * with the heat off starts reg at the last setpoint; heat_init() sets the button's pin up. TS1C_SET_OFF_S after the
+ * start of reg or the last press of the button the heat is turned off; the setpoint in the dock is at most the preheat
+ * setting. The setpoint also comes over
  * Bluetooth (SetTemperature, ble_iron.c): it starts or changes the reg mode in place and, at 0, turns the heat
  * off; the loss of the link stops the heat whose last command came over Bluetooth. Nothing of it runs until
  * commanded; off stops the reverse mode, a pending pulse, the reg mode and the readings after a pulse at
@@ -51,7 +52,7 @@ bool heat_ble_setpoint(uint16_t c);
 /* The Bluetooth link ended: stops the heat if Bluetooth owns it and a mode is on or pending. */
 void heat_ble_link_lost(void);
 
-/* A setting of enum ts1c_set, in RAM, factory values after a reset; setting one counts as the user's activity (wakes reg). */
+/* A setting of enum ts1c_set, in RAM, factory values after a reset. */
 uint16_t heat_setting(enum ts1c_set which);
 void heat_setting_set(enum ts1c_set which, uint16_t value);
 
@@ -68,12 +69,11 @@ enum heat_src { HEAT_SRC_CAP, HEAT_SRC_TO_USB, HEAT_SRC_USB, HEAT_SRC_TO_CAP };
 struct heat_tel {
     uint8_t  mode;                  /* HEAT_OFF, HEAT_RTIP, HEAT_OTG or HEAT_REG (a pending request is not yet the mode) */
     uint8_t  src;                   /* reg's power source, enum heat_src */
-    uint16_t reg_sp_c;              /* the setpoint the controller works to now, deg C (on USB at most the idle one) */
+    uint16_t reg_sp_c;              /* the setpoint the controller works to now, deg C (on USB at most the rest one) */
     uint32_t pulse_us;              /* the last pulse length, us */
     uint32_t duty_permille;         /* heater on-time over the last full second, per mille */
     uint32_t power_dw;              /* estimated heater power, 0.1 W */
     uint32_t tip_mohm;              /* the last tip resistance measured by rtip since the reset, mOhm; 0 if none */
-    bool     sleep;                 /* reg holds the sleep setpoint */
     bool     heater_on;             /* a heater pulse is on now: TMR0 PWM on PA3 runs */
 };
 

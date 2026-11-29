@@ -28,11 +28,11 @@ BENCH_LOG = os.path.join(ROOT, 'tools', 'screens', 'bench.log')
 IRONOS_H = os.path.join(ROOT, 'fw', 'app', 'ironos.h')
 
 SCREENS = ['classic', 'budget', 'flow', 'dial', 'graph', 'sources', 'trend']     # enum screen in home_station.h
-STATES = ['heat', 'hold', 'dock', 'sleep', 'idle', 'off', 'nolink']
-# name, item, edit, saved, limit
-MENU = [('menu_list', 0, 0, 0, -1), ('menu_list_end', 12, 0, 0, -1), ('menu_work', 0, 1, 0, -1),
-        ('menu_limit', 3, 1, 0, 1), ('menu_saved', 0, 1, 1, -1), ('menu_time', 4, 1, 0, -1),
-        ('menu_nopd', 10, 1, 0, -1), ('menu_pd', 11, 1, 0, -1)]
+STATES = ['heat', 'hold', 'dock', 'idle', 'off', 'nolink']
+# name, item, edit, saved, capped
+MENU = [('menu_list', 0, 0, 0, 0), ('menu_list_end', 10, 0, 0, 0), ('menu_work', 0, 1, 0, 0),
+        ('menu_limit', 2, 1, 0, 1), ('menu_saved', 0, 1, 1, 0), ('menu_time', 3, 1, 0, 0),
+        ('menu_nopd', 8, 1, 0, 0), ('menu_pd', 9, 1, 0, 0)]
 WORK_C = 300                                            # Work Temp of the firmware's default settings
 HEATER_OHM = 4.19
 HIST_LEN = 128
@@ -97,7 +97,7 @@ def q(x, k):
     return int(round(x * k))
 
 
-def state(t, docked, cs, switches, bc_lvl, vin, dock_v, sp_user=WORK_C, ibus=0.0, sleep=False, **over):
+def state(t, docked, cs, switches, bc_lvl, vin, dock_v, sp_user=WORK_C, ibus=0.0, **over):
     """The station's view of the bench second t with the power path given: docked is the station's own dock sensor."""
     r = dict(R[t])
     r.update(over)
@@ -109,7 +109,7 @@ def state(t, docked, cs, switches, bc_lvl, vin, dock_v, sp_user=WORK_C, ibus=0.0
                  DUTY_PERMILLE=r['duty'] * 10, VBAT_MV=q(r['vbat'], 1000), VBUS_MV=q(r['vbus'], 1000),
                  IBAT_MA=q(r['ibat'], 1000), IBUS_MA=q(ibus, 1000), VIN_MV=q(vin, 1000), DOCK_MV=q(dock_v, 1000),
                  VINREG_MV=q(vinreg, 1000), REG_SRC=SRC_CODE.get(r['src'], 0), CHARGE_STATE=cs, BC_LVL=bc_lvl,
-                 SLEEP=1 if sleep else 0, SWITCHES=switches, SC_OK=1, HEAT_MODE=4 if sp_user else 0)
+                 SWITCHES=switches, SC_OK=1, HEAT_MODE=4 if sp_user else 0)
     for k, v in words.items():
         tel[T[k]] = v
     hist = [(q(a, 10), q(b, 10), int(c), 0 if d else 2)
@@ -122,7 +122,7 @@ def state(t, docked, cs, switches, bc_lvl, vin, dock_v, sp_user=WORK_C, ibus=0.0
 
 def states():
     s = {}
-    # heating right after the lift from the dock (the second lift of the run: asleep at 100 C, lifted at 480 s,
+    # heating right after the lift from the dock (the second lift of the run: held at 100 C in the dock, lifted at 480 s,
     # 100 -> 300 C in 10 s on 12 V). No input: the run's USB-C cable is taken out, all comes from the supercapacitor
     s['heat'] = state(486, False, cs=5, switches=SW_SC8815 | SW_REVERSE | SW_HEATER, bc_lvl=0, vin=0.0, dock_v=0.3)
     # holding the setpoint out of the dock, the USB-C cable plugged in but not used (reverse mode: both input switches
@@ -133,10 +133,7 @@ def states():
     # 984 mA limit), the run itself charged from USB-C
     s['dock'] = state(173, True, cs=1, switches=SW_DOCK | SW_SC8815, bc_lvl=0, vin=0.0, dock_v=4.64, vbus=4.45,
                       ibus=0.93, sp=150)
-    # asleep in the dock: reg holds 100 C from the input, the charge has ended (eoc keeps the dock switch closed)
-    s['sleep'] = state(330, True, cs=2, switches=SW_DOCK | SW_SC8815, bc_lvl=0, vin=0.0, dock_v=4.85, vbus=4.80,
-                       ibus=0.02, ibat=0.0, sleep=True, sp=100)
-    # idle out of the dock on USB-C: no work for 30 s, reg holds 150 C from the input while the supercapacitor charges
+    # the rest out of the dock on USB-C: reg holds 150 C from the input while the supercapacitor charges
     # from USB-C (the run's 175 s, which was in the dock: 300 C, back on USB, cooled to 150 C)
     idle = state(175, False, cs=1, switches=SW_USB | SW_SC8815, bc_lvl=1, vin=4.95, dock_v=0.3)
     s['idle'] = idle
@@ -158,8 +155,8 @@ def states():
     return s
 
 
-def frame(st, screen, item=-1, edit=0, saved=0, limit=-1, anim=0):
-    lines = ['%d %d %d %d %d %d %d %d' % (screen, item, edit, saved, limit, anim, st['linked'], st['docked']),
+def frame(st, screen, item=-1, edit=0, saved=0, capped=0, anim=0):
+    lines = ['%d %d %d %d %d %d %d %d' % (screen, item, edit, saved, capped, anim, st['linked'], st['docked']),
              ' '.join(map(str, st['tel'])), str(len(st['hist']))]
     lines += ['%d %d %d %d' % h for h in st['hist']]
     return '\n'.join(lines) + '\n'
@@ -208,8 +205,8 @@ def main():
     for k, name in enumerate(SCREENS):
         for st in STATES:
             pics['%s_%s' % (name, st)] = picture(draw(harness, [frame(s[st], k)]))
-    for name, item, edit, saved, limit in MENU:
-        pics[name] = picture(draw(harness, [frame(s['hold'], 0, item, edit, saved, limit)]))
+    for name, item, edit, saved, capped in MENU:
+        pics[name] = picture(draw(harness, [frame(s['hold'], 0, item, edit, saved, capped)]))
     for name, im in pics.items():
         im.save(os.path.join(out_dir, name + '.png'))
     sheet(pics, os.path.join(out_dir, 'sheet.png'))
