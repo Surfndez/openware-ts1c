@@ -283,9 +283,9 @@ PineSAM and PineTool clients use, so that a phone can stand in for the station l
   reads 400 °C or more. A new TEMP while `reg` runs on the supercap changes the setpoint in place,
   without restarting the reverse mode. It stops on its own, with a `heat: reg stop` line, when the SC8815 does not answer, the supercap
   reads below 2.6 V, the node below 10.8 V, or 2 s of full pulses warm the tip by less than
-  5 °C. Its first cycle after a reset with nothing heated before sets the thermocouple's zero: if the
-  tip reads within 12 °C of the handle, every tip reading is shifted to the handle's temperature until
-  the next reset. `heat: reg ...` logs the source, setpoint, tip, pulse, duty and the SC8815 once a second.
+  5 °C. The thermocouple's zero is set a second after a reset (or, if the tip was not cold then, by reg's
+  first cycle with nothing heated before): if the tip reads at most 2 °C above and 12 °C below the handle, every tip reading is
+  shifted to the handle's temperature until the next reset. `heat: reg ...` logs the source, setpoint, tip, pulse, duty and the SC8815 once a second.
   `reg` has two power sources and starts on the first: the supercap through the reverse mode (`src cap`,
   the setpoint TEMP) and the USB input while it charges (`src usb`, pulses of ~4.8 W out of the USB node,
   the setpoint at most 150 °C). One place decides which: USB is wanted while the iron is docked, or after 30 s without

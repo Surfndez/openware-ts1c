@@ -23,9 +23,10 @@
  *     mode stops (off) on: no SC8815 answer, no reading in reverse mode REG_SWITCH_MAX_MS after a switch to cap
  *     asked for it, and, from the source cap only, VBAT < 2600 mV, VBUS < OTG_VBUS_MIN_MV,
  *     no 5 deg C rise in 2 s of full pulses. No pulse starts while the tip reads 400 deg C or more; the tip can overshoot past it after the
- *     last pulse. Before the first cycle after the reset the thermocouple's zero is moved to the cold
- *     junction, as IronOS does: if nothing heated since the reset and the tip reads within 12 deg C of the
- *     handle, every tip reading of sense.c is shifted by the difference until the next reset. While it runs
+ *     last pulse. A second after the reset (or, if the tip was not cold then, before the first cycle with nothing
+ *     heated since the reset) the thermocouple's zero is moved to the cold junction, as IronOS does: if the tip
+ *     reads at most 2 deg C above and 12 deg C below the handle, every tip reading of sense.c is shifted by the
+ *     difference until the next reset. While it runs
  *     the tip values of sense.c are the ones measured here. A setpoint for reg while reg is already the mode (or
  *     pending) changes only the setpoint, in place: on cap no restart of the reverse mode, the controller keeps its
  *     state; every setpoint written is work (below), so out of the dock on usb it leads to cap.
@@ -139,7 +140,13 @@
 #define REG_IDLE_BAND_DC    100         /* on USB the tip this far below the idle setpoint is work again */
 #define REG_WORK_BAND_DC    50          /* on the supercapacitor the tip this far below the setpoint is work */
 #define REG_SWITCH_MAX_MS   5000u       /* a source switch that has not come through by then failed */
-#define REG_COLD_DC         120         /* the largest tip - handle difference taken as a cold tip, 0.1 deg C */
+/*
+ * The tip taken as cold for the zero: at most ZERO_WARM_DC above the handle and ZERO_COLD_DC below it, in 0.1 deg C. A
+ * cold tip on the bench reads ~9.7 deg C below the handle, so a tip more than ~12 deg C warmer than the handle fails
+ * this; a smaller warmth left from before the reset passes and reads low by itself until the next reset.
+ */
+#define ZERO_COLD_DC        120
+#define ZERO_WARM_DC        20
 #define NVIC_ISER           (*(volatile uint32_t *)0xE000E100u)
 #define NVIC_ICPR           (*(volatile uint32_t *)0xE000E280u)
 
@@ -163,6 +170,7 @@ static int32_t tip_after50;
 static int32_t tip_after[AFTER_N];
 static bool heated;                 /* a pulse or a reg cycle ran since the reset: the tip may be warm */
 static int32_t zero_dc;             /* the cold-junction zero handed to sense.c, 0.1 deg C */
+static bool zero_set;               /* zero_dc taken since the reset */
 
 static uint32_t tick_s;             /* seconds of the last heat_tick(), for the log lines of the reg switches */
 static uint32_t applied;            /* the tick the mode was last applied on */
@@ -965,26 +973,38 @@ static void reg_resume(enum heat_src src)
 }
 
 /*
- * The first cycle, at least a second after the mode was applied: PB0 off since then and no pulse yet. The
- * stock's cold-junction zero: with nothing heated since the reset the tip is at the handle's temperature, so
- * sense.c shifts every tip reading by the difference when it is below REG_COLD_DC, until the next reset. Starts
- * on the supercapacitor; the tip read here is the first measurement.
+ * The stock's cold-junction zero: with nothing heated since the reset the tip is at the handle's temperature, so
+ * sense.c shifts every tip reading by the difference while the tip reads cold (ZERO_WARM_DC, ZERO_COLD_DC), until the
+ * next reset. Taken at the start (heat_tick(), a second after the reset) or, if the tip was not cold then, at the
+ * first reg cycle with nothing heated since the reset.
  */
-static void reg_begin(uint32_t s_now)
+static void zero_take(const char *at, uint32_t s_now, int32_t uv)
 {
-    int32_t uv = sense_tc_uv();
     int32_t tip = sense_tip_dc(uv);
     int32_t handle = sense_values()->handle_dc;
 
-    if (heated) {
-        log_printf("heat: reg %lus zero %ld (0.1C) kept: tip %ld handle %ld (0.1C)\n", s_now, zero_dc, tip, handle);
-    } else if (tip - handle < REG_COLD_DC && handle - tip < REG_COLD_DC) {
+    if (tip - handle < ZERO_WARM_DC && handle - tip < ZERO_COLD_DC) {
         zero_dc = handle - tip;
+        zero_set = true;
         sense_tip_zero(zero_dc);
-        log_printf("heat: reg %lus zero %ld (0.1C): cold tip %ld handle %ld (0.1C)\n", s_now, zero_dc, tip, handle);
+        log_printf("heat: %s %lus zero %ld (0.1C): cold tip %ld handle %ld (0.1C)\n", at, s_now, zero_dc, tip, handle);
     } else {
-        log_printf("heat: reg %lus zero 0: tip %ld and handle %ld (0.1C) differ too much for a cold tip\n", s_now,
+        log_printf("heat: %s %lus zero 0: tip %ld and handle %ld (0.1C) differ too much for a cold tip\n", at, s_now,
                    tip, handle);
+    }
+}
+
+/* The first cycle, at least a second after the mode was applied: PB0 off since then and no pulse yet. Starts on the
+ * supercapacitor; the tip read here is the first measurement. */
+static void reg_begin(uint32_t s_now)
+{
+    int32_t uv = sense_tc_uv();
+
+    if (heated || zero_set) {
+        log_printf("heat: reg %lus zero %ld (0.1C) kept: tip %ld handle %ld (0.1C)\n", s_now, zero_dc,
+                   sense_tip_dc(uv), sense_values()->handle_dc);
+    } else {
+        zero_take("reg", s_now, uv);
     }
     heated = true;
     dock_refused_logged = false;
@@ -1113,6 +1133,10 @@ void heat_tick(uint32_t ticks)
     const struct sense *s = sense_values();
     bool reading;
 
+    /* the zero at the start: the second measurement of sense.c (tick 11, the first at tick 1), nothing on yet */
+    if (ticks == 11u && !heated && mode == MODE_OFF && !pending) {
+        zero_take("start", ticks / 10u, sense_tc_uv());
+    }
     if (pending) {
         apply();
         applied = ticks;
