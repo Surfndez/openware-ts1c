@@ -28,7 +28,8 @@ STRINGS = {
     'ter12b': [DIGITS, ':/W', 'CF',
                'NO LINK', 'OFF  HOT', 'DOCK ', 'SLEEP ', 'IDLE ', 'HEATING', 'COOLING', 'READY', 'waiting for data',
                'SETTINGS', 'Work Temp', 'Boost Temp', 'Response', 'Fast', 'Precise', 'Preheat Temp', 'Sleep Temp',
-               'Sleep Time', 'Idle Time', 'Temp Unit', 'Temp Step', 'Back Light', 'Screen', 'Versions', 'A A2 B2 D C1 C1b C2',
+               'Sleep Time', 'Idle Time', 'Temp Unit', 'Temp Step', 'Back Light', 'Screen', 'Versions',
+               'Classic', 'Budget', 'Power flow', 'Dial', 'Graph', 'Sources', 'Trend',  # the Screen item's values
                'HW / FW', 'S: 1.80', 'P: --'],                 # the Versions rows; the loader's version is "1.80"
     'x5x7': [DIGITS, '.:+-mVW', '---',
              'A: on', 'search', 'searching', 'DOCK ', 'SLEEP ', 'IDLE ', 'COOLING', 'COLD', 'HEATING', 'READY',

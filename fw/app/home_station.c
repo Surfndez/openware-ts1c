@@ -30,10 +30,10 @@ _Static_assert(SCREEN_COUNT == SET_SCREEN_COUNT, "the Screen item picks one of t
 #define VBAT_FULL_MV    4100            /* VBAT_SET VCELL */
 #define POWER_FULL_DW   360             /* 36 W: 12.2 V^2 / 4.19 Ohm at 100 % duty */
 #define BUDGET_FULL_DW  360             /* the right end of the budget bar, a square root scale */
-#define HIST_LEN        128             /* readings kept: C2 shows 128 of them, C1 64 */
+#define HIST_LEN        128             /* readings kept: Trend shows 128 of them, Graph 64 */
 #define READY_BELOW_DC  50              /* the tip at most 5 C under the setpoint counts as at it (READY) */
 #define BAND_H          16              /* rows 0..15 glow yellow, 16..63 cyan */
-#define PLOT_Y0         18              /* the top of the graphs of C1 and C1b */
+#define PLOT_Y0         18              /* the top of the graphs of Graph and Sources */
 
 /*
  * Seconds of an energy of the supercapacitor (750 F) between two voltages, as mV^2 (V1^2 - V0^2), at a power in 0.1 W:
@@ -51,7 +51,9 @@ _Static_assert(SCREEN_COUNT == SET_SCREEN_COUNT, "the Screen item picks one of t
 #define SMALL           (&font_ter12b)
 #define TINY            (&font_x5x7)
 
-const char *const home_station_names[SCREEN_COUNT] = { "A", "A2", "B2", "D", "C1", "C1b", "C2" };
+const char *const home_station_names[SCREEN_COUNT] = {
+    "Classic", "Budget", "Power flow", "Dial", "Graph", "Sources", "Trend"
+};
 
 /* ---- the history of the readings ---------------------------------------------------------------------------------- */
 
@@ -566,9 +568,9 @@ static void band_basic(const struct st *st)
     }
 }
 
-/* ---- A: the tip temperature large, setpoint and power beside, power bar below ------------------------------------ */
+/* ---- Classic: the tip temperature large, setpoint and power beside, power bar below ------------------------------- */
 
-static void home_a(const struct st *st)
+static void home_classic(const struct st *st)
 {
     const int y = 19;
     char s[16];
@@ -720,14 +722,14 @@ static void budget_words(const struct model *m, char *left, char *right)
     }
 }
 
-/* A2: A with the budget bar instead of the power bar */
-static void home_a2(const struct st *st)
+/* Budget: Classic with the budget bar instead of the power bar */
+static void home_budget(const struct st *st)
 {
     struct model m;
     char left[24], right[24];
 
     left[0] = right[0] = '\0';
-    home_a(st);
+    home_classic(st);
     oled_rect(0, 52, 127, 63, OLED_CLEAR);
     if (budget_bar(st, &m, 0, 127, 53, 56)) {
         budget_words(&m, left, right);
@@ -736,7 +738,7 @@ static void home_a2(const struct st *st)
     oled_text(TINY, 127, 58, right, OLED_RIGHT, OLED_TOP_CAP);
 }
 
-/* ---- B2: the Prius energy monitor ---------------------------------------------------------------------------------- */
+/* ---- Power flow: the Prius energy monitor ------------------------------------------------------------------------- */
 /*
  * The iron drawn side-on (as the Prius draws the car) with its power path inside it, and the dock under it. Everything
  * meets at the node (the SC8815's input side) on the axis: the USB-C wire comes from the port at the rear along the top
@@ -879,7 +881,7 @@ static void tip_metal(int tip_dc)
     }
 }
 
-static void home_b2(const struct st *st, unsigned phase)
+static void home_flow(const struct st *st, unsigned phase)
 {
     struct model m;
     bool linked = st->linked;
@@ -1022,7 +1024,7 @@ static void home_b2(const struct st *st, unsigned phase)
     }
 }
 
-/* ---- C1, C1b: graphs ---------------------------------------------------------------------------------------------- */
+/* ---- Graph, Sources: graphs --------------------------------------------------------------------------------------- */
 
 /* The row of t_dc on a graph from lo_dc at row y1 up to hi_dc at row y0, clamped to it. */
 static int graph_y(int t_dc, int y0, int y1, int lo_dc, int hi_dc)
@@ -1115,10 +1117,10 @@ static void plot_waiting(void)
 }
 
 /*
- * The band of C1 and C1b at row y in font f (MID, or SMALL for C1b, whose band holds the budget words under it): the
- * tip, the setpoint, the power; without a link the user's setpoint.
+ * The band of Graph and Sources at row y in font f (MID, or SMALL for Sources, whose band holds the budget words under
+ * it): the tip, the setpoint, the power; without a link the user's setpoint.
  */
-static void graph_band(const struct st *st, int y, const struct font *f, bool c1b)
+static void graph_band(const struct st *st, int y, const struct font *f, bool sources)
 {
     const struct oled_icon *ic = phase_icon(st->ph);
     int arrow_y = y + (f->digit_h - icon_arrow_r.h) / 2;
@@ -1141,7 +1143,7 @@ static void graph_band(const struct st *st, int y, const struct font *f, bool c1
             put_int(s, st->sp_shown);
             oled_text(f, x + 7, y, s, OLED_LEFT, OLED_TOP_DIGIT);
         }
-        if (c1b || st->ph != PH_OFF) {
+        if (sources || st->ph != PH_OFF) {
             put_w(s, st->power_dw);
             oled_text(f, 127, y, s, OLED_RIGHT, OLED_TOP_DIGIT);
         }
@@ -1154,8 +1156,8 @@ static void graph_band(const struct st *st, int y, const struct font *f, bool c1
     }
 }
 
-/* C1: numbers in the band, temperature line + power comb over the last 64 readings, 2 px each */
-static void home_c1(const struct st *st)
+/* Graph: numbers in the band, temperature line + power comb over the last 64 readings, 2 px each */
+static void home_graph(const struct st *st)
 {
     graph_band(st, 3, MID, false);
     if (st->linked) {
@@ -1165,8 +1167,8 @@ static void home_c1(const struct st *st)
     }
 }
 
-/* C1b: C1 with the budget in the band and the power comb split by source */
-static void home_c1b(const struct st *st)
+/* Sources: Graph with the budget in the band and the power comb split by source */
+static void home_sources(const struct st *st)
 {
     const int x0 = 0, x1 = 126, y1 = 62, rows = 20;
     struct model m;
@@ -1208,7 +1210,7 @@ static void home_c1b(const struct st *st)
     plot(x0, x1, PLOT_Y0, y1, 0, 450, 2, false);
 }
 
-/* ---- C2: number + strip ------------------------------------------------------------------------------------------- */
+/* ---- Trend: number + strip ---------------------------------------------------------------------------------------- */
 
 /*
  * Two lanes, 1 px per reading (128): the temperature auto-scaled to the window (at least 60 C tall, so holding stays
@@ -1282,7 +1284,7 @@ static void strip(int x0, int x1, int y0, int y1, int py0, int py1)
     }
 }
 
-static void home_c2(const struct st *st)
+static void home_trend(const struct st *st)
 {
     const int y = 19;
     char s[16];
@@ -1316,7 +1318,7 @@ static void home_c2(const struct st *st)
     }
 }
 
-/* ---- D: a 180-degree ring 0..450 C filled up to the tip temperature, setpoint marker, number inside ------------- */
+/* ---- Dial: a 180-degree ring 0..450 C filled up to the tip temperature, setpoint marker, number inside ------------ */
 
 /* The setpoint marker at sp deg C (dial_wedge): a triangle filled by lines from its tip to points along its base. */
 static void wedge(int sp)
@@ -1362,7 +1364,7 @@ static void ring(int tip_dc, bool linked)
     }
 }
 
-static void home_d(const struct st *st)
+static void home_dial(const struct st *st)
 {
     char s[16];
     int sp;
@@ -1406,7 +1408,7 @@ static void home_d(const struct st *st)
 
 bool home_station_animated(const struct station_link *link)
 {
-    return link->linked && station_settings.screen == SCREEN_B2;
+    return link->linked && station_settings.screen == SCREEN_FLOW;
 }
 
 void home_station_draw(const struct station_link *link, bool heat_on, int work_shown, bool show_work, unsigned anim)
@@ -1415,26 +1417,26 @@ void home_station_draw(const struct station_link *link, bool heat_on, int work_s
 
     state(&st, link, heat_on, work_shown, show_work);
     switch (station_settings.screen) {
-    case SCREEN_A:
-        home_a(&st);
+    case SCREEN_CLASSIC:
+        home_classic(&st);
         break;
-    case SCREEN_A2:
-        home_a2(&st);
+    case SCREEN_BUDGET:
+        home_budget(&st);
         break;
-    case SCREEN_D:
-        home_d(&st);
+    case SCREEN_DIAL:
+        home_dial(&st);
         break;
-    case SCREEN_C1:
-        home_c1(&st);
+    case SCREEN_GRAPH:
+        home_graph(&st);
         break;
-    case SCREEN_C1B:
-        home_c1b(&st);
+    case SCREEN_SOURCES:
+        home_sources(&st);
         break;
-    case SCREEN_C2:
-        home_c2(&st);
+    case SCREEN_TREND:
+        home_trend(&st);
         break;
     default:
-        home_b2(&st, anim);
+        home_flow(&st, anim);
         break;
     }
     /* READY: the band glows solid yellow with dark letters for as long as the tip is at the setpoint */

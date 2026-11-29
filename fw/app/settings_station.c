@@ -29,7 +29,7 @@ static uint32_t save_at;
 
 static const struct station_settings defaults = {
     .work_c = 300, .boost_c = 400, .preheat_c = 250, .sleep_c = 100, .sleep_s = 300, .idle_s = 1800,
-    .fahrenheit = 0, .step = 1, .backlight = 5, .screen = SCREEN_B2, .response = TS1C_RESPONSE_FAST,
+    .fahrenheit = 0, .step = 1, .backlight = 5, .screen = SCREEN_FLOW, .response = TS1C_RESPONSE_FAST,
 };
 
 /* The image has no memcpy: structures are copied by hand. */

@@ -4,9 +4,10 @@
   python3 tools/screens.py HARNESS OUT_DIR
 
 HARNESS is tools/screens/harness.c built for the host: it draws the frames on its stdin with ui_station.c,
-home_station.c, oled.c and fonts.c and writes the framebuffer. Every home screen (A, A2, B2, D, C1, C1b, C2) is drawn in
-every state below, and the menu, in the list and in edit mode; each picture goes to OUT_DIR/<screen>_<state>.png in
-the panel's colours (rows 0..15 yellow, 16..63 cyan), 4 times the size, and all of them to OUT_DIR/sheet.png.
+home_station.c, oled.c and fonts.c and writes the framebuffer. Every home screen (Classic, Budget, Power flow, Dial,
+Graph, Sources, Trend) is drawn in every state below, and the menu, in the list and in edit mode; each picture goes to
+OUT_DIR/<screen>_<state>.png in the panel's colours (rows 0..15 yellow, 16..63 cyan), 4 times the size, and all of
+them to OUT_DIR/sheet.png.
 
 The states are the iron's telemetry as the station receives it, built from a bench run of the iron
 (tools/screens/bench.log, one "heat: reg" line a second): the words of one second and the readings of the 127 seconds
@@ -26,7 +27,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BENCH_LOG = os.path.join(ROOT, 'tools', 'screens', 'bench.log')
 IRONOS_H = os.path.join(ROOT, 'fw', 'app', 'ironos.h')
 
-SCREENS = ['A', 'A2', 'B2', 'D', 'C1', 'C1b', 'C2']        # enum screen in home_station.h
+SCREENS = ['classic', 'budget', 'flow', 'dial', 'graph', 'sources', 'trend']     # enum screen in home_station.h
 STATES = ['heat', 'hold', 'dock', 'sleep', 'idle', 'off', 'nolink']
 # name, item, edit, saved, limit
 MENU = [('menu_list', 0, 0, 0, -1), ('menu_list_end', 11, 0, 0, -1), ('menu_work', 0, 1, 0, -1),
@@ -186,7 +187,7 @@ def sheet(pics, path):
     im = Image.new('RGB', (left + len(SCREENS) * (w + gap), top + len(rows) * (h + gap)), (48, 48, 48))
     d = ImageDraw.Draw(im)
     for j, name in enumerate(SCREENS):
-        d.text((left + j * (w + gap) + w // 2 - 6, 3), name, fill=(230, 230, 230))
+        d.text((left + j * (w + gap) + w // 2 - 3 * len(name), 3), name, fill=(230, 230, 230))
     for i, row in enumerate(rows):
         y = top + i * (h + gap)
         d.text((4, y + h // 2 - 6), row, fill=(230, 230, 230))

@@ -14,13 +14,13 @@
 
 /* The home screens, in the order of the Screen item; the value is what station_settings.screen holds. */
 enum screen {
-    SCREEN_A,       /* the tip temperature large, the setpoint and the power beside it, a power bar */
-    SCREEN_A2,      /* A with the power budget bar: what the input can give against what the tip and the supercapacitor take */
-    SCREEN_B2,      /* the "Prius dash": the iron's power path with its switches, the energy flowing as chevrons */
-    SCREEN_D,       /* a dial 0..450 deg C */
-    SCREEN_C1,      /* a graph of the tip temperature, the setpoint and the power over 64 s */
-    SCREEN_C1B,     /* C1 with the power budget, the power comb split by the source */
-    SCREEN_C2,      /* the temperature large and a 128 s strip of the temperature and the power */
+    SCREEN_CLASSIC, /* the tip temperature large, the setpoint and the power beside it, a power bar */
+    SCREEN_BUDGET,  /* Classic with the power budget bar: what the input can give against what the tip and the supercapacitor take */
+    SCREEN_FLOW,    /* the "Prius dash": the iron's power path with its switches, the energy flowing as chevrons */
+    SCREEN_DIAL,    /* a dial 0..450 deg C */
+    SCREEN_GRAPH,   /* a graph of the tip temperature, the setpoint and the power over 64 s */
+    SCREEN_SOURCES, /* Graph with the power budget, the power comb split by the source */
+    SCREEN_TREND,   /* the temperature large and a 128 s strip of the temperature and the power */
     SCREEN_COUNT
 };
 
@@ -33,7 +33,7 @@ void home_station_sample(const struct station_link *link);
 /* The link is gone: the history is emptied. */
 void home_station_clear(void);
 
-/* The home screen changes by itself: B2 with a link (the chevrons move). */
+/* The home screen changes by itself: Power flow with a link (the chevrons move). */
 bool home_station_animated(const struct station_link *link);
 
 /*

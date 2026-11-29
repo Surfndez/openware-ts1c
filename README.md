@@ -182,13 +182,13 @@ PineSAM and PineTool clients use, so that a phone can stand in for the station l
   disconnect it scans again.
 - The station's display (SSD1306 128×64 on SPI0, rows 0-15 yellow and 16-63 cyan; `fw/app/oled.c`, the pixel, line and
   rectangle routines ported from GyverOLED, MIT) shows one of seven home screens (`fw/app/home_station.c`), picked by the
-  Screen item of the menu, B2 by default: A, the tip temperature large with the setpoint and the power; A2, A with a power
-  budget bar, what the active input can give against what the tip and the supercap take; B2, the iron's power path: the
-  USB-C and dock inputs through their switches to the node, from the node to the tip only through the heater switch, the
-  SC8815 and the supercap a branch off the node, the energy moving as chevrons;
-  D, a dial 0-450 °C; C1, a graph of the tip temperature, the setpoint and the power over the last 64 readings; C1b, C1
-  with the budget and the power split by source; C2, the temperature large and a strip of the last 128 readings. The
-  graphs take one reading a second (each new telemetry read) and start over at a disconnect. Every screen tells no link,
+  Screen item of the menu, Power flow by default: Classic, the tip temperature large with the setpoint and the power;
+  Budget, Classic with a power budget bar, what the active input can give against what the tip and the supercap take;
+  Power flow, the iron's power path: the USB-C and dock inputs through their switches to the node, from the node to the
+  tip only through the heater switch, the SC8815 and the supercap a branch off the node, the energy moving as chevrons;
+  Dial, a dial 0-450 °C; Graph, a graph of the tip temperature, the setpoint and the power over the last 64 readings;
+  Sources, Graph with the budget and the power split by source; Trend, the temperature large and a strip of the last 128
+  readings. The graphs take one reading a second (each new telemetry read) and start over at a disconnect. Every screen tells no link,
   off, asleep, in the dock, idle on USB (30 s without work, out of the dock), heating, cooling and ready apart; the
   yellow band glows solid with dark letters while the tip is at the setpoint (ready). While the iron's SC8815 does not answer, the
   supercap voltage shows as `---` and nothing is derived from the converter's stale readings. In °F only the tip and
@@ -205,7 +205,7 @@ PineSAM and PineTool clients use, so that a phone can stand in for the station l
   sleeps, writes the target to wake it; taking the iron out of the dock turns the heat on with the target if it is off.
   B opens the menu with the stock station's items (V1.60) without Language and the disconnect, with Boost Temp,
   Response and Screen items: Work Temp, Boost Temp, Response (Fast, Precise), Preheat Temp, Sleep Temp, Sleep Time (30-900 s), Idle Time (30-1800 s), Temp Unit, Temp Step (1-25), Back Light
-  (1-10), Screen (A, A2, B2, D, C1, C1b, C2), Versions (the Miniware loader's version and the station's build id,
+  (1-10), Screen (Classic, Budget, Power flow, Dial, Graph, Sources, Trend), Versions (the Miniware loader's version and the station's build id,
   `S: 1.8 <id>`, and the iron's, `P: <id>`, while linked). It is a list of four rows with their values: a caret on the
   selected item, a scroll bar, the value of the item being edited between turn marks, the times as m:ss; `saved` once a change is saved, and
   `max = Work Temp` or `max = Preheat Temp` in place of the next row when a temperature stops at the one above it.

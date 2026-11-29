@@ -85,7 +85,7 @@ loader: $(INSTALL_HEX)
 app: $(APP_HEX)
 	@$(SIZE) $(BUILD)/app/ts1c_app.elf
 
-# The station screens' fonts and the tables of home screen D: generated C, committed (the fonts depend on FreeType).
+# The station screens' fonts and the tables of home screen Dial: generated C, committed (the fonts depend on FreeType).
 fonts:
 	python3 tools/mkfont.py
 	python3 tools/mkdial.py
