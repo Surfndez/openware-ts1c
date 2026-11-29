@@ -19,7 +19,11 @@
  * either becomes true), with the input switch PB4 and the dock switch off, and not within 1 s after the dock
  * switch was let go. While the input runs the heater node is the input itself
  * (~4.4-4.9 V), which heat.c's reg mode uses to hold a low setpoint (charge_input_on()); the two directions exclude
- * each other and a change takes 1-2 s. The heater pins are not touched here. The state, VINREG and the
+ * each other and a change takes 1-2 s. Under a PD contract above 5 V there is no reverse mode (charge_otg() waits), and
+ * while the dock switch may conduct, the reverse mode runs or its 12 V has not come down, PD is held at 5 V
+ * (pd_hv_hold()), and
+ * a charge from USB-C at 9 V or more with a limit of 1 A or more (charge_usb_hv()) lets heat.c heat from the node, with
+ * the converter stopped for each pulse (charge_heat_pulse()); VINREG is at 100x from a 12 V contract. The heater pins are not touched here. The state, VINREG and the
  * IBUS limit are also read out for the telemetry characteristic (ble_iron.c). The station builds none of it.
  */
 
@@ -49,8 +53,8 @@ void charge_tick(uint32_t ticks);
 
 /*
  * Reverse mode (heat.c): true asks for the SC8815 as a 12 V source on VBUS with PB4 = 0 and the dock switch off, taken
- * up on the next charge_tick() with the iron not docked (charge_docked() false and the contacts below 4 V; a running
- * reverse mode is stopped in the tick either turns true), no charge running from the dock and 1 s gone since the dock
+ * up on the next charge_tick() with the iron not docked (charge_docked() false and the contacts below 4 V) and the PD
+ * contract at most PD_SAFE_MV (a running reverse mode is stopped in the tick any of them turns false), no charge running from the dock and 1 s gone since the dock
  * switch was let go (until then the request waits); false stops the converter
  * (PSTOP = 1) at once if it runs in that mode, or drops a request still waiting, and
  * charging starts again by itself once the node is down below 5 V, unless it was hot or fail before
@@ -115,6 +119,24 @@ bool charge_dock_share_ready(void);
 
 /* The heater's current from the node at the word's voltage, mA: the word's mV x 1000 / HEATER_MOHM. */
 uint32_t charge_dock_heater_ma(void);
+
+/*
+ * An "HV USB-C" charge: it runs from USB-C, and the PD contract it started with is TS1C_DOCK_HV_MV or more with a limit
+ * (the contract's current less 200 mA) of 1000 mA or more. heat.c then pulses from the node and gates the converter.
+ */
+bool charge_usb_hv(void);
+
+/* The contract's voltage, mV, and the limit, mA, that charge_usb_hv() rests on: the ones the charge started with. */
+uint32_t charge_usb_hv_mv(void);
+uint32_t charge_usb_hv_budget_ma(void);
+
+/*
+ * heat.c, in an HV USB-C charge: true while a heater pulse runs, PSTOP = 1 so that the converter stands and the node's
+ * current is the heater's; false lets PSTOP go to 0 if the charge is on. Callable from an interrupt or with interrupts
+ * off; stop() and start() of the charge take PSTOP and the state together, so the interrupt never finds the state on
+ * after the converter was stopped for good.
+ */
+void charge_heat_pulse(bool on);
 
 /* The state for the sense log line: "off", "on", "eoc", "hot", "fail" or "otg". */
 const char *charge_state(void);

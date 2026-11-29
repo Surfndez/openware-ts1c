@@ -37,7 +37,10 @@
  * = 0 and a flag for its tick) and keeps it off until PS_RDY, which is the Sink Standby of the specification; a Hard
  * Reset cuts it too. pd_dock_may_power() is true in Ready and without PD, while no such change runs.
  *
- * The iron asks for PDO 1 only (the first step: 5 V at min(its current, 3 A)). Its source can go and come back with no
+ * The iron asks by power (pd_choose_power(), up to 12 V), but for 5 V only while charge.c holds it (pd_hv_hold(),
+ * HV_OFF_NODE): the node follows USB-C, and while the dock switch may conduct it would reach the station's contacts,
+ * while the reverse mode runs or its 12 V has not come down it would meet the source. So a source plugged in then is
+ * taken at 5 V, and at its own voltage once the hold ends (ready_check()). Its source can go and come back with no
  * word to the chip: charge.c calls pd_vbus_lost() when USB-C VBUS reads below 3.5 V, and the search for the CC starts
  * again with every cap and the contract forgotten; so it does when, without PD, the taken CC's BC_LVL reads 0 (the
  * plug turned over between two VBUS readings). The search itself never gives up.
@@ -150,6 +153,8 @@
 #define HV_OFF_TEST         0x02u       /* PDTEST: on the station the 5 V half of the cycle, on the iron a step of the test */
 #if defined(BOARD_STATION)
 #define HV_OFF_DOCK         0x01u       /* pd_hv_block() */
+#else
+#define HV_OFF_NODE         0x01u       /* pd_hv_hold(): the node may reach where 9-12 V must not go */
 #endif
 
 enum state {
@@ -209,7 +214,7 @@ static volatile uint8_t state = S_OFF;
 static volatile bool transition;        /* a voltage change cut the dock's power: until PS_RDY */
 #endif
 static volatile uint32_t contract_mv, contract_ma, budget_ma;
-static volatile uint8_t hv_off;         /* HV_OFF_*; stays 0 on the iron but in PDTEST */
+static volatile uint8_t hv_off;         /* HV_OFF_*; on the iron HV_OFF_NODE, in its PDTEST also HV_OFF_TEST */
 #if !defined(BOARD_STATION) && defined(PDTEST)
 static volatile uint32_t test_mv = PD_SAFE_MV;  /* PDTEST: the ceiling of the iron's choice, stepped by pd_poll() */
 #endif
@@ -386,8 +391,10 @@ static bool hv_barred(void)
 
 /*
  * The station: the rule (pd_choose()) on the caps kept, with the voltages above 5 V barred as hv_barred() says. The iron:
- * PDO 1, the first step takes no more than 5 V; in its PDTEST build the rule under the test's step (test_mv), 5 V for the
- * first contract after a (re)connection and after two failed transitions.
+ * the rule by power (pd_choose_power(), at most PD_HV_MAX_MV), with the voltages above 5 V barred as hv_barred() says
+ * (the latch, and HV_OFF_NODE, pd_hv_hold()); in
+ * its PDTEST build the rule of the station under the test's step (test_mv), 5 V for the first contract after a
+ * (re)connection and after two failed transitions.
  */
 static void choose(struct pd_choice *c)
 {
@@ -397,7 +404,7 @@ static void choose(struct pd_choice *c)
     /* the first contract after a (re)connection at 5 V: charge.c drops the dock only within ~1.3 s of the CC */
     pd_choose(caps, caps_count, hv_fails >= HV_FAILS_MAX || contract_pos == 0 ? PD_SAFE_MV : test_mv, rejected, c);
 #else
-    pd_choose(caps, caps_count, PD_SAFE_MV, rejected, c);
+    pd_choose_power(caps, caps_count, hv_barred() ? PD_SAFE_MV : PD_HV_MAX_MV, rejected, c);
 #endif
 }
 
@@ -1171,6 +1178,11 @@ void pd_hv_block(bool on)
     hv_off = on ? (uint8_t)(hv_off | HV_OFF_DOCK) : (uint8_t)(hv_off & ~HV_OFF_DOCK);
 }
 #else
+void pd_hv_hold(bool on)
+{
+    hv_off = on ? (uint8_t)(hv_off | HV_OFF_NODE) : (uint8_t)(hv_off & ~HV_OFF_NODE);
+}
+
 bool pd_source_power_hv(void)
 {
     return source_hv(pd_caps_power_hv);

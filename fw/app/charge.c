@@ -13,8 +13,9 @@
  *     4 V when the iron is lifted, so with the switch off the contacts read the station's own voltage. A NACK or a
  *     register that reads back otherwise leaves the charger stopped until reset (fail).
  *   - on / eoc: VINREG is moved to follow VBAT (vinreg_set()), at 40x, or at 100x from a dock whose contacts read
- *     VINREG_100X_MV or more (a 12 V contract; the datasheet: 40x only below 12 V; the ratio is set with PSTOP = 1, so
- *     the contacts crossing it restart the charge in the same tick); STATUS bit 1 (EOC) is followed and
+ *     VINREG_100X_MV or more, or from USB-C under a PD contract of that voltage or more (a 12 V contract; the datasheet:
+ *     40x only below 12 V; the ratio is set with PSTOP = 1, so the contacts crossing it restart the charge in the same
+ *     tick; a change of the USB-C contract stops it, and it starts a second later with the new ratio); STATUS bit 1 (EOC) is followed and
  *     logged; the SC8815 ends the charge at EOC and starts it again below 95 % of 4.1 V by itself
  *     (DIS_TERM = 0); EOC needs both VBAT above 98 % of 4.1 V and the charging current below 1/10 of
  *     its limit. A change of input stops it and starts it again from the other input in the same tick: a source
@@ -32,19 +33,33 @@
  *     reaches the node past the IBUS sensor; heat.c holds the heater within the rest by PB1. Set at the start and followed once a second,
  *     written and read back. On the dock input at TS1C_DOCK_HV_MV or more without such a word the limit stays 984 mA,
  *     heat.c gives no pulse from the node, and the mismatch is logged once a charge.
+ *   - an "HV USB-C" charge (charge_usb_hv()): the charge runs from USB-C under a PD contract of TS1C_DOCK_HV_MV or more
+ *     (9 or 12 V) with a limit (the contract's current less 200 mA) of 1 A or more, both as the charge started with
+ *     them (charge_usb_hv_mv(), charge_usb_hv_budget_ma()). heat.c then heats from the node, which follows USB-C, and
+ *     gates the converter during its pulses (charge_heat_pulse()): PSTOP = 1 from just before the pulse to its end, so
+ *     that the charger stands while the heater takes the node's current and the limit is the whole budget; PSTOP = 0
+ *     again at the pulse's end if the state is still on. No reverse mode while the contract is above PD_SAFE_MV, nor
+ *     starting while PD negotiates (12 V out of the node would go into a 9-12 V source). pd.c asks for 5 V only
+ *     (pd_hv_hold()) while the node may reach where 9-12 V must not go (node_held()): the dock switch may conduct
+ *     (through it the node, which follows USB-C, would reach the station's contacts), the reverse mode runs, or its 12 V
+ *     has not come down; the hold is set at once in start() before the dock switch and in otg_start() before the setup,
+ *     and let go at the top of the next charge_tick() once none holds. So a source plugged in meanwhile is taken at
+ *     5 V first. A contract that went above 5 V before the hold leaves the node drained once it reads at most the
+ *     contract's voltage + 10 %. The dock is not started while the fresh PD snapshot has a source on CC that sense.c has
+ *     not seen yet.
  *   - hot: stopped by the NTC; back to off below 40 deg C, the pair ntc2_OvertempCheck 0xCF34 meant
  *     (docs/iron.md 1.5).
  *   - otg: asked for by charge_otg(true), from any state; the request waits while the iron is docked (charge_docked())
  *     or its contacts read TS1C_DOCK_MIN_MV or more (no reverse mode in the dock: the stock heats there only above 18 V, and
- *     through an open dock switch 12 V would reach the station), while the charge runs from the dock (it stops by
+ *     through an open dock switch 12 V would reach the station), or the PD contract is above PD_SAFE_MV, while the charge runs from the dock (it stops by
  *     itself once the dock goes), and for DOCK_OFF_TICKS after the dock switch was let go (it closes slowly). A
- *     running reverse mode is stopped here the tick either of the two becomes true, and its request stays waiting.
+ *     running reverse mode is stopped here the tick any of the bans becomes true, and its request stays waiting.
  *     The charge stopped as above, the PB4 pin must read 0 and the TMR3 output on PA2 must be off, then with PSTOP = 1
  *     otg_table is written and read back, PSTOP = 0: 12 V out of VBUS, the stock's
  *     limits (5 A out of the node, 10 A out of the supercapacitor). Nothing else is checked while it runs. charge_otg(false) sets PSTOP = 1, then CTRL0 is
  *     written to 0x04 (EN_OTG 0) and the state before otg comes back (hot and fail stay what they were).
  *     The charge starts again through its usual setup (CTRL0 0x14 among it), but only once a reading taken after the stop shows the
- *     node below NODE_DRAINED_MV.
+ *     node below NODE_DRAINED_MV (under a contract above PD_SAFE_MV: at most the contract's voltage + 10 %).
  */
 
 #if defined(BOARD_IRON)
@@ -57,6 +72,7 @@
 #include "i2c.h"
 #include "ironos.h"
 #include "pd.h"
+#include "pd_msg.h"
 #include "sense.h"
 #include "../common/board.h"
 #include "../common/log.h"
@@ -173,7 +189,8 @@ static enum state otg_prev;         /* the state otg_stop() goes back to: off, h
 static bool draining;               /* after otg: no charge until the node has come down */
 static uint32_t otg_stop_ticks;
 static uint32_t tick_now;           /* the tick of the running charge_tick() */
-static uint32_t dock_off_ticks;     /* the tick stop() let the dock switch go; 0 at the reset */
+static uint32_t dock_off_ticks;     /* the tick stop() let the dock switch go ... */
+static bool dock_let_go;            /* ... and it has done so since the reset */
 static bool dock_word_valid;        /* the station's word arrived during the current link ... */
 static bool dock_word;              /* ... and says: in the dock */
 static uint16_t dock_word_mv;       /* ... its PD contract, 0 none */
@@ -182,6 +199,8 @@ static bool share_wanted;           /* charge_dock_share() */
 static bool share_set;              /* IBUS_LIM holds the heater's share, read back */
 static bool mismatch_logged;        /* the dock word's mismatch, once a charge */
 static uint32_t usb_pd_mv;          /* the PD contract's voltage the USB-C charge started with, 0 none */
+static uint32_t usb_budget_ma;      /* the USB-C limit (the contract's current less 200 mA) the charge started with */
+static volatile bool heat_gate;     /* charge_heat_pulse(): a heater pulse runs, PSTOP is held at 1 for it */
 static bool vin_seen;               /* USB-C VBUS read at TS1C_EXT_POWER_MV or more at the last tick */
 static uint8_t ibus_lim, vinreg, status, status_before, status_after;    /* the last two: around the setup, PSTOP = 1 */
 static uint32_t vinreg_ratio = 40u; /* mV a VINREG step: 40 (40x) or 100 (100x), set at the start */
@@ -310,7 +329,7 @@ static void dock_switch_off(void)
 #define VINREG_MIN_MV   3720        /* SET 92 at 40x, 37 (3.8 V) at 100x */
 #define VINREG_MAX_MV   4480        /* SET 111, the datasheet's 0x6F at 40x; 44 (4.5 V, 0x2C) at 100x */
 #define VINREG_ABOVE_MV 300
-/* the dock's contacts from this on: a 12 V contract (its VBUS can be above 12 V, +5 %), VINREG at 100x; 9 V reads below */
+/* the input's voltage from this on (the dock's contacts, or the PD contract at USB-C): a 12 V contract (its VBUS can be above 12 V, +5 %), VINREG at 100x; 9 V reads below */
 #define VINREG_100X_MV  10500
 
 /*
@@ -331,10 +350,10 @@ static uint8_t vinreg_set(int32_t vbat_mv, uint32_t ratio)
     return (uint8_t)((mv + (int32_t)ratio - 1) / (int32_t)ratio - 1);
 }
 
-/* The VINREG ratio an input takes: 100 from a dock at VINREG_100X_MV or more, else 40. */
-static uint32_t vinreg_ratio_of(enum input from, const struct sense *s)
+/* The VINREG ratio for an input at mv (the dock's contacts, the USB-C PD contract): 100 from VINREG_100X_MV, else 40. */
+static uint32_t vinreg_ratio_of(int32_t mv)
 {
-    return from == IN_DOCK && s->dock_mv >= VINREG_100X_MV ? 100u : 40u;
+    return mv >= VINREG_100X_MV ? 100u : 40u;
 }
 
 /* (SET + 1) / 256 x 3 x 10 mV / 5 mOhm, in mA. */
@@ -357,13 +376,18 @@ static void log_values(const struct sense *s)
 
 static void stop(enum state next, const char *why, uint32_t s_now, const struct sense *s)
 {
+    /* PSTOP and the state change in one go: charge_heat_pulse() in the interrupt must not find the state on after PSTOP = 1 */
+    uint32_t primask = irq_save();
+
     R32_PB_OUT |= PIN_PSTOP;        /* the converter first, then the input */
     R32_PB_CLR = PIN_VIN_SWITCH;
     dock_switch_off();
     if (state == ON && input == IN_DOCK) {
         dock_off_ticks = tick_now;
+        dock_let_go = true;
     }
     state = next;
+    irq_restore(primask);
     eoc = false;
     share_set = false;
     log_printf("charge: stop at %lus, %s, VINREG %lumV;", s_now, why, (vinreg + 1u) * vinreg_ratio);
@@ -414,8 +438,9 @@ static void start(const struct sense *s, const struct pd_status *pd, uint32_t s_
     bool share;
     uint8_t dock_set = dock_ibus(s, &share);
     uint8_t ibus = from == IN_DOCK ? dock_set : ibus_set(usb_limit_ma(s, pd));
-    uint32_t ratio = vinreg_ratio_of(from, s);
+    uint32_t ratio = vinreg_ratio_of(from == IN_DOCK ? s->dock_mv : (int32_t)pd->contract_mv);
     uint8_t vin = vinreg_set(s->sc_vbat_mv, ratio);
+    uint32_t primask;
 
     for (unsigned i = 0; i < SETUP_STEPS; i++) {
         table[i].reg = setup_table[i].reg;
@@ -433,16 +458,23 @@ static void start(const struct sense *s, const struct pd_status *pd, uint32_t s_
     vinreg_ratio = ratio;
     input = from;
     usb_pd_mv = pd->contract_mv;
+    usb_budget_ma = pd->budget_ma;
     share_set = from == IN_DOCK && share;
     mismatch_logged = false;
     /* the input once the charging mode is set, then the converter */
     if (from == IN_DOCK) {
+        pd_hv_hold(true);           /* before the switch conducts: no 9-12 V asked for while it may */
         dock_switch_on();
     } else {
         R32_PB_OUT |= PIN_VIN_SWITCH;
     }
-    R32_PB_CLR = PIN_PSTOP;
+    /* a heater pulse already gating the converter keeps PSTOP at 1; its end lets it go (charge_heat_pulse()) */
+    primask = irq_save();
     state = ON;
+    if (!heat_gate) {
+        R32_PB_CLR = PIN_PSTOP;
+    }
+    irq_restore(primask);
     eoc = false;
     if (from == IN_DOCK) {
         log_printf("charge: start at %lus from the dock, %ldmV, dock word %umV %umA:", s_now, s->dock_mv,
@@ -480,6 +512,7 @@ static void otg_start(const struct sense *s, uint32_t s_now)
         return;
     }
     R32_PB_OUT |= PIN_PSTOP;
+    pd_hv_hold(true);               /* before the node goes to 12 V: no 9-12 V asked for under it */
     if (!setup(otg_table, OTG_STEPS)) {
         state = FAIL;
         log_printf("charge: otg not started, not charging until reset\n");
@@ -548,16 +581,35 @@ static void dock_ibus_follow(const struct sense *s, uint32_t s_now)
     share_set = share;
 }
 
+/*
+ * pd.c asks for no more than 5 V (pd_hv_hold()) while the node, which follows USB-C, may reach where 9-12 V must not go:
+ * the dock switch may conduct (the charge runs from the dock, or it was let go less than DOCK_OFF_TICKS ago: it closes
+ * slowly), the reverse mode runs, or its 12 V has not come down yet (draining).
+ */
+static bool node_held(void)
+{
+    return (state == ON && input == IN_DOCK) || (dock_let_go && tick_now - dock_off_ticks < DOCK_OFF_TICKS)
+           || state == OTG || draining;
+}
+
 void charge_tick(uint32_t ticks)
 {
     const struct sense *s = sense_values();
     uint32_t s_now = ticks / 10u;
-    bool no_otg = charge_docked() || dock_present(s);   /* the ban on 12 V */
-    bool otg_may = !no_otg && !(state == ON && input == IN_DOCK) && ticks - dock_off_ticks >= DOCK_OFF_TICKS;
     struct pd_status pd;
+    bool pd_hv;                         /* the PD contract is above 5 V */
+    bool no_otg;                        /* the ban on 12 V: in the dock, or into a 9-12 V source */
+    bool otg_may;
     bool usb_pd_wait;                   /* a USB-C source on CC whose PD is not settled: no USB-C charge starts */
 
+    pd_status_get(&pd);
+    pd_hv = pd.contract_mv > PD_SAFE_MV;
+    no_otg = charge_docked() || dock_present(s) || pd_hv;
+    /* not while PD negotiates either: a Request above 5 V may be on its way */
+    otg_may = !no_otg && !(state == ON && input == IN_DOCK) && ticks - dock_off_ticks >= DOCK_OFF_TICKS
+              && pd.state != PD_ST_NEGOTIATING;
     tick_now = ticks;
+    pd_hv_hold(node_held());            /* set at once where it starts (start(), otg_start()); let go here */
     if (s->vin_mv < TS1C_EXT_POWER_MV) {
         if (vin_seen) {
             vin_seen = false;
@@ -582,20 +634,25 @@ void charge_tick(uint32_t ticks)
     if (ticks % 10u != 6u) {
         return;
     }
-    pd_status_get(&pd);
-    usb_pd_wait = s->bc_lvl != 0 && pd_waiting(&pd);
+    /* pd's BC_LVL is fresher than sense.c's (tick 3): a source taken since is one too */
+    usb_pd_wait = (s->bc_lvl != 0 || pd.bc_lvl != 0) && pd_waiting(&pd);
     switch (state) {
     case OFF:
         if (draining) {
-            /* 10 ticks hold an SC8815 reading (tick 2) taken after the stop */
-            if (ticks - otg_stop_ticks < 10u || s->sc_vbus_mv >= NODE_DRAINED_MV) {
+            /*
+             * 10 ticks hold an SC8815 reading (tick 2) taken after the stop; under a contract above 5 V (one that went
+             * up before the hold) the node must not be above the source, its voltage + 10 %
+             */
+            if (ticks - otg_stop_ticks < 10u
+                || s->sc_vbus_mv >= (pd_hv ? (int32_t)(pd.contract_mv * 11u / 10u) : NODE_DRAINED_MV)) {
                 break;
             }
             draining = false;
             log_printf("charge: node down to %ldmV %lus after otg, may charge\n", s->sc_vbus_mv,
                        (ticks - otg_stop_ticks) / 10u);
         }
-        if ((s->bc_lvl != 0 || dock_present(s)) && !usb_pd_wait && ntc_ok(s) && !pdtest_hold(s)) {
+        /* not from the dock with a source on CC that sense.c has not seen yet: USB-C comes first */
+        if ((s->bc_lvl != 0 || (dock_present(s) && pd.bc_lvl == 0)) && !usb_pd_wait && ntc_ok(s) && !pdtest_hold(s)) {
             start(s, &pd, s_now);
         }
         break;
@@ -612,7 +669,7 @@ void charge_tick(uint32_t ticks)
             }
         } else if (input == IN_DOCK && !dock_present(s)) {
             stop(OFF, "dock gone", s_now, s);
-        } else if (input == IN_USB && s->bc_lvl == 0 && dock_present(s)) {
+        } else if (input == IN_USB && s->bc_lvl == 0 && pd.bc_lvl == 0 && dock_present(s)) {
             stop(OFF, "no source on CC (BC_LVL 0), start again from the dock", s_now, s);
             if (ntc_ok(s)) {
                 start(s, &pd, s_now);
@@ -621,7 +678,7 @@ void charge_tick(uint32_t ticks)
             stop(OFF, "no source on CC (BC_LVL 0)", s_now, s);
         } else if (input == IN_USB && (ibus_set(usb_limit_ma(s, &pd)) != ibus_lim || pd.contract_mv != usb_pd_mv)) {
             stop(OFF, "BC_LVL or the PD contract changed, start again with its limit", s_now, s);
-        } else if (input == IN_DOCK && vinreg_ratio_of(IN_DOCK, s) != vinreg_ratio) {
+        } else if (input == IN_DOCK && vinreg_ratio_of(s->dock_mv) != vinreg_ratio) {
             stop(OFF, "the dock's voltage crossed 10.5 V, start again with its VINREG ratio", s_now, s);
             if (ntc_ok(s)) {
                 start(s, &pd, s_now);
@@ -726,6 +783,35 @@ uint16_t charge_dock_word_budget_ma(void)
 bool charge_dock_hv(void)
 {
     return state == ON && input == IN_DOCK && dock_hv_word(sense_values());
+}
+
+bool charge_usb_hv(void)
+{
+    return state == ON && input == IN_USB && usb_pd_mv >= TS1C_DOCK_HV_MV && usb_budget_ma >= DOCK_HV_BUDGET_MIN_MA;
+}
+
+
+uint32_t charge_usb_hv_mv(void)
+{
+    return usb_pd_mv;
+}
+
+uint32_t charge_usb_hv_budget_ma(void)
+{
+    return usb_budget_ma;
+}
+
+void charge_heat_pulse(bool on)
+{
+    if (on) {
+        heat_gate = true;
+        R32_PB_OUT |= PIN_PSTOP;
+    } else {
+        heat_gate = false;
+        if (state == ON) {
+            R32_PB_CLR = PIN_PSTOP;
+        }
+    }
 }
 
 bool charge_dock_unbudgeted(void)

@@ -238,7 +238,10 @@ PineSAM and PineTool clients use, so that a phone can stand in for the station l
 - Both boards are USB PD sinks on their own USB-C (`fw/app/pd.c`, messages in `fw/app/pd_msg.c`, host test `make pdtest`):
   the chip (FUSB302B registers) on a software I2C bus, served by a 1 kHz timer interrupt at the lowest priority (the
   station's TMR3, the iron's TMR2). The station asks for the highest fixed PDO up to 12 V with 3 A or more, else for 5 V,
-  and powers the dock with it; the iron asks for 5 V at min(the PDO's current, 3 A) only, searches for the CC for as long
+  and powers the dock with it; the iron asks by power (the fixed PDO up to 12 V with the most V x min(I, 3 A), above
+  5 V only from 1.2 A), but for 5 V only while its node, which follows USB-C, may reach where 9-12 V must not go: the
+  dock switch may conduct (a charge from the dock, and 1 s after the switch is let go: the station's contacts), or the
+  reverse mode runs or its 12 V has not come down (the source); it searches for the CC for as long
   as there is no source, and starts over when USB-C VBUS reads below 3.5 V or, without PD, the taken CC's BC_LVL reads 0. Neither sends Hard Reset. `PDTEST=1` builds the variant
   whose wanted voltage changes every 5 s: on the station the rule's and 5 V, on the iron 9, 12 and 5 V with no charge at all
   while a source is on USB-C (neither PB4 nor the dock switch).
@@ -299,7 +302,8 @@ PineSAM and PineTool clients use, so that a phone can stand in for the station l
   not activity. A switch takes 1-2 s with
   no pulse (one running when the switch to the supercap begins is cut); if the charge has not started 5 s after the reverse mode stopped, it goes back to the
   supercap, and if the reverse mode has no reading 5 s after it was asked for, `reg` stops. The
-  supercap, node and no-rise stops apply on the supercap only. In the dock there is no reverse mode (`charge.c` holds
+  supercap and node stops apply on the supercap only, the no-rise one also on the wire (below), where a full pulse
+  counts in the 2 s at its share of the supercap's power, k x (V / 12 V)^2. In the dock there is no reverse mode (`charge.c` holds
   the ban: a request for it waits while the iron is docked, the contacts read 4 V or more, the charge runs from the dock,
   and for 1 s after the dock switch was let go, and a running reverse mode is stopped when the first two become true):
   `reg` starts on the input that charges (USB-C or the dock) a second after it is asked for, and goes there at
@@ -308,6 +312,12 @@ PineSAM and PineTool clients use, so that a phone can stand in for the station l
   off, or the dock coming back while switching to the supercap, takes it back to the input; it stops
   (`heat: reg stop ...: dock present, its input did not start`) when the input has not started 5 s after the switch.
   Lifted out of the dock, `reg` goes to the supercap at TEMP (`why out of the dock`), also while USB-C still charges.
+  Under a USB-C contract above 5 V there is no reverse mode either (12 V out of the node would go into the source), so
+  with a source that can give 9-12 V USB is the only source, as in the dock (`why USB-C above 5 V`); a source plugged
+  in while `reg` runs on the supercap is taken at 5 V until the reverse mode has stopped and the node come down. With a 9 or 12 V contract of 1 A or more after the 200 mA, `reg` heats
+  from the wire at TEMP, with the supercap's work rule and no-rise stop and no 150 °C ceiling: each pulse stops the converter (PSTOP = 1
+  from before PB1 and PA3 to the pulse's end), PB1 holds the heater within the whole budget, and the supercap charges
+  between the pulses.
   `otg` is stopped by `charge.c` when the iron comes into the dock (its request waits for the iron to leave).
   `off` stops TMR0, TMR1, the reverse mode (PSTOP = 1) and the current source (PB0 = 0) in the USB
   request handler itself.

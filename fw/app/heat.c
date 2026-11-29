@@ -1,7 +1,7 @@
 /*
  * Steps 1 to 4 of heating, see heat.h. PA3, PA6 and PB1 are held at 0; only a pulse request in otg and the
- * reg mode drive PA3, from TMR0, and only reg's pulses from the node of an HV dock with a budget drive PB1, the heater's
- * current limiter, from PWM7 (node_pulse_ok()).
+ * reg mode drive PA3, from TMR0, and only reg's pulses from the node of an HV dock with a budget or of an HV USB-C charge
+ * drive PB1, the heater's current limiter, from PWM7 (node_pulse_ok()).
  *   - off: the reverse mode stopped (PSTOP = 1 through charge_otg(false), if it runs) and PB0 = 0,
  *     written by the USB handler or the Bluetooth callback itself; charging goes on as usual.
  *   - rtip: once a second the current source PB0 is switched on (tick 7), PA15 measured with it on
@@ -21,8 +21,8 @@
  *     in a pulse request, and the next measurement comes 45 ms after the pulse (70 ms after a measurement
  *     with no pulse). TMR1 ends every pulse in its interrupt, so it ends even if the main loop stalls. The
  *     mode stops (off) on: no SC8815 answer, no reading in reverse mode REG_SWITCH_MAX_MS after a switch to cap
- *     asked for it, and, from the source cap only, VBAT < 2600 mV, VBUS < OTG_VBUS_MIN_MV,
- *     no 5 deg C rise in 2 s of full pulses. No pulse starts while the tip reads 400 deg C or more; the tip can overshoot past it after the
+ *     asked for it, from the source cap only, VBAT < 2600 mV, VBUS < OTG_VBUS_MIN_MV, and from cap and the HV wire
+ *     (below) no 5 deg C rise in 2 s of full pulses (on the wire counted at its share of the supercapacitor's power). No pulse starts while the tip reads 400 deg C or more; the tip can overshoot past it after the
  *     last pulse. A second after the reset (or, if the tip was not cold then, before the first cycle with nothing
  *     heated since the reset) the thermocouple's zero is moved to the cold junction, as IronOS does: if the tip
  *     reads at most 2 deg C above and 12 deg C below the handle, every tip reading of sense.c is shifted by the
@@ -66,8 +66,8 @@
  *   - the button (PA0, button_poll()): held out of the dock, the setpoint is TS1C_SET_BOOST_C; out of the dock three
  *     short presses in a row turn the heat off; a held button is work. With the heat off it does nothing.
  *   - the setpoint in force, reg_sp(): the user's, or the boost one while the button is held out of the dock; docked at most the preheat setting; asleep at most the sleep
- *     setting; on USB at most REG_IDLE_DC, but not in an HV dock with a budget (charge_dock_hv()). The settings (enum ts1c_set) live in RAM, factory values after a reset;
- *     the station writes them over Bluetooth (ble_iron.c).
+ *     setting; on USB at most REG_IDLE_DC, but not in an HV dock with a budget (charge_dock_hv()) nor in an HV USB-C charge (charge_usb_hv()). The
+ *     settings (enum ts1c_set) live in RAM, factory values after a reset; the station writes them over Bluetooth (ble_iron.c).
  *   - an HV dock with a budget (9 or 12 V): while reg is on usb there (to-usb included) charge.c leaves the heater's PB1
  *     floor out of IBUS_LIM (charge_dock_share()); before every pulse from the node that IBUS_LIM must be read back, the
  *     heater gets the rest of the budget, H = budget - IBUS_LIM: PB1's PWM7 duty is the least whose measured share of the
@@ -76,6 +76,16 @@
  *     PWM7 runs only during the pulse, its end (TMR1_IRQHandler) and every stop put PB1 back to 0, as the stock's
  *     heat_Stop 0x5F88. From a dock at 7 V or more without such a word no pulse at all (node_pulse_ok()). On the
  *     supercapacitor (reverse mode) PB1 stays 0.
+ *   - a USB-C source that can give 9-12 V (pd_source_power_hv()): the iron "on the wire". There is no reverse mode
+ *     under its contract (charge.c), so usb is the only source, as in the dock (reg_tick(), reason "USB-C above 5 V"), and once the charge
+ *     runs from USB-C under a 9 or 12 V contract with 1 A or more after the 200 mA (charge_usb_hv()) reg heats from the node at the user's
+ *     setpoint, with no REG_IDLE_DC ceiling and the supercapacitor's rules: work is a pulse of at least 100 ms or a tip
+ *     below the setpoint (no "idle cooled" rest), the controller's rush and the no-rise stop as on cap; the stops by VBAT and
+ *     VBUS stay with cap. The converter stands for each pulse (reg_pulse() gate: charge_heat_pulse(true), PSTOP = 1, before
+ *     PB1 and PA3; the pulse's end in TMR1_IRQHandler, reg_pulse_cut() and pulse_abort() let it go with
+ *     charge_heat_pulse(false)), so the heater gets the whole budget of the contract (its current less 200 mA): PB1's PWM7
+ *     duty is the least whose k keeps k x V / R within it (node_pulse_ok()), the node at most 10 % above the contract's
+ *     voltage; the supercapacitor charges in the gaps between pulses.
  *   - telemetry (heat_telemetry()): the mode, source, setpoint, last pulse, duty of the last full second and
  *     estimated power (duty x V^2 / HEATER_MOHM x the last pulse's k, V of the SC8815 node) for the Bluetooth characteristic, and the
  *     last tip resistance rtip measured.
@@ -96,6 +106,7 @@
 #include "charge.h"
 #include "heat.h"
 #include "ironos.h"
+#include "pd.h"
 #include "sense.h"
 #include "../common/board.h"
 #include "../common/log.h"
@@ -124,7 +135,8 @@
 #define REG_OUT_STEP_CLK    (F_SYS_HZ / 20000u)     /* one 50 us unit in TMR1 clocks */
 #define REG_AFTER_MS        45u         /* the stock: 5 ms + 4 x 10 ms after a pulse; the bench kept it (docs/iron.md 4.7) */
 #define REG_IDLE_MS         70u         /* the next measurement after one with no pulse */
-#define REG_WINDOW_MS       2000u       /* full pulses of this total must warm the tip by ... */
+/* full pulses of this total, at the supercapacitor's power (a weaker wire's count their share), must warm the tip by ... */
+#define REG_WINDOW_MS       2000u
 #define REG_RISE_DC         50          /* ... this much, 0.1 deg C */
 #define REG_IDLE_AFTER_MS   30000u      /* no work for this long: from the supercapacitor to USB */
 #define REG_IDLE_DC         1500        /* the setpoint ceiling on USB, 0.1 deg C */
@@ -192,7 +204,8 @@ static struct {
     uint32_t duty_last_us;          /* pulse time of the last full second, kept by reg_log() */
     int32_t pv_dc;                  /* the last measurement */
     int32_t sc[4];                  /* the SC8815 values of the last measurement */
-    uint32_t window_ms;             /* full pulse time since the window started */
+    uint32_t window_ms;             /* full pulse time since the window started, at the supercapacitor's power */
+    uint32_t pulse_permille;        /* the last pulse's power against the supercapacitor's (12 V, PB1 0), 1/1000 */
     int32_t window_dc;              /* tip at its start */
     bool window_open;
     bool dock_prev;                 /* charge_docked() at the last tick: leaving the dock is work */
@@ -247,6 +260,7 @@ static const char *work_why = "";   /* what the last work was, the reason of a s
 static bool asleep;                 /* reg holds the sleep setpoint */
 
 static volatile bool tmr1_done;     /* TMR1_IRQHandler: the pulse has ended */
+static volatile bool pulse_gated;   /* the running pulse holds the converter stopped (charge_heat_pulse()) */
 static bool dock_refused_logged;    /* node_pulse_ok() refused a pulse in this reg run */
 static int32_t pb1_logged;          /* the PWM7 data node_pulse_ok() last logged in this reg run, -1 none */
 static uint32_t pulse_k = 1000u;    /* the heater's share of V / R in the last pulse, 1/1000 (PB1) */
@@ -270,6 +284,12 @@ static bool reg_usb_side(void)
     return reg.src == HEAT_SRC_USB || reg.src == HEAT_SRC_TO_USB;
 }
 
+/* reg pulses from the node of an HV USB-C charge: the supply is the wire, held like the supercapacitor's. */
+static bool reg_usb_hv(void)
+{
+    return reg.src == HEAT_SRC_USB && charge_usb_hv();
+}
+
 /* The setpoint the controller works to, 0.1 deg C: the user's, or the boost one while the button is held out of the
  * dock; docked at most the preheat one, asleep at most the sleep one, on USB at most the idle one. */
 static int32_t reg_sp(void)
@@ -282,8 +302,8 @@ static int32_t reg_sp(void)
     if (asleep && setting[TS1C_SET_SLEEP_C] * 10 < sp) {
         sp = setting[TS1C_SET_SLEEP_C] * 10;
     }
-    /* an HV dock with a budget holds the preheat setpoint, not only what 5 V gives */
-    return reg_usb_side() && !charge_dock_hv() && sp > REG_IDLE_DC ? REG_IDLE_DC : sp;
+    /* an HV dock with a budget, or an HV USB-C charge, holds the setpoint in force, not only what 5 V gives */
+    return reg_usb_side() && !charge_dock_hv() && !charge_usb_hv() && sp > REG_IDLE_DC ? REG_IDLE_DC : sp;
 }
 
 /* The last work moment: work, or the user's activity on the iron; wakes reg if it sleeps, and is the only wake. */
@@ -319,12 +339,22 @@ static void pb1_off(void)
     R32_PB_CLR = PIN_HEAT_B;
 }
 
+/* The pulse is over, PA3 and PB1 are off: the converter may run again (called from TMR1_IRQHandler too). */
+static void pulse_ungate(void)
+{
+    if (pulse_gated) {
+        pulse_gated = false;
+        charge_heat_pulse(false);
+    }
+}
+
 /* A running pulse cut (a new setpoint or the input's stop can come in the middle of one): both timers cleared. */
 static void reg_pulse_cut(void)
 {
     R8_TMR0_CTRL_MOD = RB_TMR_ALL_CLEAR;
     R8_TMR1_CTRL_MOD = RB_TMR_ALL_CLEAR;
     pb1_off();
+    pulse_ungate();
     reg.pulsing = false;
 }
 
@@ -378,6 +408,7 @@ static void pulse_abort(void)
 {
     R8_TMR0_CTRL_MOD = RB_TMR_ALL_CLEAR;
     pb1_off();
+    pulse_ungate();
     pulse_req = false;
     after_left = 0;
     after_late = false;
@@ -652,13 +683,14 @@ static void after_tick(void)
 
 /*
  * The pulse's end: TMR1 counted REG_OUT_STEP_CLK x out clocks. Both timers are put back to the cleared state, which
- * drops PA3 to its GPIO level 0, then PB1 to 0, whatever the main loop is doing.
+ * drops PA3 to its GPIO level 0, then PB1 to 0 and the converter's gate is let go, whatever the main loop is doing.
  */
 void TMR1_IRQHandler(void)
 {
     R8_TMR0_CTRL_MOD = RB_TMR_ALL_CLEAR;
     R8_TMR1_CTRL_MOD = RB_TMR_ALL_CLEAR;
     pb1_off();
+    pulse_ungate();
     R8_TMR1_INT_FLAG = RB_TMR_IF_CYC_END;
     tmr1_done = true;
 }
@@ -667,9 +699,10 @@ void TMR1_IRQHandler(void)
  * A pulse of out x 50 us: TMR1, PB1 and TMR0 started with interrupts off, so that no interrupt between them can
  * let TMR1 end the pulse before PA3 is driven and leave PA3 or PB1 driven with no end armed. PB1 (pb1: PWM7 data, 0
  * leaves it at 0, PWM7_FULL drives it 1) comes before PA3, so the heater never starts without its limit, as the stock
- * (PWM7 0xD8FC, then heat_TMR0_On50 0x585C).
+ * (PWM7 0xD8FC, then heat_TMR0_On50 0x585C). gate: the converter is stopped for the pulse (charge_heat_pulse(), an HV USB-C
+ * charge), before PB1 and PA3 so that the heater never takes the node with the charger running; the pulse's end lets it go.
  */
-static void reg_pulse(uint32_t out, uint32_t pb1)
+static void reg_pulse(uint32_t out, uint32_t pb1, bool gate)
 {
     uint32_t primask = irq_save();
 
@@ -679,6 +712,10 @@ static void reg_pulse(uint32_t out, uint32_t pb1)
     R8_TMR1_INT_FLAG = RB_TMR_IF_CYC_END;
     R8_TMR1_INTER_EN = RB_TMR_IE_CYC_END;
     R8_TMR1_CTRL_MOD = RB_TMR_COUNT_EN;
+    if (gate) {
+        pulse_gated = true;
+        charge_heat_pulse(true);
+    }
     if (pb1 >= PWM7_FULL) {
         R32_PB_OUT |= PIN_HEAT_B;
     } else if (pb1 != 0) {
@@ -760,36 +797,63 @@ static uint32_t pb1_k(uint32_t data)
 }
 
 /*
- * Before a pulse from the node (usb) while the charge runs from a dock at TS1C_DOCK_HV_MV or more, *pb1 the PWM7 data for
- * it. In an HV dock with a budget (charge_dock_hv()): only with the heater's share left out of IBUS_LIM read back
- * (charge_dock_share_ready()); the heater gets H = budget - IBUS_LIM, *pb1 is the least data whose k keeps
+ * The heater's share h_ma of its current heater_ma at the full node: the least PWM7 data whose k (pb1_curve) keeps
+ * k x heater_ma within h_ma (k 1: PB1 stays 0), *k that k and *heat_ma the current at it, rounded up. Above h_ma even at
+ * PWM7_FULL: *heat_ma says so, and the caller gives no pulse.
+ */
+static uint32_t pb1_data(uint32_t h_ma, uint32_t heater_ma, uint32_t *k, uint32_t *heat_ma)
+{
+    uint32_t k_max = h_ma * 1000u / heater_ma, data = 0;
+
+    while (data < PWM7_FULL && pb1_k(data) > k_max) {
+        data++;
+    }
+    *k = pb1_k(data);
+    *heat_ma = (heater_ma * *k + 999u) / 1000u;
+    return data;
+}
+
+/*
+ * Before a pulse from the node (usb): *pb1 the PWM7 data for it, and whether to pulse at all. In an HV USB-C charge
+ * (charge_usb_hv()) the converter stands for the pulse (charge_heat_pulse()), so the heater gets the whole budget, the
+ * contract's current less 200 mA the charge started with: the heater is V / HEATER_MOHM at the contract's voltage,
+ * k_max = budget / that, *pb1 the least data whose k (pb1_curve) is within k_max (k 1 or more: PB1 stays 0), the check
+ * k x V / R within the budget and the node at most 10 % above the contract's voltage (else it feeds on something else);
+ * no pulse when even PB1 at 100 % keeps the heater above the budget. While the charge runs from a dock at
+ * TS1C_DOCK_HV_MV or more, in an HV dock with a budget (charge_dock_hv()): only with the heater's share left out of IBUS_LIM
+ * read back (charge_dock_share_ready()); the heater gets H = budget - IBUS_LIM, *pb1 is the least data whose k keeps
  * k x V / R within H (k_max = H / (V / R): 1 or more PB1 stays 0, below HEATER_K_MIN_PERMILLE no pulse), the check is
- * k x V / R + IBUS_LIM within the budget and the node at most 10 % above the word's voltage (else it feeds on something
- * else). From such a dock without the word never, nor while the node itself reads TS1C_DOCK_HV_MV or more without the
+ * k x V / R + IBUS_LIM within the budget and the node at most 10 % above the word's voltage. From such a dock without the
+ * word never, nor, outside an HV USB-C charge, while the node itself reads TS1C_DOCK_HV_MV or more without the
  * word (the contacts are read once a second: the dock may have gone up since). Else *pb1 0 and true. Refused: logged
  * once a reg run, not while only the heater's share is still being set; the data taken: logged when it changes.
  */
 static bool node_pulse_ok(uint32_t *pb1)
 {
     uint32_t heater, ibus = charge_ibus_lim_ma(), budget = charge_dock_word_budget_ma();
-    uint32_t k_max, k = 1000u, data = 0, heat_ma;
+    uint32_t k = 1000u, data = 0, heat_ma;
     bool ok, share_pending = false;
+    const char *from = "the dock", *where = "in the dock";
 
     *pb1 = 0;
-    if (charge_dock_hv()) {
+    if (charge_usb_hv()) {
+        from = "USB-C";
+        where = "on USB-C";
+        ibus = 0;                   /* the converter stands during the pulse */
+        budget = charge_usb_hv_budget_ma();
+        heater = charge_usb_hv_mv() * 1000u / HEATER_MOHM;
+        data = pb1_data(budget, heater, &k, &heat_ma);
+        ok = heat_ma <= budget && reg.sc[0] <= (int32_t)(charge_usb_hv_mv() * 11u / 10u);
+    } else if (charge_dock_hv()) {
         heater = charge_dock_heater_ma();
-        k_max = (budget > ibus ? budget - ibus : 0u) * 1000u / heater;
-        while (data < PWM7_FULL && pb1_k(data) > k_max) {
-            data++;
-        }
-        k = pb1_k(data);
-        heat_ma = (heater * k + 999u) / 1000u;
+        data = pb1_data(budget > ibus ? budget - ibus : 0u, heater, &k, &heat_ma);
         share_pending = !charge_dock_share_ready();
-        ok = !share_pending && k <= k_max && heat_ma + ibus <= budget
-             && reg.sc[0] <= (int32_t)(charge_dock_word_mv() * 11u / 10u);
+        ok = !share_pending && heat_ma + ibus <= budget && reg.sc[0] <= (int32_t)(charge_dock_word_mv() * 11u / 10u);
     } else if (charge_dock_unbudgeted() || reg.sc[0] >= TS1C_DOCK_HV_MV) {
         int32_t mv = reg.sc[0] > sense_values()->dock_mv ? reg.sc[0] : sense_values()->dock_mv;
 
+        /* a dock without a fitting word, or a node above 7 V from USB-C before its charge runs under the contract */
+        from = charge_dock_unbudgeted() ? "the dock" : "the node";
         heater = heat_ma = (uint32_t)mv * 1000u / HEATER_MOHM;
         ok = false;
     } else {
@@ -798,16 +862,16 @@ static bool node_pulse_ok(uint32_t *pb1)
     }
     if (!ok && !share_pending && !dock_refused_logged) {
         dock_refused_logged = true;
-        log_printf("heat: no pulse from the dock: PB1 %lu/128 k %lu.%03lu: heater %lumA + IBUS %lumA, budget %umA,"
-                   " node %ldmV\n", data, k / 1000u, k % 1000u, heat_ma, ibus, (unsigned)budget, reg.sc[0]);
+        log_printf("heat: no pulse from %s: PB1 %lu/128 k %lu.%03lu: heater %lumA + IBUS %lumA, budget %umA,"
+                   " node %ldmV\n", from, data, k / 1000u, k % 1000u, heat_ma, ibus, (unsigned)budget, reg.sc[0]);
     }
     if (ok) {
         *pb1 = data;
         pulse_k = k;
         if ((int32_t)data != pb1_logged) {
             pb1_logged = (int32_t)data;
-            log_printf("heat: PB1 %lu/128 in the dock, k %lu.%03lu: heater %lumA of %lumA + IBUS %lumA, budget %umA\n",
-                       data, k / 1000u, k % 1000u, heat_ma, heater, ibus, (unsigned)budget);
+            log_printf("heat: PB1 %lu/128 %s, k %lu.%03lu: heater %lumA of %lumA + IBUS %lumA, budget %umA\n",
+                       data, where, k / 1000u, k % 1000u, heat_ma, heater, ibus, (unsigned)budget);
         }
     }
     return ok;
@@ -818,6 +882,8 @@ static void reg_measure(void)
 {
     int32_t uv = sense_tc_uv();
     uint32_t pb1 = 0;               /* PWM7 data of this pulse: 0, PB1 at 0, unless node_pulse_ok() sets it */
+    /* a source of the heater's full power, the supercapacitor or the HV wire: its rush, work rule and no-rise stop */
+    bool full = reg.src == HEAT_SRC_CAP || reg_usb_hv();
 
     sense_tip_set(uv);
     reg.pv_dc = sense_tip_dc(uv);
@@ -828,9 +894,11 @@ static void reg_measure(void)
     if (reg.src == HEAT_SRC_USB) {
         /*
          * The tip cools: in hand, work. No pulse of this cycle; reg_tick() takes it to the supercapacitor on the work.
-         * In the dock the tip below the setpoint is only warming up from the dock.
+         * In the dock the tip below the setpoint is only warming up from the dock, and so it is with a USB-C source that
+         * can give 9-12 V while the contract is still 5 V (usb is the only source then). On an HV USB-C charge there is no
+         * such rest: the wire gives the setpoint's power, and the work rule below is the supercapacitor's.
          */
-        if (!charge_docked() && reg.pv_dc < reg_sp() - REG_IDLE_BAND_DC) {
+        if (!full && !charge_docked() && !pd_source_power_hv() && reg.pv_dc < reg_sp() - REG_IDLE_BAND_DC) {
             idle_work("idle cooled");
             reg.next_ms = reg.ms + REG_IDLE_MS;
             return;
@@ -845,11 +913,11 @@ static void reg_measure(void)
             return;
         }
     }
-    reg.out = reg_controller(reg_sp(), reg.pv_dc, reg.src == HEAT_SRC_CAP);
+    reg.out = reg_controller(reg_sp(), reg.pv_dc, full);
     if (reg.pv_dc >= REG_MAX_DC) {
         reg.out = 0;
     }
-    if (reg.src == HEAT_SRC_CAP) {
+    if (full) {
         if (reg.out >= REG_OUT_MAX / 2 || reg.pv_dc < reg_sp() - REG_WORK_BAND_DC) {
             idle_work("work");
         }
@@ -874,7 +942,15 @@ static void reg_measure(void)
     if (reg.src != HEAT_SRC_USB) {
         pulse_k = 1000u;
     }
-    reg_pulse(reg.out, pb1);
+    if (reg_usb_hv()) {
+        uint32_t cv = charge_usb_hv_mv() / 10u;     /* 10 mV units: the square fits 32 bits with k */
+
+        /* k x (V / 12 V)^2: 9 V at k 1 counts 563, so 5 deg C need the energy they need on the supercapacitor */
+        reg.pulse_permille = pulse_k * cv * cv / (1200u * 1200u);
+    } else {
+        reg.pulse_permille = 1000u;
+    }
+    reg_pulse(reg.out, pb1, reg_usb_hv());
     reg.pulsing = true;
     reg.next_ms = reg.ms + reg.out / 20u + REG_AFTER_MS;
 }
@@ -942,7 +1018,7 @@ void heat_poll(void)
         reg.pulsing = false;
         reg.duty_us += reg.out * 50u;
         if (reg.out == REG_OUT_MAX) {
-            reg.window_ms += REG_OUT_MAX / 20u;
+            reg.window_ms += REG_OUT_MAX / 20u * reg.pulse_permille / 1000u;
         }
     }
     if ((reg.src == HEAT_SRC_CAP || reg.src == HEAT_SRC_USB) && (int32_t)(reg.ms - reg.next_ms) >= 0) {
@@ -1048,20 +1124,25 @@ static bool reg_idle_tick(void)
 /*
  * The reg mode's part of a tick: the first cycle, then the one source decision and the switches that are decided by the
  * charge state (the work that feeds it is in reg_measure() and idle_work()), then the 1 Hz line. reading: the reverse
- * mode holds a reading taken in it. Docked there is no reverse mode: the first cycle, a second after the mode was
- * applied, goes to usb at once, so do cap and to-cap; lifting is work, so out of the dock usb goes to cap.
+ * mode holds a reading taken in it. Docked, or with a USB-C source that can give 9-12 V by the rule by power
+ * (pd_source_power_hv(): pd.c holds its contract at 5 V until the reverse mode has stopped and the node come down, and
+ * charge.c bars the reverse mode above 5 V), usb is the only source: the first cycle, a second after the mode was
+ * applied, goes to usb at once, so do cap and to-cap, an input that goes off on usb is waited for there, and one that
+ * does not start stops reg; lifting is work, so out of the dock without such a source usb goes to cap.
  */
 static void reg_tick(uint32_t ticks, bool reading)
 {
     bool dock = charge_docked();
+    bool no_rev = dock || pd_source_power_hv();         /* usb the only source: in the dock, or USB-C can give 9-12 V */
+    const char *why = dock ? "dock present" : "USB-C above 5 V";
     bool want_usb;
 
     tick_s = ticks / 10u;
     if (!reg.on) {
-        if (dock ? ticks - applied >= 10u : reading) {
+        if (no_rev ? ticks - applied >= 10u : reading) {
             reg_begin(tick_s);
-            if (dock) {
-                reg_to_usb("dock present");
+            if (no_rev) {
+                reg_to_usb(why);
             }
         }
         return;
@@ -1073,14 +1154,14 @@ static void reg_tick(uint32_t ticks, bool reading)
     if (!reg_idle_tick()) {
         return;
     }
-    want_usb = dock || idle_ticks >= usb_after_ticks;
+    want_usb = no_rev || idle_ticks >= usb_after_ticks;
     switch (reg.src) {
     case HEAT_SRC_CAP:
-        if (dock) {
+        if (no_rev) {
             reg_pulse_cut();        /* the reverse mode is being stopped under it */
         }
-        if (want_usb && !reg.pulsing && (dock || charge_input_can_start())) {
-            reg_to_usb(dock ? "dock present" : "no work for 30 s");
+        if (want_usb && !reg.pulsing && (no_rev || charge_input_can_start())) {
+            reg_to_usb(no_rev ? why : "no work for 30 s");
         }
         break;
     case HEAT_SRC_TO_USB:
@@ -1089,8 +1170,9 @@ static void reg_tick(uint32_t ticks, bool reading)
         } else if (charge_input_on()) {
             reg_resume(HEAT_SRC_USB);
         } else if (reg.ms - reg.switch_ms >= REG_SWITCH_MAX_MS) {
-            if (dock) {
-                reg_stop("dock present, its input did not start", false);
+            if (no_rev) {
+                reg_stop(dock ? "dock present, its input did not start" : "USB-C above 5 V, its input did not start",
+                         false);
                 return;
             }
             usb_after_ticks = idle_ticks + REG_IDLE_AFTER_MS / 100u;
@@ -1101,9 +1183,9 @@ static void reg_tick(uint32_t ticks, bool reading)
         if (!want_usb) {
             reg_to_cap(work_why);
         } else if (!charge_input_on()) {
-            if (dock) {
+            if (no_rev) {
                 reg_pulse_cut();
-                reg_to_usb("dock present, input off");
+                reg_to_usb(dock ? "dock present, input off" : "USB-C above 5 V, input off");
             } else {
                 usb_after_ticks = idle_ticks + REG_IDLE_AFTER_MS / 100u;
                 reg_to_cap("input off");
@@ -1111,8 +1193,8 @@ static void reg_tick(uint32_t ticks, bool reading)
         }
         break;
     case HEAT_SRC_TO_CAP:
-        if (dock) {
-            reg_to_usb("dock back");
+        if (no_rev) {
+            reg_to_usb(dock ? "dock back" : why);
             break;
         }
         if (reading) {

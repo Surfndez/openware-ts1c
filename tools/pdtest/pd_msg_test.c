@@ -210,6 +210,8 @@ static void test_choice_power(void)
     const uint32_t not_fixed[] = { FIXED(5000, 3000) | SRC_5V_FLAGS, BATTERY_LIKE_9V_3A, VARIABLE_LIKE_9V_3A,
                                    APDO_LIKE_9V_3A };
     const uint32_t past_one[] = { FIXED(5000, 2000) | SRC_5V_FLAGS, FIXED(9000, 3000) };
+    const uint32_t weak_5v_9v_1a[] = { FIXED(5000, 1500) | SRC_5V_FLAGS, FIXED(9000, 1000) };
+    const uint32_t weak_5v_9v_12a[] = { FIXED(5000, 1500) | SRC_5V_FLAGS, FIXED(9000, 1200) };
 
     CHOICE_POWER(only_5v3a, COUNT(only_5v3a), PD_HV_MAX_MV, 0, 1, 5000, 3000);
     CHOICE_POWER(only_5v15a, COUNT(only_5v15a), PD_HV_MAX_MV, 0, 1, 5000, 1500);
@@ -227,6 +229,9 @@ static void test_choice_power(void)
     CHOICE_POWER(nine_2a, COUNT(nine_2a), PD_SAFE_MV, 0, 1, 5000, 3000);
     CHOICE_POWER(nine_2a, COUNT(nine_2a), PD_HV_MAX_MV, 2, 1, 5000, 3000);
     CHOICE_POWER(only_5v3a, COUNT(only_5v3a), PD_HV_MAX_MV, 1, 0, 0, 0);
+    /* above 5 V only with PD_POWER_HV_MIN_MA or more: 9 W at 9 V 1 A loses to 7.5 W at 5 V */
+    CHOICE_POWER(weak_5v_9v_1a, COUNT(weak_5v_9v_1a), PD_HV_MAX_MV, 0, 1, 5000, 1500);
+    CHOICE_POWER(weak_5v_9v_12a, COUNT(weak_5v_9v_12a), PD_HV_MAX_MV, 0, 2, 9000, 1200);
 }
 
 static void test_caps_power_hv(void)
@@ -247,6 +252,11 @@ static void test_caps_power_hv(void)
     CHECK(!pd_caps_power_hv(v9_1a, COUNT(v9_1a)));
     CHECK(!pd_caps_power_hv(pps, COUNT(pps)));
     CHECK(!pd_caps_power_hv(v15_20, COUNT(v15_20)));
+    {
+        const uint32_t weak_v9_1a[] = { SRC_5V_FLAGS | FIXED(5000, 1500), FIXED(9000, 1000) };
+
+        CHECK(!pd_caps_power_hv(weak_v9_1a, COUNT(weak_v9_1a)));
+    }
 }
 
 static void test_rdo(void)

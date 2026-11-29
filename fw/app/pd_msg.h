@@ -15,6 +15,9 @@
 #define PD_MAX_PDO          7u          /* data objects of a message, the source PDOs among them (NDO is 3 bits) */
 #define PD_HV_MAX_MV        12000u      /* the rule's ceiling: the highest fixed PDO at most this ... */
 #define PD_SAFE_MV          5000u       /* ... or, with the higher voltages barred, this one, PDO 1 */
+/* the rule by power takes a fixed PDO above PD_SAFE_MV only with this current or more: the iron heats from such a
+ * contract, and its budget there, the current less 200 mA, must be at least 1 A (charge.c) */
+#define PD_POWER_HV_MIN_MA  1200u
 #define PD_REQUEST_MAX_MA   3000u       /* ... with at least this current; the current asked for is at most this */
 
 /* Control messages (no data objects), Table 6-5. */
@@ -112,7 +115,8 @@ bool pd_caps_hv(const uint32_t *pdo, unsigned count);
 
 /*
  * The rule by power (the iron's): among the fixed PDOs at most max_mv the one with the highest voltage x current, the
- * current taken as min(the PDO's, PD_REQUEST_MAX_MA); a tie goes to the lower voltage. skip as in pd_choose(). pos 0
+ * current taken as min(the PDO's, PD_REQUEST_MAX_MA), those above PD_SAFE_MV only with PD_POWER_HV_MIN_MA or more; a tie
+ * goes to the lower voltage. skip as in pd_choose(). pos 0
  * when no fixed PDO qualifies. The current asked for is that same min(). Only pdo[0 .. count - 1] is read, and at most
  * PD_MAX_PDO of them.
  */

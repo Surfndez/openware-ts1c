@@ -92,6 +92,9 @@ void pd_choose_power(const uint32_t *pdo, unsigned count, uint32_t max_mv, unsig
         if (ma > PD_REQUEST_MAX_MA) {
             ma = PD_REQUEST_MAX_MA;
         }
+        if (mv > PD_SAFE_MV && ma < PD_POWER_HV_MIN_MA) {
+            continue;
+        }
         power = mv * ma;
         if (out->pos == 0 || power > best || (power == best && mv < out->mv)) {
             out->pos = i + 1u;

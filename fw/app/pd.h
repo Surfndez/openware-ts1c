@@ -3,8 +3,9 @@
  * FUSB302B's registers, on a software I2C bus, its INT_N polled, served in a timer interrupt at 1 kHz with the lowest
  * NVIC priority: the station's on PB1/PB2, INT_N PB0, TMR3; the iron's on PB9/PA7, INT_N PB13, TMR2. The station asks
  * for the highest fixed PDO up to 12 V with 3 A or more, else for PDO 1 (5 V), at min(the PDO's current, 3 A); the dock's
- * budget is that current less 200 mA. The iron asks for PDO 1 only, at the same current; its USB-C input limit is that
- * current less 200 mA. Neither sends Hard Reset: with no caps one tries one Soft_Reset, then stays without PD, and the
+ * budget is that current less 200 mA. The iron asks by power (pd_choose_power(): the fixed PDO up to 12 V with the most
+ * V x min(I, 3 A), above 5 V only from 1.2 A), 5 V only while charge.c holds it (pd_hv_hold()); its USB-C input limit is
+ * that current less 200 mA. Neither sends Hard Reset: with no caps one tries one Soft_Reset, then stays without PD, and the
  * dock, USB and Bluetooth work as they do without it.
  */
 
@@ -60,8 +61,8 @@ struct pd_status {
     uint8_t pdo_count;      /* the caps' PDO count, 0 none */
     uint8_t req_pos;        /* the last Request: position (0 none), voltage, current */
     bool hv_block;          /* only 5 V is asked for now (the dock over-current, two failed transitions, PDTEST; the iron:
-                               only the latch, but in its PDTEST it flips with every step of the test, the trigger of the
-                               new choice, and means nothing there) */
+                               the latch and pd_hv_hold(), but in its PDTEST it flips with every step
+                               of the test, the trigger of the new choice, and means nothing there) */
     bool transition;        /* a change from the contract to another voltage runs, the Request up to PS_RDY */
     uint32_t pdo[PD_MAX_PDO];
     uint32_t req_mv, req_ma;
@@ -99,10 +100,17 @@ void pd_hv_block(bool on);
 
 /*
  * The source's caps hold a fixed PDO the rule by power (pd_choose_power(), at most PD_HV_MAX_MV) would take above 5 V:
- * what the iron's USB-C source can give, not the contract (the first step asks for 5 V only). The latch of two failed
+ * what the iron's USB-C source can give, not the contract (5 V while pd_hv_hold() holds it). The latch of two failed
  * transitions above 5 V counts against it, false while it holds.
  */
 bool pd_source_power_hv(void);
+
+/*
+ * From the main loop (charge.c): true asks for 5 V only from the next choice on, while the node, which follows USB-C,
+ * may reach where 9-12 V must not go (the dock switch may conduct, the reverse mode runs or its 12 V has not come down);
+ * false lets the interrupt choose again in Ready.
+ */
+void pd_hv_hold(bool on);
 
 /*
  * From the main loop, when USB-C VBUS reads below 3.5 V: the source is gone. The CC search starts again, the caps, the
