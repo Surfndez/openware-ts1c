@@ -919,8 +919,14 @@ static void home_flow(const struct st *st, unsigned phase)
     oled_bitmap(43, 0, &icon_deg4, OLED_FILL);     /* solid with the heat off too: dithered, 2 px strokes fall apart */
     const struct oled_icon *ic = phase_icon(st->ph);
 
+    /*
+     * Centred on row 3, from row 0 down, its bottom at most row 7 for a dark row above the word at row 9: an 8 px icon
+     * (the rest's Zz) fills rows 0-7 whole; the 9 px flame and dock lose their top row here.
+     */
     if (ic != 0 && st->ph != PH_NOLINK) {
-        oled_bitmap(50, 3 - ic->h / 2, ic, OLED_FILL);
+        int y = 3 - ic->h / 2 < 0 ? 0 : 3 - ic->h / 2;
+
+        oled_bitmap(50, y > 8 - ic->h ? 8 - ic->h : y, ic, OLED_FILL);
     }
     if (st->ph == PH_OFF) {
         put_str(s, tip_dc >= 500 ? "COOLING" : "COLD");
