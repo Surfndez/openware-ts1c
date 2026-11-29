@@ -222,7 +222,9 @@ static struct {
 #define REG_BIAS            110
 #define REG_I_BAND          200         /* I sums only while e is below this */
 #define REG_I_RESET         50          /* the tip above sp by more than this: I = 0 */
-#define REG_I_MAX           800         /* REG_KI x I kept within +-this */
+#define REG_I_MAX           800         /* REG_KI x I kept within +-this up to REG_I_HI_FROM_DC ... */
+#define REG_I_HI_FROM_DC    3000        /* ... and above it the limit grows linearly to REG_I_MAX_TOP at REG_MAX_DC: */
+#define REG_I_MAX_TOP       1600        /* the boost to 400 C under a load sat at 390 C with I at 800 and 75 ms pulses */
 #define REG_RUSH_DC         200         /* a new setpoint this far above the tip starts the rush: full output */
 #define REG_RUSH_END_DC     (-50)       /* the rush ends once the tip reaches sp + this, on the supercapacitor */
 #define REG_RUSH_END_USB_DC 0           /* ... on USB: the bench reached +-2 C 3.5 s sooner (docs/iron.md 4.8) */
@@ -722,7 +724,8 @@ static void reg_pulse(uint32_t out, uint32_t pb1, bool gate)
  * the tip reaches sp + REG_RUSH_END_DC (cap: reg is on the supercapacitor; REG_RUSH_END_USB_DC on USB; or the
  * ceiling); I is cleared when the rush starts. I sums only while e is below REG_I_BAND and not while the last output
  * was full with the tip below sp (no wind-up while the heater cannot give more); it is kept within
- * +-REG_I_MAX / REG_KI, cleared once the tip is more than REG_I_RESET above sp, and always counts in the output.
+ * +-REG_I_MAX / REG_KI up to a setpoint of REG_I_HI_FROM_DC and within a limit growing to REG_I_MAX_TOP / REG_KI at
+ * REG_MAX_DC above it, cleared once the tip is more than REG_I_RESET above sp, and always counts in the output.
  */
 static uint32_t reg_controller(int32_t sp, int32_t pv, bool cap)
 {
@@ -749,7 +752,9 @@ static uint32_t reg_controller(int32_t sp, int32_t pv, bool cap)
     if (pv - sp > REG_I_RESET) {
         ctl.integral = 0;
     }
-    i_lim = REG_I_MAX / REG_KI;
+    i_lim = sp <= REG_I_HI_FROM_DC ? REG_I_MAX
+          : REG_I_MAX + (sp - REG_I_HI_FROM_DC) * (REG_I_MAX_TOP - REG_I_MAX) / (REG_MAX_DC - REG_I_HI_FROM_DC);
+    i_lim /= REG_KI;
     ctl.integral = ctl.integral > i_lim ? i_lim : ctl.integral < -i_lim ? -i_lim : ctl.integral;
     out = REG_KP * e + REG_KI * ctl.integral + REG_BIAS;
     out = out < 1 ? 0 : out > (int32_t)REG_OUT_MAX ? (int32_t)REG_OUT_MAX : out;
