@@ -31,7 +31,7 @@
  *     pending) changes only the setpoint, in place: on cap no restart of the reverse mode, the controller keeps its
  *     state; it does not touch the rest (below).
  *   - reg's power source, reg.src: "cap" (reverse mode at 12 V from the supercapacitor, the setpoint is the user's, or
- *     the boost one while the button is held out of the dock)
+ *     the boost one while the button is held past BUTTON_TAP_TICKS out of the dock)
  *     or "usb" (charge mode, the pulses come out of the USB node, ~4.4-4.9 V, ~4.8 W per pulse: enough to hold
  *     about 150 deg C and no more; the setpoint is the rest one, the user's but at most REG_IDLE_DC). reg starts in
  *     cap, or in usb when usb is wanted from the start (below).
@@ -64,13 +64,14 @@
  *     timeout): the word is forgotten, the contacts decide, and its ~4 s power pause is a lift.
  *   - the off timer: TS1C_SET_OFF_S (not 0) seconds after the start of reg or the last press of the handle's button,
  *     whichever is later, the heat is turned off (on_ticks, 100 ms ticks); a press starts reg again.
- *   - the button (PA0, button_poll()): held out of the dock, the setpoint is TS1C_SET_BOOST_C; out of the dock three
+ *   - the button (PA0, button_poll()): held out of the dock past BUTTON_TAP_TICKS, the setpoint is TS1C_SET_BOOST_C (a tap
+ *     gives no boost pulse); out of the dock three
  *     short presses in a row turn the heat off. A single tap (shorter than BUTTON_TAP_TICKS; with the heat off any short press), acted on once
  *     BUTTON_GAP_TICKS pass after its release with no next press: heat off with a setpoint known (reg.sp_dc, the last one
  *     written) starts reg at it and clears the rest; reg running, out of the dock and with no source above 5 V, toggles
  *     the rest; otherwise nothing. Held past BUTTON_TAP_TICKS in the rest it clears the rest, so the boost holds from the
  *     supercapacitor, and a longer hold for the boost never toggles the rest on its release.
- *   - the setpoint in force, reg_sp(): the user's, or the boost one while the button is held out of the dock; docked at most the preheat
+ *   - the setpoint in force, reg_sp(): the user's, or the boost one while the button is held past BUTTON_TAP_TICKS out of the dock; docked at most the preheat
  *     setting; on USB at most REG_IDLE_DC, but not in an HV dock with a budget (charge_dock_hv()) nor in an HV USB-C charge (charge_usb_hv()). The
  *     settings (enum ts1c_set) live in RAM, factory values after a reset; the station writes them over Bluetooth (ble_iron.c).
  *   - an HV dock with a budget (9 or 12 V): while reg is on usb there (to-usb included) charge.c leaves the heater's PB1
@@ -250,6 +251,7 @@ static struct {
     uint32_t up_at;
     unsigned series;                /* short presses of the series so far */
     bool tap;                       /* the last press was shorter than BUTTON_TAP_TICKS */
+    bool hold;                      /* held for BUTTON_TAP_TICKS or more: the boost; a tap gives none */
 } button;
 static bool reg_otg_asked;          /* reg's first cycle has asked charge.c for the reverse mode */
 static uint32_t on_ticks;           /* 100 ms ticks since the start of reg or the last press of the button */
@@ -287,11 +289,11 @@ static bool reg_usb_hv(void)
     return reg.src == HEAT_SRC_USB && charge_usb_hv();
 }
 
-/* The setpoint the controller works to, 0.1 deg C: the user's, or the boost one while the button is held out of the
- * dock; docked at most the preheat one, on USB at most the rest one. */
+/* The setpoint the controller works to, 0.1 deg C: the user's, or the boost one while the button is held past
+ * BUTTON_TAP_TICKS out of the dock; docked at most the preheat one, on USB at most the rest one. */
 static int32_t reg_sp(void)
 {
-    int32_t sp = button.held && !charge_docked() ? setting[TS1C_SET_BOOST_C] * 10 : reg.sp_dc;
+    int32_t sp = button.hold && !charge_docked() ? setting[TS1C_SET_BOOST_C] * 10 : reg.sp_dc;
 
     if (charge_docked() && setting[TS1C_SET_PREHEAT_C] * 10 < sp) {
         sp = setting[TS1C_SET_PREHEAT_C] * 10;
@@ -991,6 +993,7 @@ static void button_poll(void)
         }
     }
     button.raw = pressed;
+    button.hold = button.held && now - button.down_at >= BUTTON_TAP_TICKS;
     if (!button.held && button.series != 0 && now - button.up_at > BUTTON_GAP_TICKS) {
         /* with the heat off there is no boost to tell a hold from: any short press starts it */
         if (button.series == 1u && (button.tap || (mode == MODE_OFF && !pending))) {
@@ -999,13 +1002,13 @@ static void button_poll(void)
         button.series = 0;
     }
     /* a hold in the rest is for the boost, which the rest's 150 deg C ceiling would hide: to work */
-    if (button.held && now - button.down_at >= BUTTON_TAP_TICKS && rest && reg.on && !charge_docked()) {
+    if (button.hold && rest && reg.on && !charge_docked()) {
         rest = false;
         cap_why = "button held";
         log_printf("heat: button held, work\n");
     }
     /* logged as reg_sp() applies it: a press in the dock boosts once the iron is lifted, a docked iron stops it */
-    if ((button.held && reg.on && !charge_docked()) != button.boosting) {
+    if ((button.hold && reg.on && !charge_docked()) != button.boosting) {
         button.boosting = !button.boosting;
         log_printf(button.boosting ? "heat: button boost\n" : "heat: button boost off\n");
     }
