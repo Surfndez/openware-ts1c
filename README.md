@@ -209,6 +209,8 @@ PineSAM and PineTool clients use, so that a phone can stand in for the station l
   A short press of A (released before 525 ms) turns the heat off (writes 0) or on (writes the target); taking the iron out of the dock turns the heat on with the target if it is off.
   Neither turns the heat on while neither the station's USB-C source nor the iron's (its telemetry, while linked) can
   give more than 5 V by PD and the No-PD Heat item is Off: the home screen shows `NO PD` for 2 s where it shows `OFF`.
+  At home, while B is held, the encoder goes round the home screens (saved as the Screen item is) and leaves the
+  target alone; that B's release opens no menu.
   B opens the menu with the stock station's items (V1.60) without Language and the disconnect, with Boost Temp,
   Screen, No-PD Heat and PD items: Work Temp, Boost Temp, Preheat Temp, Idle Time (the time to the heat off, 30-2400 s), Temp Unit, Temp Step (1-25), Back Light
   (1-10), Screen (Classic, Budget, Power flow, Dial, Graph, Sources, Trend), No-PD Heat (Off, On; Off by default), PD (the state of the USB-C power source: its PD state, the CC and its Type-C current, the contract and the dock's budget, the source's PDOs, the 5 V-only block, the longest service of the PD interrupt; redrawn every 250 ms while open), Versions (the Miniware loader's version and the station's build id,

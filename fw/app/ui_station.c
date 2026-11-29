@@ -12,6 +12,9 @@
  * The encoder is decoded in the TMR2 interrupt, 1 kHz, so that no step is lost while the main loop draws a frame; the
  * main loop takes the steps it has counted. The buttons are polled from the main loop.
  *
+ * At home, while B is held, the encoder goes round the home screens (the Screen item, saved as from the menu) and leaves
+ * the target alone; that B's release opens no menu.
+ *
  * Button B opens the menu: the stock station's items (docs/station.md 1.7) without Language and the disconnect, with
  * the Boost Temp, Screen, No-PD Heat and PD items added; the navigation is not the stock's. The menu has two modes. In the list the encoder moves the
  * selection, one item a click, stopping at the first and the last; A starts editing the selected item, B goes home.
@@ -125,6 +128,7 @@ static unsigned enc_state;              /* (PA5 << 1) | PA6; TMR2_IRQHandler onl
 static int enc_count;                   /* transitions since the last detent, + forward; TMR2_IRQHandler only */
 static volatile int32_t enc_steps;      /* steps counted by TMR2_IRQHandler, + clockwise; only it writes */
 static int32_t enc_taken;               /* the part of enc_steps the main loop has acted on */
+static bool b_turned;                   /* the encoder changed the home screen while B was held: its release opens no menu */
 
 /* True once the time now is at or past t (ticks of TMOS_GetSystemClock(), wrap-safe). */
 static bool reached(uint32_t now, uint32_t t)
@@ -652,7 +656,7 @@ static void menu_input(uint32_t now)
 
 /*
  * One encoder step, +1 or -1: in the menu list it moves the selection, editing it changes the value of the item; at home
- * it moves the target, shown for 2 s.
+ * it moves the target, shown for 2 s, or with B held the next or the previous home screen, round.
  */
 static void encoder_step(int dir, uint32_t now)
 {
@@ -663,6 +667,12 @@ static void encoder_step(int dir, uint32_t now)
         } else {
             menu_item = clamp_int(menu_item + dir, 0, ITEM_COUNT - 1);
         }
+        return;
+    }
+    if (keys[KEY_B].pressed) {
+        station_settings.screen = (uint8_t)((station_settings.screen + SET_SCREEN_COUNT + dir) % SET_SCREEN_COUNT);
+        b_turned = true;
+        settings_touched(now, false);
         return;
     }
     temp_step(TEMP_WORK, dir);
@@ -778,6 +788,11 @@ static void keys_poll(uint32_t now)
             k->pressed = raw;
             if (raw) {
                 k->pressed_since = now;
+                if (i == KEY_B) {
+                    b_turned = false;
+                }
+            } else if (i == KEY_B && b_turned) {
+                b_turned = false;
             } else if (now - k->pressed_since < LONG_PRESS_TICKS) {
                 key_pressed(i, now);
             }
