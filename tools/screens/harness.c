@@ -20,6 +20,7 @@
 
 #include <stdio.h>
 
+#include "pd.h"
 #include "settings_station.c"
 #include "ui_station.c"
 
@@ -32,6 +33,9 @@ bool ble_station_send_settings(void) { return false; }
 bool ble_station_send_dock(void) { return false; }
 bool dock_station_iron_in(void) { return docked; }
 void dock_station_force(uint8_t mode) { (void)mode; }
+/* The station's PD contract of every frame: none, as on the bench's USB port, so the dock gives what the iron takes from 5 V. */
+uint32_t pd_contract_mv(void) { return 0; }
+uint32_t pd_budget_ma(void) { return 0; }
 bool flash_erase_page(uint32_t addr) { (void)addr; return false; }
 bool flash_write(uint32_t addr, const uint8_t *data, uint16_t len) { (void)addr; (void)data; (void)len; return false; }
 void log_printf(const char *fmt, ...) { (void)fmt; }

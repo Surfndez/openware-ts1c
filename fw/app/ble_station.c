@@ -5,8 +5,9 @@
  * the TS1C telemetry characteristic, each a long read by offset at the default MTU of 23, once per link, and logs them,
  * then keeps the link and reads the telemetry again, 1 s after each read ends, without a log line, for the user
  * interface (ble_station.h). SetTemperature and the settings (settings_station.h) are written on the user interface's
- * request, between the reads, and the settings at every link. The dock sensor (dock_station_iron_in()) is written to the
- * iron's dock characteristic before the settings at every link and, on the user interface's request, at every change.
+ * request, between the reads, and the settings at every link. The dock sensor (dock_station_iron_in()) and the USB PD
+ * contract (pd.c: its voltage and the dock's budget) are written to the iron's dock characteristic before the settings
+ * at every link and, on the user interface's and pd_poll()'s request, at every change.
  * After a disconnect it scans again. No pairing.
  */
 
@@ -20,6 +21,7 @@
 #include "ble_station.h"
 #include "dock_station.h"
 #include "ironos.h"
+#include "pd.h"
 #include "settings_station.h"
 #include "../common/log.h"
 
@@ -300,8 +302,16 @@ static void write_start(void)
         return;
     }
     if (dock_pending) {
-        uint8_t value[2] = { dock_station_iron_in() ? 1u : 0u, 0u };
+        uint16_t w[TS1C_DOCKW_COUNT];
+        uint8_t value[TS1C_DOCKW_SIZE];
 
+        w[TS1C_DOCKW_IN] = dock_station_iron_in() ? 1u : 0u;
+        w[TS1C_DOCKW_MV] = (uint16_t)pd_contract_mv();
+        w[TS1C_DOCKW_BUDGET_MA] = (uint16_t)pd_budget_ma();
+        for (unsigned i = 0; i < TS1C_DOCKW_COUNT; i++) {
+            value[2u * i] = w[i] & 0xFFu;
+            value[2u * i + 1u] = w[i] >> 8;
+        }
         if (write_request(dock_handle, value, sizeof(value))) {
             dock_pending = false;
             dock_written = value[0];

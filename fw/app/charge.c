@@ -10,7 +10,9 @@
  *     with PB4 left 0. USB-C comes first: through an open dock switch the node, fed from USB-C, keeps the contacts above
  *     4 V when the iron is lifted, so with the switch off the contacts read the station's own voltage. A NACK or a
  *     register that reads back otherwise leaves the charger stopped until reset (fail).
- *   - on / eoc: VINREG is moved to follow VBAT (vinreg_set()); STATUS bit 1 (EOC) is followed and
+ *   - on / eoc: VINREG is moved to follow VBAT (vinreg_set()), at 40x, or at 100x from a dock whose contacts read
+ *     VINREG_100X_MV or more (a 12 V contract; the datasheet: 40x only below 12 V; the ratio is set with PSTOP = 1, so
+ *     the contacts crossing it restart the charge in the same tick); STATUS bit 1 (EOC) is followed and
  *     logged; the SC8815 ends the charge at EOC and starts it again below 95 % of 4.1 V by itself
  *     (DIS_TERM = 0); EOC needs both VBAT above 98 % of 4.1 V and the charging current below 1/10 of
  *     its limit. A change of input stops it and starts it again from the other input in the same tick: a source
@@ -19,6 +21,14 @@
  *     while charging from it, the NTC above 50 deg C or at 0 (open), an SC8815 that stops answering, or a NACK
  *     writing VINREG stop it: PSTOP = 1 first, then both input switches off; the dock switch's off is TMR3 cleared
  *     (no edges) and PB8 an output at 1, as the stock holds it out of the dock.
+ *   - the dock's IBUS_LIM: TS1C_DOCK_MA (984 mA), as from any 5 V dock, unless the station's dock word makes it an "HV
+ *     dock with a budget" (charge_dock_hv()): then what the converter takes to reach IBAT_LIM at a full supercapacitor,
+ *     IBAT_LIM x 4.1 V / 90 % / the word's voltage rounded up (9 V: 65, 1546 mA; 12 V: 49, 1171 mA), at most the budget,
+ *     and while heat.c pulses from the node (charge_dock_share()) at most the budget less HEATER_K_MIN_PERMILLE of the
+ *     heater's current at the word's voltage, rounded down (9 V: 601 mA kept, 12 V: 801 mA), since the heater's current
+ *     reaches the node past the IBUS sensor; heat.c holds the heater within the rest by PB1. Set at the start and followed once a second,
+ *     written and read back. On the dock input at TS1C_DOCK_HV_MV or more without such a word the limit stays 984 mA,
+ *     heat.c gives no pulse from the node, and the mismatch is logged once a charge.
  *   - hot: stopped by the NTC; back to off below 40 deg C, the pair ntc2_OvertempCheck 0xCF34 meant
  *     (docs/iron.md 1.5).
  *   - otg: asked for by charge_otg(true), from any state; the request waits while the iron is docked (charge_docked())
@@ -72,6 +82,8 @@
 #define SC_STATUS       0x17u
 #define SC_EOC          0x02u
 #define SC_BLOCK        13u         /* registers 0x00..0x0C, read back in one transaction */
+#define IBAT_CHARGE_SET 25u         /* IBAT_LIM while charging, 3046 mA */
+#define CTRL0_100X      0x04u       /* CTRL0 of setup_table with VINREG_RATIO 0: 100x */
 
 /*
  * The charging setup of the stock, in its order (sc_Init 0xEC98, then sc_SetMode(1, ...) 0xED0C; the
@@ -99,10 +111,11 @@ static const struct reg_value setup_table[] = {
      * reported EOC at once. By IBUS the end is 1/10 of the source's limit.
      */
     { SC_CTRL1, 0x45 },
-    { SC_IBAT_LIM, 25 },    /* the stock's 3.1322 A through 0xEF58: (25 + 1) / 256 x 6 x 10 mV / 2 mOhm = 3.05 A */
+    { SC_IBAT_LIM, IBAT_CHARGE_SET },   /* the stock's 3.1322 A through 0xEF58: (25 + 1) / 256 x 6 x 10 mV / 2 mOhm = 3.05 A */
     { SC_IBUS_LIM, 0 },     /* replaced by ibus_set() */
     { SC_VINREG, 0 },       /* replaced by vinreg_set(), at VINREG_RATIO 40x below */
-    { SC_CTRL0, 0x14 },     /* EN_OTG 0 (charging), VINREG 40x (the datasheet's choice below 12 V), 300 kHz, dead time 20 ns */
+    { SC_CTRL0, 0x14 },     /* EN_OTG 0 (charging), VINREG 40x (the datasheet's choice below 12 V), 300 kHz, dead time 20 ns;
+                             * CTRL0_100X from a 12 V dock */
 };
 #define SETUP_STEPS     (sizeof(setup_table) / sizeof(setup_table[0]))
 
@@ -139,6 +152,11 @@ static const struct reg_value otg_table[] = {
  */
 #define NODE_DRAINED_MV 5000
 
+#define DOCK_HV_BUDGET_MIN_MA   1000u   /* an HV dock's budget below this is none */
+#define DOCK_HV_MATCH_PERCENT   15      /* the contacts this close to the word's voltage: not a race with a voltage change */
+#define CAP_FULL_MV             4100u   /* VCELL: IBAT_LIM at this takes the most from the input ... */
+#define CONVERTER_PERCENT       90u     /* ... through the converter at this efficiency; more IBUS is no faster */
+
 enum state { OFF, ON, HOT, FAIL, OTG };
 enum otg_request { OTG_NONE, OTG_START, OTG_STOP };
 enum input { IN_USB, IN_DOCK };
@@ -154,19 +172,72 @@ static uint32_t tick_now;           /* the tick of the running charge_tick() */
 static uint32_t dock_off_ticks;     /* the tick stop() let the dock switch go; 0 at the reset */
 static bool dock_word_valid;        /* the station's word arrived during the current link ... */
 static bool dock_word;              /* ... and says: in the dock */
+static uint16_t dock_word_mv;       /* ... its PD contract, 0 none */
+static uint16_t dock_word_budget_ma;
+static bool share_wanted;           /* charge_dock_share() */
+static bool share_set;              /* IBUS_LIM holds the heater's share, read back */
+static bool mismatch_logged;        /* the dock word's mismatch, once a charge */
 static uint8_t ibus_lim, vinreg, status, status_before, status_after;    /* the last two: around the setup, PSTOP = 1 */
+static uint32_t vinreg_ratio = 40u; /* mV a VINREG step: 40 (40x) or 100 (100x), set at the start */
 static uint8_t regs[SC_BLOCK];      /* the last read-back of 0x00..0x0C, also for ts1c.py read */
 
-/* 0xF01C at 3x with RS1 = 5 mOhm: SET = I x 128 / 3 A - 1; 2, 1.5, 3, 1 A -> 84, 63, 127, 41. */
+/* 0xF01C at 3x with RS1 = 5 mOhm: SET = I x 128 / 3 A - 1, rounded down (0 below one step); 2, 1.5, 3, 1 A -> 84, 63, 127, 41. */
 static uint8_t ibus_set(uint32_t ma)
 {
-    return (uint8_t)(ma * 128u / 3000u - 1u);
+    uint32_t steps = ma * 128u / 3000u;
+
+    return (uint8_t)(steps != 0 ? steps - 1u : 0u);
 }
+
+/* The same rounded up: the smallest SET whose limit is at least ma (ma > 0). */
+static uint8_t ibus_set_up(uint32_t ma)
+{
+    return (uint8_t)((ma * 128u + 2999u) / 3000u - 1u);
+}
+
+static uint32_t ibat_lim_ma(uint8_t set);
 
 /* The contacts read the dock's voltage; only "the dock can charge" and the second ban on 12 V rest on this alone. */
 static bool dock_present(const struct sense *s)
 {
     return s->dock_mv >= TS1C_DOCK_MIN_MV;
+}
+
+/* The station's word makes the dock an HV one (9 or 12 V) with a budget, and the contacts agree with it. */
+static bool dock_hv_word(const struct sense *s)
+{
+    int32_t mv = dock_word_mv;
+    int32_t d = s->dock_mv - mv;
+
+    return dock_word_valid && mv >= TS1C_DOCK_HV_MV && dock_word_budget_ma >= DOCK_HV_BUDGET_MIN_MA
+           && (d < 0 ? -d : d) * 100 <= mv * DOCK_HV_MATCH_PERCENT;
+}
+
+/*
+ * The dock's IBUS_LIM setting: TS1C_DOCK_MA, or in an HV dock with a budget the least that lets the converter reach
+ * IBAT_LIM at CAP_FULL_MV (rounded up), at most the budget (rounded down), and with the heater's share asked for
+ * (*share) at most the budget less HEATER_K_MIN_PERMILLE of the heater's current.
+ */
+static uint8_t dock_ibus(const struct sense *s, bool *share)
+{
+    uint32_t budget = dock_word_budget_ma;
+    uint32_t floor_ma = charge_dock_heater_ma() * HEATER_K_MIN_PERMILLE / 1000u;
+    uint32_t den, need_ma;
+    uint8_t need, most;
+
+    *share = false;
+    if (!dock_hv_word(s)) {
+        return ibus_set(TS1C_DOCK_MA);
+    }
+    den = CONVERTER_PERCENT * dock_word_mv;
+    need_ma = (ibat_lim_ma(IBAT_CHARGE_SET) * CAP_FULL_MV * 100u + den - 1u) / den;
+    if (share_wanted) {
+        *share = true;
+        budget = budget > floor_ma ? budget - floor_ma : 0u;
+    }
+    need = ibus_set_up(need_ma);
+    most = ibus_set(budget);
+    return need < most ? need : most;
 }
 
 /*
@@ -204,17 +275,19 @@ static void dock_switch_off(void)
     R32_PB_PD_DRV |= PIN_DOCK_LATCH;
 }
 
-#define VINREG_MIN_MV   3720        /* SET 92 */
-#define VINREG_MAX_MV   4480        /* SET 111, the datasheet's 0x6F at 40x */
+#define VINREG_MIN_MV   3720        /* SET 92 at 40x, 37 (3.8 V) at 100x */
+#define VINREG_MAX_MV   4480        /* SET 111, the datasheet's 0x6F at 40x; 44 (4.5 V, 0x2C) at 100x */
 #define VINREG_ABOVE_MV 300
+/* the dock's contacts from this on: a 12 V contract (its VBUS can be above 12 V, +5 %), VINREG at 100x; 9 V reads below */
+#define VINREG_100X_MV  10500
 
 /*
- * VINREG at 40x: SET = mV / 40 - 1, rounded up, for VINREG_ABOVE_MV over the supercapacitor within
- * VINREG_MIN_MV..VINREG_MAX_MV. With the node held at a fixed 3.72 V the SC8815 stopped charging once
+ * VINREG at ratio mV a step (40 or 100): SET = mV / ratio - 1, rounded up, for VINREG_ABOVE_MV over the supercapacitor
+ * within VINREG_MIN_MV..VINREG_MAX_MV. With the node held at a fixed 3.72 V the SC8815 stopped charging once
  * the supercapacitor reached ~3.6 V and did not start again; after a reset it stopped again within
  * seconds (docs/iron.md 1.7).
  */
-static uint8_t vinreg_set(int32_t vbat_mv)
+static uint8_t vinreg_set(int32_t vbat_mv, uint32_t ratio)
 {
     int32_t mv = vbat_mv + VINREG_ABOVE_MV;
 
@@ -223,7 +296,13 @@ static uint8_t vinreg_set(int32_t vbat_mv)
     } else if (mv > VINREG_MAX_MV) {
         mv = VINREG_MAX_MV;
     }
-    return (uint8_t)((mv + 39) / 40 - 1);
+    return (uint8_t)((mv + (int32_t)ratio - 1) / (int32_t)ratio - 1);
+}
+
+/* The VINREG ratio an input takes: 100 from a dock at VINREG_100X_MV or more, else 40. */
+static uint32_t vinreg_ratio_of(enum input from, const struct sense *s)
+{
+    return from == IN_DOCK && s->dock_mv >= VINREG_100X_MV ? 100u : 40u;
 }
 
 /* (SET + 1) / 256 x 3 x 10 mV / 5 mOhm, in mA. */
@@ -254,7 +333,8 @@ static void stop(enum state next, const char *why, uint32_t s_now, const struct 
     }
     state = next;
     eoc = false;
-    log_printf("charge: stop at %lus, %s, VINREG %umV;", s_now, why, (vinreg + 1u) * 40u);
+    share_set = false;
+    log_printf("charge: stop at %lus, %s, VINREG %lumV;", s_now, why, (vinreg + 1u) * vinreg_ratio);
     log_values(s);
 }
 
@@ -299,13 +379,17 @@ static void start(const struct sense *s, uint32_t s_now)
 {
     struct reg_value table[SETUP_STEPS];
     enum input from = s->bc_lvl != 0 ? IN_USB : IN_DOCK;
-    uint8_t ibus = ibus_set(from == IN_DOCK ? TS1C_DOCK_MA : ts1c_source_ma(s->bc_lvl));
-    uint8_t vin = vinreg_set(s->sc_vbat_mv);
+    bool share;
+    uint8_t dock_set = dock_ibus(s, &share);
+    uint8_t ibus = from == IN_DOCK ? dock_set : ibus_set(ts1c_source_ma(s->bc_lvl));
+    uint32_t ratio = vinreg_ratio_of(from, s);
+    uint8_t vin = vinreg_set(s->sc_vbat_mv, ratio);
 
     for (unsigned i = 0; i < SETUP_STEPS; i++) {
         table[i].reg = setup_table[i].reg;
         table[i].value = setup_table[i].reg == SC_IBUS_LIM ? ibus
-                       : setup_table[i].reg == SC_VINREG ? vin : setup_table[i].value;
+                       : setup_table[i].reg == SC_VINREG ? vin
+                       : setup_table[i].reg == SC_CTRL0 && ratio == 100u ? CTRL0_100X : setup_table[i].value;
     }
     if (!setup(table, SETUP_STEPS)) {
         state = FAIL;
@@ -314,7 +398,10 @@ static void start(const struct sense *s, uint32_t s_now)
     }
     ibus_lim = ibus;
     vinreg = vin;
+    vinreg_ratio = ratio;
     input = from;
+    share_set = from == IN_DOCK && share;
+    mismatch_logged = false;
     /* the input once the charging mode is set, then the converter */
     if (from == IN_DOCK) {
         dock_switch_on();
@@ -325,12 +412,14 @@ static void start(const struct sense *s, uint32_t s_now)
     state = ON;
     eoc = false;
     if (from == IN_DOCK) {
-        log_printf("charge: start at %lus from the dock, %ldmV:", s_now, s->dock_mv);
+        log_printf("charge: start at %lus from the dock, %ldmV, dock word %umV %umA:", s_now, s->dock_mv,
+                   (unsigned)dock_word_mv, (unsigned)dock_word_budget_ma);
     } else {
         log_printf("charge: start at %lus from USB-C, BC_LVL %u:", s_now, s->bc_lvl);
     }
-    log_printf(" IBUS_LIM %u (%lumA) IBAT_LIM %u (%lumA) VBAT 4.1V;", ibus_lim, ibus_lim_ma(ibus_lim),
-               regs[SC_IBAT_LIM], ibat_lim_ma(regs[SC_IBAT_LIM]));
+    log_printf(" IBUS_LIM %u (%lumA) IBAT_LIM %u (%lumA) VINREG %lumV at %lux VBAT 4.1V;", ibus_lim,
+               ibus_lim_ma(ibus_lim), regs[SC_IBAT_LIM], ibat_lim_ma(regs[SC_IBAT_LIM]), (vinreg + 1u) * vinreg_ratio,
+               vinreg_ratio);
     log_regs();
     log_printf(" STATUS 0x%02x before the setup, 0x%02x after;", status_before, status_after);
     log_values(s);
@@ -401,6 +490,30 @@ static bool ntc_ok(const struct sense *s)
     return s->ntc2_dc > NTC_OPEN_DC && s->ntc2_dc <= NTC_STOP_DC;
 }
 
+/* Charging from the dock, once a second: IBUS_LIM moved to dock_ibus() on the fly, written and read back. */
+static void dock_ibus_follow(const struct sense *s, uint32_t s_now)
+{
+    bool share;
+    uint8_t set = dock_ibus(s, &share);
+    uint8_t back;
+
+    if (charge_dock_unbudgeted() && !mismatch_logged) {
+        mismatch_logged = true;
+        log_printf("charge: dock word %umV does not match contacts %ldmV\n", (unsigned)dock_word_mv, s->dock_mv);
+    }
+    if (set != ibus_lim) {
+        if (!i2c_write(&i2c_charger, SC8815_ADDR, SC_IBUS_LIM, set)
+            || !i2c_read(&i2c_charger, SC8815_ADDR, SC_IBUS_LIM, &back, 1) || back != set) {
+            stop(OFF, "SC8815 did not take IBUS_LIM", s_now, s);
+            return;
+        }
+        ibus_lim = set;
+        log_printf("charge: IBUS_LIM %u (%lumA) at %lus%s\n", set, ibus_lim_ma(set), s_now,
+                   share ? ", the heater's PB1 floor left out" : "");
+    }
+    share_set = share;
+}
+
 void charge_tick(uint32_t ticks)
 {
     const struct sense *s = sense_values();
@@ -458,6 +571,11 @@ void charge_tick(uint32_t ticks)
             stop(OFF, "no source on CC (BC_LVL 0)", s_now, s);
         } else if (input == IN_USB && ibus_set(ts1c_source_ma(s->bc_lvl)) != ibus_lim) {
             stop(OFF, "BC_LVL changed, start again with its limit", s_now, s);
+        } else if (input == IN_DOCK && vinreg_ratio_of(IN_DOCK, s) != vinreg_ratio) {
+            stop(OFF, "the dock's voltage crossed 10.5 V, start again with its VINREG ratio", s_now, s);
+            if (ntc_ok(s)) {
+                start(s, s_now);
+            }
         } else if (s->ntc2_dc > NTC_STOP_DC) {
             stop(HOT, "supercap NTC above 50C", s_now, s);
         } else if (s->ntc2_dc <= NTC_OPEN_DC) {
@@ -465,12 +583,12 @@ void charge_tick(uint32_t ticks)
         } else if (!i2c_read(&i2c_charger, SC8815_ADDR, SC_STATUS, &status, 1)) {
             stop(OFF, "SC8815 NACK reading STATUS", s_now, s);
         } else {
-            uint8_t vin = vinreg_set(s->sc_vbat_mv);
+            uint8_t vin = vinreg_set(s->sc_vbat_mv, vinreg_ratio);
 
             if (((status & SC_EOC) != 0) != eoc) {
                 eoc = !eoc;
-                log_printf("charge: %s at %lus, STATUS 0x%02x, VINREG %umV;",
-                           eoc ? "EOC" : "EOC cleared, charging again", s_now, status, (vinreg + 1u) * 40u);
+                log_printf("charge: %s at %lus, STATUS 0x%02x, VINREG %lumV;",
+                           eoc ? "EOC" : "EOC cleared, charging again", s_now, status, (vinreg + 1u) * vinreg_ratio);
                 log_values(s);
             }
             if (vin != vinreg) {
@@ -479,6 +597,9 @@ void charge_tick(uint32_t ticks)
                 } else {
                     stop(OFF, "SC8815 NACK writing VINREG", s_now, s);
                 }
+            }
+            if (state == ON && input == IN_DOCK) {
+                dock_ibus_follow(s, s_now);
             }
         }
         break;
@@ -527,15 +648,56 @@ bool charge_input_can_start(void)
     return back == OFF && (s->bc_lvl != 0 || dock_present(s)) && ntc_ok(s);
 }
 
-void charge_dock_word_set(bool in)
+void charge_dock_word_set(bool in, uint16_t mv, uint16_t budget_ma)
 {
     dock_word_valid = true;
     dock_word = in;
+    dock_word_mv = mv;
+    dock_word_budget_ma = budget_ma;
 }
 
 void charge_dock_word_clear(void)
 {
     dock_word_valid = false;
+    dock_word_mv = 0;
+    dock_word_budget_ma = 0;
+}
+
+uint16_t charge_dock_word_mv(void)
+{
+    return dock_word_mv;
+}
+
+uint16_t charge_dock_word_budget_ma(void)
+{
+    return dock_word_budget_ma;
+}
+
+bool charge_dock_hv(void)
+{
+    return state == ON && input == IN_DOCK && dock_hv_word(sense_values());
+}
+
+bool charge_dock_unbudgeted(void)
+{
+    const struct sense *s = sense_values();
+
+    return state == ON && input == IN_DOCK && s->dock_mv >= TS1C_DOCK_HV_MV && !dock_hv_word(s);
+}
+
+void charge_dock_share(bool on)
+{
+    share_wanted = on;
+}
+
+bool charge_dock_share_ready(void)
+{
+    return state == ON && share_set;
+}
+
+uint32_t charge_dock_heater_ma(void)
+{
+    return dock_word_mv * 1000u / HEATER_MOHM;
 }
 
 bool charge_docked(void)
@@ -578,7 +740,7 @@ uint32_t charge_switches(void)
 
 uint32_t charge_vinreg_mv(void)
 {
-    return state == ON ? (vinreg + 1u) * 40u : 0u;
+    return state == ON ? (vinreg + 1u) * vinreg_ratio : 0u;
 }
 
 uint32_t charge_ibus_lim_ma(void)

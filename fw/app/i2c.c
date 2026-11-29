@@ -1,11 +1,9 @@
 /*
- * Software I2C master of the iron, see i2c.h. The stock firmware drives both buses push-pull (SCL
+ * Software I2C master of the iron and the station, see i2c.h. The stock firmware drives the buses push-pull (SCL
  * always, SDA while it writes: GPIO_ModeOut_PP_20mA) and turns SDA into an input with the pull-up
- * to read (i2c1_ReadByte 0x6628, i2c2_ReadByte 0xA298); here no line is ever driven high. PD_DRV
- * stays 0 on the bus pins: on an input it would switch on the pull-down.
+ * to read (the iron's i2c1_ReadByte 0x6628, i2c2_ReadByte 0xA298; the station's 0x7714..0x7988); here no line is ever
+ * driven high. PD_DRV stays 0 on the bus pins: on an input it would switch on the pull-down.
  */
-
-#if defined(BOARD_IRON)
 
 #include "i2c.h"
 
@@ -13,8 +11,12 @@
 #define SCL_RISE_SPINS      2000u   /* a released SCL must read high within this (>= 250 us) */
 #define RECOVERY_CLOCKS     9u
 
+#if defined(BOARD_IRON)
 const struct i2c_bus i2c_sensors = { GPIO_PB, 1u << 9, GPIO_PA, 1u << 7 };
 const struct i2c_bus i2c_charger = { GPIO_PB, 1u << 16, GPIO_PB, 1u << 17 };
+#else
+const struct i2c_bus i2c_pd = { GPIO_PB, 1u << 1, GPIO_PB, 1u << 2 };
+#endif
 
 static void half_bit(void)
 {
@@ -156,12 +158,18 @@ bool i2c_read(const struct i2c_bus *bus, uint8_t addr7, uint8_t reg, uint8_t *bu
     return ok;
 }
 
-bool i2c_write(const struct i2c_bus *bus, uint8_t addr7, uint8_t reg, uint8_t value)
+bool i2c_write_buf(const struct i2c_bus *bus, uint8_t addr7, uint8_t reg, const uint8_t *buf, unsigned len)
 {
-    bool ok = start(bus) && send(bus, (uint8_t)(addr7 << 1)) && send(bus, reg) && send(bus, value);
+    bool ok = start(bus) && send(bus, (uint8_t)(addr7 << 1)) && send(bus, reg);
 
+    for (unsigned i = 0; ok && i < len; i++) {
+        ok = send(bus, buf[i]);
+    }
     stop(bus);
     return ok;
 }
 
-#endif
+bool i2c_write(const struct i2c_bus *bus, uint8_t addr7, uint8_t reg, uint8_t value)
+{
+    return i2c_write_buf(bus, addr7, reg, &value, 1);
+}

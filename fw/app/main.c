@@ -13,8 +13,9 @@
  * them; the station shows what it reads on its display (ui_station.c); the debug build (make BTLOG=1) only
  * broadcasts the log instead (ble_log.c). Everything is polled from the main loop but the BLE link layer interrupt and, on the iron in the
  * reg mode of heat.c, the TMR1 interrupt that ends each heater pulse and, on the station, the GPIO interrupt of
- * the dock's over-current signal PA9 (dock_station.c) and the TMR2 interrupt that decodes the encoder at 1 kHz
- * (ui_station.c).
+ * the dock's over-current signal PA9 (dock_station.c), the TMR2 interrupt that decodes the encoder at 1 kHz
+ * (ui_station.c) and the TMR3 interrupt of USB PD at 1 kHz, the lowest priority (pd.c): the station asks its USB-C
+ * source for up to 12 V and powers the dock with it.
  *
  * The iron also measures (sense.c), logs its values once a minute instead of "alive" and charges its
  * supercapacitor from USB-C or the dock (charge.c). A vendor request (heat.c) measures the tip resistance, runs the
@@ -29,6 +30,7 @@
 #include "charge.h"
 #include "dock_station.h"
 #include "heat.h"
+#include "pd.h"
 #include "sense.h"
 #include "ui_station.h"
 
@@ -109,11 +111,15 @@ int main(void)
 #else
     dock_station_init();
     ui_station_init();
+    pd_init();
 #endif
 
     SYST_RVR = F_SYS_HZ / TICK_HZ - 1u;
     SYST_CVR = 0;
     SYST_CSR = SYST_CSR_CLKSOURCE | SYST_CSR_ENABLE;
+#if defined(BOARD_STATION)
+    pd_start();                             /* PD runs while ble_init() waits up to 3 s for the 32768 Hz crystal */
+#endif
     uint32_t ticks = 0;                     /* SysTick wraps since start, TICK_HZ a second */
     bool ble = ble_init();
 
@@ -141,6 +147,7 @@ int main(void)
         power_hold_poll(ticks * (1000u / TICK_HZ));
 #else
         ui_station_poll();
+        pd_poll();
         power_poll(ticks * (1000u / TICK_HZ));
 #endif
     }

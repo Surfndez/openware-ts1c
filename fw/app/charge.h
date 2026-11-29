@@ -1,14 +1,17 @@
 /*
  * The iron charges its supercapacitor from the USB-C input or the dock (charge.c), with the SC8815 set up as the
  * stock firmware sets it up for charging (sc_Init 0xEC98, sc_SetMode 0xED0C: 1S at 4.1 V, IBAT_LIM
- * 3.05 A) except CTRL1, the end of charge judged by IBUS, and VINREG at 40x, kept 0.3 V above the
+ * 3.05 A) except CTRL1, the end of charge judged by IBUS, and VINREG at 40x (100x from a 12 V dock), kept 0.3 V above the
  * supercapacitor within 3.72-4.48 V (charge.c). From any
  * 5 V source: the input current limit follows what the source advertises on CC (FUSB302 BC_LVL 1, 2, 3
  * -> 2, 1.5, 3 A); when that changes the charge stops and starts again with the new limit. USB-C comes before the
  * dock: the dock (its contacts at 4 V or more) is the input only while USB-C has no source, through its switch (TMR3
  * PWM on PA2, PB8 pulled low) with PB4 off, at 1 A; otherwise the dock switch stays off (PB8 an output at 1), and the
  * contacts read the station's own voltage. When a source appears on USB-C or goes the charge moves to the other
- * input in the same tick. Charging writes
+ * input in the same tick. An "HV dock with a budget" (charge_dock_hv(): the station's dock word says 7 V or more with a
+ * budget of 1 A or more, the contacts within 15 % of its voltage) sets the dock's IBUS_LIM to what reaches IBAT_LIM at
+ * 4.1 V (9 V: 1546 mA, 12 V: 1171 mA) within the budget, and while heat.c pulses from the node (charge_dock_share())
+ * within the budget less HEATER_K_MIN_PERMILLE of the heater's current. Charging writes
  * CTRL0 0x14, without EN_OTG; the converter runs the other way (EN_OTG, 12 V out of VBUS) only when heat.c asks for it with
  * charge_otg(), out of the dock (charge_docked() false and the contacts below 4 V; a running reverse mode is stopped when
  * either becomes true), with the input switch PB4 and the dock switch off, and not within 1 s after the dock
@@ -25,6 +28,10 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+
+#define HEATER_MOHM     4190u       /* the hot heater, measured on the bench (docs/iron.md 1.7) */
+/* PB1 (PWM7) at 100 % lets the heater take this much of V / HEATER_MOHM, 1/1000 (bench, 12 V node: 653 of 2302 mA) */
+#define HEATER_K_MIN_PERMILLE 280u
 
 /*
  * Once, after sense_init() (which leaves PSTOP = 1): the input switch PB4 and the dock switch's PA2 outputs at 0, PB8
@@ -74,9 +81,38 @@ bool charge_input_can_start(void);
  */
 bool charge_docked(void);
 
-/* The station's dock sensor, written over Bluetooth (ble_iron.c); the word is forgotten by charge_dock_word_clear() at the link's end. */
-void charge_dock_word_set(bool in);
+/*
+ * The station's dock word, written over Bluetooth (ble_iron.c, enum ts1c_dockw): its dock sensor, its PD contract's voltage
+ * and the dock's budget (0 and 0 without PD); forgotten by charge_dock_word_clear() at the link's end.
+ */
+void charge_dock_word_set(bool in, uint16_t mv, uint16_t budget_ma);
 void charge_dock_word_clear(void);
+
+/* The word's voltage and budget; 0 without a word. */
+uint16_t charge_dock_word_mv(void);
+uint16_t charge_dock_word_budget_ma(void);
+
+/*
+ * An "HV dock with a budget": the charge runs from the dock, the word has come with TS1C_DOCK_HV_MV or more and a budget
+ * of 1000 mA or more, and the contacts (sense.c) read within 15 % of the word's voltage. Else the dock's 5 V rules hold.
+ */
+bool charge_dock_hv(void);
+
+/* The charge runs from the dock, its contacts read TS1C_DOCK_HV_MV or more, but charge_dock_hv() is false: no pulse from the node. */
+bool charge_dock_unbudgeted(void);
+
+/*
+ * heat.c: true while it pulses from the node in a charge_dock_hv() dock. The next second's charge tick sets IBUS_LIM to
+ * at most the budget less HEATER_K_MIN_PERMILLE of charge_dock_heater_ma(), so that the heater keeps at least what PB1
+ * at 100 % lets through; false: at most the budget.
+ */
+void charge_dock_share(bool on);
+
+/* IBUS_LIM has been read back with the heater's share left out of it. */
+bool charge_dock_share_ready(void);
+
+/* The heater's current from the node at the word's voltage, mA: the word's mV x 1000 / HEATER_MOHM. */
+uint32_t charge_dock_heater_ma(void);
 
 /* The state for the sense log line: "off", "on", "eoc", "hot", "fail" or "otg". */
 const char *charge_state(void);

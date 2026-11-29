@@ -1,0 +1,943 @@
+/*
+ * USB PD sink of the station, see pd.h.
+ *
+ * Where it runs. Everything after pd_init() runs in TMR3_IRQHandler, every 1 ms, at the lowest of the CH579's four NVIC
+ * priorities (IPR4 byte 0 = 0xC0; every other interrupt keeps 0 from the reset): the Bluetooth link layer, the
+ * encoder's TMR2 and the dock's over-current GPIO interrupt preempt it, and it preempts the main loop. The main loop
+ * would not do: a frame of home screen D takes up to 17 ms and a Source_Capabilities exchange over this software I2C up
+ * to 12 ms, together more than the source's shortest tSenderResponse, 24 ms, after which it sends Hard Reset and VBUS,
+ * the station's own power, drops. The GPIO interrupt would not either: it shares the Bluetooth's priority. A tick
+ * without work takes 1-2 us: it counts the time by SysTick and serves the chip only while INT_N (PB0) is low or a timer
+ * of the state machine is due. The interrupt does not log (log.c has no lock): it queues events, a code and up to three
+ * numbers, in a ring of 16 that pd_poll() prints from the main loop. TMR3's output is never enabled: it is PA2, the
+ * dock sensor.
+ *
+ * The chip: Power 0x0F (everything on, also after transmitting), Control3 0x07 (3 automatic retries, no automatic soft
+ * or hard reset), only I_ALERT, I_COLLISION, I_RETRYFAIL, I_TXSENT, I_SOFTRST, I_HARDRST and I_GCRCSENT unmasked;
+ * Control1 and Control2 keep their reset values (no SOP' or SOP'', no toggling). Both CC lines keep their Rd (PDWN1,
+ * PDWN2: the station is a sink only); the CC is the one with the higher BC_LVL, from 1 up, measured 1 ms or more after
+ * MEAS_CC. Every service reads the 7 registers from Status0a on (the interrupt ones clear on reading), then: a hard
+ * reset first, nothing else; the outcome of the message in flight (I_TXSENT, I_RETRYFAIL) before the receive FIFO,
+ * since the answer to that message comes after its GoodCRC; the FIFO drained to RX_EMPTY (no RX_FLUSH after a packet),
+ * each packet's CRC-32 checked here, which also catches a slip of the software I2C; a collision last: the message went
+ * nowhere and is sent once more. A message whose I_TXSENT, I_RETRYFAIL or I_COLLISION has not come in 10 ms failed.
+ *
+ * The protocol, revision 2.0 whatever the source's: Source_Capabilities -> Request -> Accept -> PS_RDY; Get_Sink_Cap
+ * answered with Sink_Capabilities; DR_Swap, PR_Swap, VCONN_Swap, GotoMin and Get_Source_Cap rejected; Ping, BIST and
+ * Vendor_Defined ignored; GoodCRC and a repeated MessageID dropped; anything else dropped with a log line (the
+ * specification would send Soft_Reset). No caps in 620 ms: one Soft_Reset, then no PD; no Accept in 30 ms or no PS_RDY in
+ * 550 ms: Soft_Reset. Never Hard Reset: it takes VBUS to 0 V, the station lives on it. After Reject the PDO is not asked
+ * for again until new caps; after Wait the Request goes again in 100 ms. Two failed transitions above 5 V: 5 V only
+ * until the reset. Without PD the interrupt stays alive: late caps or a source's Soft_Reset are still taken.
+ *
+ * The dock (dock_station.c): a voltage change while its power is on cuts it first (dock_station_pd_cut(): PB9 = 0 and a
+ * flag for its tick) and keeps it off until PS_RDY, which is the Sink Standby of the specification; a Hard Reset cuts it
+ * too. pd_dock_may_power() is true in Ready and without PD, while no such change runs.
+ */
+
+#if defined(BOARD_STATION)
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#include "../common/board.h"
+#include "../common/log.h"
+#include "ble_station.h"
+#include "dock_station.h"
+#include "i2c.h"
+#include "pd.h"
+#include "pd_msg.h"
+
+#define FUSB_ADDR           0x22u
+#define REG_DEVICE_ID       0x01u
+#define REG_SWITCHES0       0x02u
+#define REG_SWITCHES1       0x03u
+#define REG_CONTROL0        0x06u
+#define REG_CONTROL1        0x07u
+#define REG_CONTROL3        0x09u
+#define REG_MASK            0x0Au
+#define REG_POWER           0x0Bu
+#define REG_RESET           0x0Cu
+#define REG_MASKA           0x0Eu
+#define REG_MASKB           0x0Fu
+#define REG_STATUS0A        0x3Cu       /* the block: Status0a, Status1a, Interrupta, Interruptb, Status0, Status1, Interrupt */
+#define REG_STATUS0         0x40u
+#define REG_STATUS1         0x41u
+#define REG_FIFO            0x43u       /* no address increment: every byte of a transfer is the FIFO's */
+#define BLOCK_LEN           7u
+#define BLOCK_INTERRUPTA    2u
+#define BLOCK_STATUS1       5u
+#define BLOCK_INTERRUPT     6u
+
+#define RESET_SW_RES        0x01u
+#define RESET_PD_RESET      0x02u
+#define POWER_ALL           0x0Fu       /* bandgap, receiver and references, measure block, oscillator */
+#define CONTROL3_RETRIES    0x07u       /* AUTO_RETRY, N_RETRIES 3; AUTO_SOFTRESET and AUTO_HARDRESET 0 */
+#define MASK_OPEN           0xF5u       /* unmasked: I_ALERT, I_COLLISION */
+#define MASKA_OPEN          0xE8u       /* unmasked: I_RETRYFAIL, I_TXSENT, I_SOFTRST, I_HARDRST */
+#define MASKB_OPEN          0x00u       /* unmasked: I_GCRCSENT, a packet came and its GoodCRC went out */
+#define CONTROL0_INT_ON     0x00u       /* INT_MASK 0; the reset value 0x24 masks every interrupt */
+#define CONTROL0_TX_FLUSH   0x40u
+#define CONTROL1_RX_FLUSH   0x04u
+#define SWITCHES0_CC1       0x07u       /* PDWN1, PDWN2, MEAS_CC1 */
+#define SWITCHES0_CC2       0x0Bu       /* PDWN1, PDWN2, MEAS_CC2 */
+#define SWITCHES1_CC1       0x25u       /* GoodCRC as revision 2.0, sink, UFP; AUTO_CRC; TXCC1 */
+#define SWITCHES1_CC2       0x26u       /* ... TXCC2 */
+#define STATUS0_BC_LVL      0x03u
+#define STATUS1_RX_EMPTY    0x20u
+#define INTA_HARDRST        0x01u
+#define INTA_TXSENT         0x04u
+#define INTA_RETRYFAIL      0x10u
+#define INT_COLLISION       0x02u
+#define TOKEN_SOP_MASK      0xE0u       /* RxFIFO token 111b_bbbb: an SOP packet (Table 42) */
+#define TOKEN_SOP           0xE0u
+
+#define PIN_INT_N           (1u << 0)   /* PB0: the chip's INT_N, an input with the pull-up, read in the tick */
+
+#define NVIC_ISER           (*(volatile uint32_t *)0xE000E100u)
+#define NVIC_ICPR           (*(volatile uint32_t *)0xE000E280u)
+/* NVIC_IPR0..7: a byte per IRQ, word access only on the Cortex-M0 (CMSIS core_cm0.h NVIC_SetPriority does the same) */
+#define NVIC_IPR(n)         (*(volatile uint32_t *)(0xE000E400u + 4u * (n)))
+#define PRIO_LOWEST         0xC0u       /* __NVIC_PRIO_BITS 2 (CH579SFR.h): the top two bits of the byte, 3 the lowest */
+
+#define RESET_WAIT_MS       10u
+#define ID_TRIES            5u
+#define ID_RETRY_MS         10u
+#define CC_SETTLE_MS        2u          /* at least 1 ms of the measure block on one CC before BC_LVL is read */
+#define CC_RETRY_MS         100u
+#define CC_TRIES            10u
+#define WAIT_CAPS_MS        620u        /* tTypeCSinkWaitCap, its longest */
+#define SENDER_RESPONSE_MS  30u         /* tSenderResponse, its longest, from the GoodCRC */
+#define PS_TRANSITION_MS    550u        /* tPSTransition, its longest */
+#define SINK_REQUEST_MS     100u        /* tSinkRequest: the Request again after Wait */
+#define TX_TIMEOUT_MS       10u         /* 4 tries of tTransmit 195 us + tReceive 1.1 ms take ~5 ms */
+#define TX_SENDS            2u          /* sends of one message stopped by collisions */
+#define HV_FAILS_MAX        2u
+#define BUDGET_RESERVE_MA   200u        /* the station's own current and the margin below the 3 A limit of PWM9 */
+#define PDTEST_PERIOD_MS    5000u
+#define TICK_CLK            (F_SYS_HZ / 1000u)
+
+#define HV_OFF_DOCK         0x01u       /* pd_hv_block() */
+#define HV_OFF_TEST         0x02u       /* PDTEST: the 5 V half of the cycle */
+
+enum state {
+    S_OFF,                  /* the chip did not answer: no PD until the reset, TMR3 not started */
+    S_CC,                   /* measuring CC1 and CC2 */
+    S_WAIT_CAPS,
+    S_REQUEST,              /* the Request on its way, until I_TXSENT */
+    S_WAIT_ACCEPT,
+    S_WAIT_PS_RDY,
+    S_READY,
+    S_SOFT_RESET,           /* our Soft_Reset on its way */
+    S_SOFT_RESET_ACCEPT,    /* ... sent, its Accept awaited */
+    S_NO_PD,                /* no contract known; late caps and a source's Soft_Reset still taken */
+};
+
+enum tx_kind { TX_REQUEST, TX_SOFT_RESET, TX_REPLY };
+
+enum event_code {
+    EV_CC,                  /* a: BC_LVL of CC1, b: of CC2, c: the CC taken */
+    EV_NO_RP,
+    EV_CAPS,                /* a: the revision's major number, b: the PDO count; EV_CAPS_PDOS follow */
+    EV_CAPS_PDOS,           /* up to three PDOs, in order */
+    EV_REQUEST,             /* a: position << 16 | mV, b: mA, c: ms since the caps */
+    EV_DOCK_OFF,
+    EV_ACCEPT,
+    EV_REJECT,
+    EV_WAIT,
+    EV_CONTRACT,            /* a: mV << 16 | mA, b: ms since the Request's GoodCRC, c: the longest service, us */
+    EV_NO_CAPS,
+    EV_SOFT_RESET_FAILED,
+    EV_TIMEOUT,             /* a: 0 Accept, 1 PS_RDY */
+    EV_NOT_SENT,            /* the Request got no GoodCRC */
+    EV_SOURCE_SOFT_RESET,
+    EV_HARD_RESET,
+    EV_SINK_CAPS,
+    EV_REJECTED,            /* a: the type */
+    EV_UNEXPECTED,          /* a: the type, b: 1 for a data message */
+    EV_BAD_CRC,
+    EV_DUPLICATE,           /* a: the MessageID */
+    EV_GOODCRC_ID,          /* a: the GoodCRC's MessageID, b: the one of our last message */
+};
+
+#define EVENTS              16u
+
+static volatile struct event {
+    uint8_t code;
+    uint32_t a, b, c;
+} events[EVENTS];
+static volatile uint32_t ev_head;       /* the interrupt's, moved after the entry is written */
+static volatile uint32_t ev_tail;       /* pd_poll()'s */
+static volatile uint32_t ev_lost;       /* events the full ring could not take */
+
+/* Shared with the main loop: the interrupt writes all of them but hv_off, which only the main loop writes. */
+static volatile uint8_t state = S_OFF;
+static volatile bool transition;        /* a voltage change cut the dock's power: until PS_RDY */
+static volatile uint32_t contract_mv, contract_ma, budget_ma;
+static volatile uint8_t hv_off;         /* HV_OFF_* */
+static volatile uint32_t now_ms;        /* the interrupt's clock */
+
+/* The interrupt's own. */
+static uint32_t last_cvr, clk;          /* SYST_CVR at the last count, SysTick cycles not yet counted into now_ms */
+static bool timer_on;
+static uint32_t timer_at;
+static uint8_t cc_step, cc_tries, cc_bc1;
+static uint8_t tx_id;                   /* the MessageID of our next message */
+static int rx_id = -1;                  /* the MessageID last received, -1 none */
+static struct {
+    bool pending;                       /* sent, no outcome yet */
+    uint8_t kind;                       /* enum tx_kind */
+    uint16_t header;
+    uint32_t obj[PD_SINK_PDOS];
+    uint8_t sends;
+    uint32_t at;                        /* failed if no outcome by then */
+    uint32_t seq;                       /* counts the messages, to tell a collision of this one from one of the last */
+} tx;
+static uint32_t caps[PD_MAX_PDO];
+static unsigned caps_count;
+static uint32_t caps_ms;
+static unsigned rejected;               /* the position Reject answered since the caps, 0 none */
+static struct pd_choice req;            /* the one asked for */
+static uint32_t req_ms;                 /* its GoodCRC */
+static unsigned contract_pos;           /* 0: no contract known */
+static bool soft_reset_done;            /* our Soft_Reset went out since the last caps */
+static uint8_t hv_fails;
+static uint8_t hv_seen;                 /* hv_off as the last choice saw it */
+static uint32_t longest_us;
+
+static void soft_reset_start(void);
+
+static bool reached(uint32_t at)
+{
+    return (int32_t)(now_ms - at) >= 0;
+}
+
+/* now_ms from SysTick: the interrupt comes every 1 ms, far closer than the 100 ms SysTick period. */
+static void clock_update(void)
+{
+    clk += systick_elapsed(&last_cvr);
+    while (clk >= TICK_CLK) {
+        clk -= TICK_CLK;
+        now_ms++;
+    }
+}
+
+/* The state machine's one timer, from now: an I2C transfer before it may have taken milliseconds. */
+static void timer(uint32_t ms)
+{
+    clock_update();
+    timer_on = true;
+    timer_at = now_ms + ms;
+}
+
+static bool wr(uint8_t reg, uint8_t value)
+{
+    return i2c_write(&i2c_pd, FUSB_ADDR, reg, value);
+}
+
+static bool rd(uint8_t reg, uint8_t *buf, unsigned len)
+{
+    return i2c_read(&i2c_pd, FUSB_ADDR, reg, buf, len);
+}
+
+static void event(uint8_t code, uint32_t a, uint32_t b, uint32_t c)
+{
+    uint32_t head = ev_head;
+    volatile struct event *e;
+
+    if (head - ev_tail >= EVENTS) {
+        ev_lost++;
+        return;
+    }
+    e = &events[head % EVENTS];
+    e->code = code;
+    e->a = a;
+    e->b = b;
+    e->c = c;
+    ev_head = head + 1u;
+}
+
+/* The message in tx into the transmit FIFO, after a flush, in one write; a NACK shows as the 10 ms timeout. */
+static void tx_write(void)
+{
+    uint8_t buf[PD_TX_MAX];
+    unsigned n = pd_tx_bytes(buf, tx.header, tx.obj);
+
+    tx.sends++;
+    (void)wr(REG_CONTROL0, CONTROL0_TX_FLUSH);
+    (void)i2c_write_buf(&i2c_pd, FUSB_ADDR, REG_FIFO, buf, n);
+    clock_update();
+    tx.pending = true;
+    tx.at = now_ms + TX_TIMEOUT_MS;
+}
+
+/* A new message with our next MessageID; it replaces one still in flight. */
+static void tx_send(uint8_t kind, unsigned type, unsigned ndo, const uint32_t *obj)
+{
+    tx.kind = kind;
+    tx.header = pd_header(type, ndo, tx_id);
+    for (unsigned i = 0; i < ndo; i++) {
+        tx.obj[i] = obj[i];
+    }
+    tx.sends = 0;
+    tx.seq++;
+    tx_write();
+}
+
+/* No PD from now on, the contract not known; code says why. */
+static void no_pd(uint8_t code)
+{
+    state = S_NO_PD;
+    timer_on = false;
+    transition = false;                 /* no PS_RDY is coming: the dock may power again (the iron sees no word) */
+    contract_pos = 0;
+    contract_mv = contract_ma = budget_ma = 0;
+    event(code, 0, 0, 0);
+}
+
+/*
+ * The message in flight is over: sent (its GoodCRC came) or failed. counted: its MessageID is used up, after I_TXSENT,
+ * I_RETRYFAIL or the timeout, not after collisions.
+ */
+static void tx_over(bool sent, bool counted)
+{
+    tx.pending = false;
+    if (counted) {
+        tx_id = (uint8_t)((tx_id + 1u) & 7u);
+    }
+    if (tx.kind == TX_REQUEST) {
+        if (sent) {
+            req_ms = now_ms;
+            state = S_WAIT_ACCEPT;
+            timer(SENDER_RESPONSE_MS);
+        } else {
+            event(EV_NOT_SENT, 0, 0, 0);
+            soft_reset_start();
+        }
+    } else if (tx.kind == TX_SOFT_RESET) {
+        if (sent) {
+            state = S_SOFT_RESET_ACCEPT;
+            timer(SENDER_RESPONSE_MS);
+        } else {
+            no_pd(EV_SOFT_RESET_FAILED);
+        }
+    }
+}
+
+/* The rule (pd_choose()) on the caps kept, with the voltages above 5 V barred while hv_off or after two failures. */
+static void choose(struct pd_choice *c)
+{
+    bool hv = hv_off == 0 && hv_fails < HV_FAILS_MAX;
+
+    pd_choose(caps, caps_count, hv ? PD_HV_MAX_MV : PD_SAFE_MV, rejected, c);
+}
+
+/* Asks for c: the dock's power cut first if the voltage changes under it. */
+static void request_start(const struct pd_choice *c)
+{
+    uint32_t rdo = pd_rdo(c->pos, c->ma);
+
+    hv_seen = hv_off;
+    if (c->mv != contract_mv && dock_station_pd_cut()) {
+        transition = true;
+        event(EV_DOCK_OFF, 0, 0, 0);
+    }
+    req.pos = c->pos;
+    req.mv = c->mv;
+    req.ma = c->ma;
+    state = S_REQUEST;
+    timer_on = false;
+    tx_send(TX_REQUEST, PD_DATA_REQUEST, 1, &rdo);
+    /* caps_ms is the tick that found the caps; now_ms is past the Request's write into the FIFO */
+    event(EV_REQUEST, (uint32_t)c->pos << 16 | c->mv, c->ma, now_ms - caps_ms);
+}
+
+/* In Ready: the choice again (hv_off changed, or the time after Wait has come); a Request if it is not the contract. */
+static void ready_check(void)
+{
+    struct pd_choice c;
+
+    hv_seen = hv_off;
+    if (timer_on) {
+        return;                         /* the Request after Wait goes when its time comes */
+    }
+    choose(&c);
+    if (c.pos != 0 && (c.pos != contract_pos || c.ma != contract_ma)) {
+        request_start(&c);
+    }
+}
+
+/* Our Soft_Reset: the MessageIDs from 0, sent with 0. */
+static void soft_reset_start(void)
+{
+    tx_id = 0;
+    rx_id = -1;
+    soft_reset_done = true;
+    state = S_SOFT_RESET;
+    timer_on = false;
+    tx_send(TX_SOFT_RESET, PD_CTRL_SOFT_RESET, 0, 0);
+}
+
+/* The source's Soft_Reset: the MessageIDs from 0, Accept, the caps awaited; the voltage stays, so does the dock. */
+static void source_soft_reset(void)
+{
+    tx_id = 0;
+    rx_id = -1;
+    event(EV_SOURCE_SOFT_RESET, 0, 0, 0);
+    state = S_WAIT_CAPS;
+    timer(WAIT_CAPS_MS);
+    tx_send(TX_REPLY, PD_CTRL_ACCEPT, 0, 0);
+}
+
+/* Hard Reset signalling received: the dock off, the PD logic and both FIFOs reset, no contract. VBUS goes to 0 V next. */
+static void hard_reset(void)
+{
+    (void)dock_station_pd_cut();
+    (void)wr(REG_RESET, RESET_PD_RESET);
+    (void)wr(REG_CONTROL0, CONTROL0_TX_FLUSH);
+    (void)wr(REG_CONTROL1, CONTROL1_RX_FLUSH);
+    tx.pending = false;
+    tx_id = 0;
+    rx_id = -1;
+    soft_reset_done = false;
+    contract_pos = 0;
+    contract_mv = contract_ma = budget_ma = 0;
+    event(EV_HARD_RESET, 0, 0, 0);
+    state = S_WAIT_CAPS;
+    timer(WAIT_CAPS_MS);
+}
+
+static void rx_data(uint16_t header, unsigned type, unsigned ndo, const uint32_t *obj)
+{
+    struct pd_choice c;
+
+    if (type == PD_DATA_SOURCE_CAP && (state == S_WAIT_CAPS || state == S_READY || state == S_NO_PD)) {
+        for (unsigned i = 0; i < ndo; i++) {
+            caps[i] = obj[i];
+        }
+        caps_count = ndo;
+        caps_ms = now_ms;
+        rejected = 0;
+        soft_reset_done = false;
+        event(EV_CAPS, pd_hdr_rev(header) + 1u, ndo, 0);
+        for (unsigned i = 0; i < ndo; i += 3u) {
+            event(EV_CAPS_PDOS, caps[i], i + 1u < ndo ? caps[i + 1u] : 0, i + 2u < ndo ? caps[i + 2u] : 0);
+        }
+        choose(&c);
+        request_start(&c);
+    } else if (type != PD_DATA_BIST && type != PD_DATA_VENDOR_DEFINED) {
+        event(EV_UNEXPECTED, type, 1, 0);
+    }
+}
+
+static void rx_control(unsigned type)
+{
+    switch (type) {
+    case PD_CTRL_ACCEPT:
+        if (state == S_WAIT_ACCEPT) {
+            event(EV_ACCEPT, 0, 0, 0);
+            state = S_WAIT_PS_RDY;
+            timer(PS_TRANSITION_MS);
+            return;
+        }
+        if (state == S_SOFT_RESET_ACCEPT) {
+            state = S_WAIT_CAPS;
+            timer(WAIT_CAPS_MS);
+            return;
+        }
+        break;
+    case PD_CTRL_REJECT:
+    case PD_CTRL_WAIT:
+        if (state == S_WAIT_ACCEPT) {
+            event(type == PD_CTRL_REJECT ? EV_REJECT : EV_WAIT, 0, 0, 0);
+            transition = false;         /* the source keeps its voltage */
+            if (contract_pos == 0) {
+                state = S_WAIT_CAPS;
+                timer(WAIT_CAPS_MS);
+            } else if (type == PD_CTRL_REJECT) {
+                rejected = req.pos;
+                state = S_READY;
+                timer_on = false;
+            } else {
+                state = S_READY;
+                timer(SINK_REQUEST_MS);
+            }
+            return;
+        }
+        break;
+    case PD_CTRL_PS_RDY:
+        if (state == S_WAIT_PS_RDY) {
+            contract_pos = req.pos;
+            contract_mv = req.mv;
+            contract_ma = req.ma;
+            budget_ma = req.ma > BUDGET_RESERVE_MA ? req.ma - BUDGET_RESERVE_MA : 0;
+            transition = false;
+            state = S_READY;
+            timer_on = false;
+            event(EV_CONTRACT, req.mv << 16 | req.ma, now_ms - req_ms, longest_us);
+            longest_us = 0;
+            return;
+        }
+        break;
+    case PD_CTRL_GET_SINK_CAP:
+        if (state == S_READY) {
+            tx_send(TX_REPLY, PD_DATA_SINK_CAP, PD_SINK_PDOS, pd_sink_pdos);
+            event(EV_SINK_CAPS, 0, 0, 0);
+            return;
+        }
+        break;
+    case PD_CTRL_GOTOMIN:
+    case PD_CTRL_GET_SOURCE_CAP:
+    case PD_CTRL_DR_SWAP:
+    case PD_CTRL_PR_SWAP:
+    case PD_CTRL_VCONN_SWAP:
+        if (state == S_READY) {
+            tx_send(TX_REPLY, PD_CTRL_REJECT, 0, 0);
+            event(EV_REJECTED, type, 0, 0);
+            return;
+        }
+        break;
+    case PD_CTRL_PING:
+        return;
+    default:
+        break;
+    }
+    event(EV_UNEXPECTED, type, 0, 0);
+}
+
+/*
+ * One packet out of the receive FIFO: token, header, objects, CRC; read whole whatever it is. false if the I2C failed:
+ * the drain stops there, the next service goes on.
+ */
+static bool rx_packet(void)
+{
+    uint8_t p[3u + 4u * PD_MAX_PDO + 4u];
+    uint32_t obj[PD_MAX_PDO];
+    uint16_t header;
+    unsigned ndo, type, id;
+
+    if (!rd(REG_FIFO, p, 3)) {
+        return false;
+    }
+    header = (uint16_t)(p[1] | p[2] << 8);
+    ndo = pd_hdr_ndo(header);
+    if (!rd(REG_FIFO, &p[3], 4u * ndo + 4u)) {
+        return false;
+    }
+    if ((p[0] & TOKEN_SOP_MASK) != TOKEN_SOP) {
+        return true;
+    }
+    if (!pd_crc_ok(&p[1], 2u + 4u * ndo + 4u)) {
+        event(EV_BAD_CRC, 0, 0, 0);
+        return true;
+    }
+    if (pd_hdr_extended(header)) {
+        return true;
+    }
+    type = pd_hdr_type(header);
+    id = pd_hdr_id(header);
+    if (ndo == 0 && type == PD_CTRL_GOODCRC) {
+        if (id != pd_hdr_id(tx.header)) {
+            event(EV_GOODCRC_ID, id, pd_hdr_id(tx.header), 0);
+        }
+        return true;
+    }
+    if (ndo == 0 && type == PD_CTRL_SOFT_RESET) {
+        source_soft_reset();
+        return true;
+    }
+    if ((int)id == rx_id) {
+        event(EV_DUPLICATE, id, 0, 0);
+        return true;
+    }
+    rx_id = (int)id;
+    for (unsigned i = 0; i < ndo; i++) {
+        obj[i] = pd_get32(&p[3u + 4u * i]);
+    }
+    if (ndo != 0) {
+        rx_data(header, type, ndo, obj);
+    } else {
+        rx_control(type);
+    }
+    return true;
+}
+
+/* The CC search, one step per timer: CC1 measured, CC2 measured, the higher BC_LVL from 1 up taken. */
+static void cc_step_run(void)
+{
+    uint8_t status0 = 0;
+    uint8_t block[BLOCK_LEN];
+    unsigned bc2, cc;
+
+    if (cc_step == 0) {
+        (void)wr(REG_SWITCHES0, SWITCHES0_CC1);
+        cc_step = 1;
+        timer(CC_SETTLE_MS);
+        return;
+    }
+    (void)rd(REG_STATUS0, &status0, 1);
+    if (cc_step == 1) {
+        cc_bc1 = status0 & STATUS0_BC_LVL;
+        (void)wr(REG_SWITCHES0, SWITCHES0_CC2);
+        cc_step = 2;
+        timer(CC_SETTLE_MS);
+        return;
+    }
+    bc2 = status0 & STATUS0_BC_LVL;
+    cc_step = 0;
+    if (cc_bc1 == 0 && bc2 == 0) {
+        if (++cc_tries >= CC_TRIES) {
+            no_pd(EV_NO_RP);
+        } else {
+            timer(CC_RETRY_MS);
+        }
+        return;
+    }
+    cc = bc2 > cc_bc1 ? 2u : 1u;
+    (void)wr(REG_SWITCHES0, cc == 1u ? SWITCHES0_CC1 : SWITCHES0_CC2);
+    (void)wr(REG_CONTROL0, CONTROL0_TX_FLUSH);
+    (void)wr(REG_CONTROL1, CONTROL1_RX_FLUSH);
+    (void)wr(REG_RESET, RESET_PD_RESET);
+    (void)rd(REG_STATUS0A, block, BLOCK_LEN);   /* the old interrupts cleared */
+    /* AUTO_CRC last: a message acknowledged before the flushes and the clear above would be lost unanswered */
+    (void)wr(REG_SWITCHES1, cc == 1u ? SWITCHES1_CC1 : SWITCHES1_CC2);
+    event(EV_CC, cc_bc1, bc2, cc);
+    tx_id = 0;
+    rx_id = -1;
+    state = S_WAIT_CAPS;
+    timer(WAIT_CAPS_MS);
+}
+
+static void on_timeout(void)
+{
+    timer_on = false;
+    switch (state) {
+    case S_CC:
+        cc_step_run();
+        break;
+    case S_WAIT_CAPS:
+        if (soft_reset_done) {
+            no_pd(EV_SOFT_RESET_FAILED);
+        } else {
+            event(EV_NO_CAPS, 0, 0, 0);
+            soft_reset_start();
+        }
+        break;
+    case S_WAIT_ACCEPT:
+        event(EV_TIMEOUT, 0, 0, 0);
+        soft_reset_start();
+        break;
+    case S_WAIT_PS_RDY:
+        event(EV_TIMEOUT, 1, 0, 0);
+        if (req.mv > PD_SAFE_MV) {
+            hv_fails++;
+        }
+        soft_reset_start();
+        break;
+    case S_SOFT_RESET_ACCEPT:
+        no_pd(EV_SOFT_RESET_FAILED);
+        break;
+    case S_READY:
+        ready_check();
+        break;
+    default:
+        break;
+    }
+}
+
+static void service(bool int_low)
+{
+    uint8_t block[BLOCK_LEN];
+    uint32_t seq = tx.seq;
+
+    if (int_low && state != S_CC && rd(REG_STATUS0A, block, BLOCK_LEN)) {
+        uint8_t status1 = block[BLOCK_STATUS1];
+
+        if (block[BLOCK_INTERRUPTA] & INTA_HARDRST) {
+            hard_reset();
+            return;
+        }
+        if (tx.pending && (block[BLOCK_INTERRUPTA] & (INTA_TXSENT | INTA_RETRYFAIL))) {
+            tx_over((block[BLOCK_INTERRUPTA] & INTA_TXSENT) != 0, true);
+        }
+        while (!(status1 & STATUS1_RX_EMPTY)) {
+            if (!rx_packet() || !rd(REG_STATUS1, &status1, 1)) {
+                break;
+            }
+        }
+        if ((block[BLOCK_INTERRUPT] & INT_COLLISION) && tx.pending && tx.seq == seq) {
+            if (tx.sends < TX_SENDS) {
+                tx_write();
+            } else {
+                tx_over(false, false);
+            }
+        }
+    }
+    if (tx.pending && reached(tx.at)) {
+        tx_over(false, true);
+    }
+    if (timer_on && reached(timer_at)) {
+        on_timeout();
+    }
+    if (state == S_READY && hv_off != hv_seen) {
+        ready_check();
+    }
+}
+
+void TMR3_IRQHandler(void)
+{
+    uint32_t start = SYST_CVR;
+    bool int_low;
+
+    R8_TMR3_INT_FLAG = RB_TMR_IF_CYC_END;
+    clock_update();
+    int_low = !(R32_PB_PIN & PIN_INT_N);
+    if (int_low || (timer_on && reached(timer_at)) || (tx.pending && reached(tx.at))
+        || (state == S_READY && hv_off != hv_seen)) {
+        uint32_t end, us;
+
+        service(int_low);
+        end = SYST_CVR;
+        us = (start >= end ? start - end : start + SYST_RVR + 1u - end) / (F_SYS_HZ / 1000000u);
+        if (us > longest_us) {
+            longest_us = us;
+        }
+    }
+}
+
+void pd_init(void)
+{
+    uint8_t id = 0;
+    bool ok = false;
+
+    R32_PB_DIR &= ~PIN_INT_N;
+    R32_PB_PD_DRV &= ~PIN_INT_N;        /* on an input it is the pull-down */
+    R32_PB_PU |= PIN_INT_N;
+    i2c_init(&i2c_pd);
+    (void)wr(REG_RESET, RESET_SW_RES);
+    spin_ms(RESET_WAIT_MS);
+    for (unsigned n = 0; n < ID_TRIES && !ok; n++) {
+        ok = rd(REG_DEVICE_ID, &id, 1) && id != 0x00 && id != 0xFF;
+        if (!ok) {
+            spin_ms(ID_RETRY_MS);
+        }
+    }
+    if (ok) {
+        log_printf("pd: chip id 0x%02x\n", id);
+        ok = wr(REG_POWER, POWER_ALL) && wr(REG_CONTROL3, CONTROL3_RETRIES) && wr(REG_MASK, MASK_OPEN)
+             && wr(REG_MASKA, MASKA_OPEN) && wr(REG_MASKB, MASKB_OPEN) && wr(REG_CONTROL0, CONTROL0_INT_ON);
+    }
+    if (!ok) {
+        log_printf("pd: chip does not answer, no PD\n");
+        state = S_OFF;
+        return;
+    }
+    state = S_CC;
+}
+
+void pd_start(void)
+{
+    if (state == S_OFF) {
+        return;
+    }
+    last_cvr = SYST_CVR;
+    timer_on = true;                    /* the first CC step on the first tick */
+    timer_at = now_ms;
+    R8_TMR3_CTRL_MOD = RB_TMR_ALL_CLEAR;
+    R32_TMR3_CNT_END = TICK_CLK;
+    R8_TMR3_INT_FLAG = RB_TMR_IF_CYC_END;
+    R8_TMR3_INTER_EN = RB_TMR_IE_CYC_END;
+    R8_TMR3_CTRL_MOD = RB_TMR_COUNT_EN;     /* timer mode, counts up to CNT_END and over again; no RB_TMR_OUT_EN */
+    NVIC_IPR(TMR3_IRQn / 4u) = (NVIC_IPR(TMR3_IRQn / 4u) & ~(0xFFu << 8u * (TMR3_IRQn % 4u)))
+                             | PRIO_LOWEST << 8u * (TMR3_IRQn % 4u);
+    NVIC_ICPR = 1u << TMR3_IRQn;
+    NVIC_ISER = 1u << TMR3_IRQn;
+}
+
+/* One source PDO of the caps line: fixed ones with their voltage and current, the others by kind. */
+static void log_pdo(unsigned pos, uint32_t pdo, bool more)
+{
+    static const char *const kind[] = { "fixed", "battery", "variable", "pps" };
+
+    if (pd_pdo_kind(pdo) == PD_PDO_FIXED) {
+        log_printf(" %u %lumV %lumA%s", pos, pd_pdo_mv(pdo), pd_pdo_ma(pdo), more ? "," : "");
+    } else {
+        log_printf(" %u %s%s", pos, kind[pd_pdo_kind(pdo)], more ? "," : "");
+    }
+}
+
+static void log_event(const volatile struct event *e)
+{
+    static unsigned caps_left, caps_pos;
+    uint32_t a = e->a, b = e->b, c = e->c;
+
+    if (caps_left != 0 && e->code != EV_CAPS_PDOS) {
+        log_printf(" ...\n");               /* the rest of the caps was lost */
+        caps_left = 0;
+    }
+    switch (e->code) {
+    case EV_CC:
+        log_printf("pd: cc1 bc_lvl %lu cc2 bc_lvl %lu, cc%lu\n", a, b, c);
+        break;
+    case EV_NO_RP:
+        log_printf("pd: no Rp on CC, no PD\n");
+        break;
+    case EV_CAPS:
+        log_printf("pd: caps rev %lu.0:", a);
+        caps_left = b;
+        caps_pos = 0;
+        if (caps_left == 0) {
+            log_printf("\n");
+        }
+        break;
+    case EV_CAPS_PDOS: {
+        uint32_t pdo[3] = { a, b, c };
+
+        for (unsigned i = 0; i < 3u && caps_left != 0; i++) {
+            caps_left--;
+            log_pdo(++caps_pos, pdo[i], caps_left != 0);
+        }
+        if (caps_left == 0) {
+            log_printf("\n");
+        }
+        break;
+    }
+    case EV_REQUEST:
+        log_printf("pd: request %lu %lumV %lumA, %lums after the caps\n", a >> 16, a & 0xFFFFu, b, c);
+        break;
+    case EV_DOCK_OFF:
+        log_printf("pd: dock off for a voltage change\n");
+        break;
+    case EV_ACCEPT:
+        log_printf("pd: accept\n");
+        break;
+    case EV_REJECT:
+        log_printf("pd: reject\n");
+        break;
+    case EV_WAIT:
+        log_printf("pd: wait\n");
+        break;
+    case EV_CONTRACT:
+        log_printf("pd: contract %lumV %lumA after %lums, dock budget %lumA, longest service %luus\n", a >> 16,
+                   a & 0xFFFFu, b, (a & 0xFFFFu) > BUDGET_RESERVE_MA ? (a & 0xFFFFu) - BUDGET_RESERVE_MA : 0, c);
+        break;
+    case EV_NO_CAPS:
+        log_printf("pd: no caps in %u ms, soft reset\n", WAIT_CAPS_MS);
+        break;
+    case EV_SOFT_RESET_FAILED:
+        log_printf("pd: soft reset failed, no PD\n");
+        break;
+    case EV_TIMEOUT:
+        log_printf("pd: %s timeout, soft reset\n", a == 0 ? "accept" : "ps_rdy");
+        break;
+    case EV_NOT_SENT:
+        log_printf("pd: request not sent, soft reset\n");
+        break;
+    case EV_SOURCE_SOFT_RESET:
+        log_printf("pd: source soft reset\n");
+        break;
+    case EV_HARD_RESET:
+        log_printf("pd: hard reset received\n");
+        break;
+    case EV_SINK_CAPS:
+        log_printf("pd: sink caps sent\n");
+        break;
+    case EV_REJECTED:
+        log_printf("pd: rejected type %lu\n", a);
+        break;
+    case EV_UNEXPECTED:
+        if (b != 0) {
+            log_printf("pd: unexpected data type %lu\n", a);
+        } else {
+            log_printf("pd: unexpected type %lu\n", a);
+        }
+        break;
+    case EV_BAD_CRC:
+        log_printf("pd: bad crc\n");
+        break;
+    case EV_DUPLICATE:
+        log_printf("pd: duplicate id %lu\n", a);
+        break;
+    case EV_GOODCRC_ID:
+        log_printf("pd: goodcrc id %lu, sent %lu\n", a, b);
+        break;
+    default:
+        break;
+    }
+}
+
+void pd_poll(void)
+{
+    static bool ipr_logged;
+    static uint32_t lost_seen, sent_mv, sent_budget;
+    uint32_t mv, budget, lost;
+
+    if (!ipr_logged) {
+        ipr_logged = true;
+        log_printf("pd: nvic ipr 0x%08lx 0x%08lx 0x%08lx 0x%08lx 0x%08lx\n", NVIC_IPR(0), NVIC_IPR(1), NVIC_IPR(2),
+                   NVIC_IPR(3), NVIC_IPR(4));
+    }
+    while (ev_tail != ev_head) {
+        log_event(&events[ev_tail % EVENTS]);
+        ev_tail = ev_tail + 1u;
+    }
+    lost = ev_lost;
+    if (lost != lost_seen) {
+        log_printf("pd: %lu events lost\n", lost - lost_seen);
+        lost_seen = lost;
+    }
+    mv = contract_mv;
+    budget = budget_ma;
+    if (mv != sent_mv || budget != sent_budget) {
+        sent_mv = mv;
+        sent_budget = budget;
+        (void)ble_station_send_dock();      /* at the next link it goes anyway */
+    }
+#if defined(PDTEST)
+    {
+        static uint32_t test_at;
+
+        if (dock_station_iron_in()) {
+            hv_off = (uint8_t)(hv_off & ~HV_OFF_TEST);
+            test_at = now_ms + PDTEST_PERIOD_MS;
+        } else if (state != S_READY) {
+            test_at = now_ms + PDTEST_PERIOD_MS;
+        } else if ((int32_t)(now_ms - test_at) >= 0) {
+            hv_off = (uint8_t)(hv_off ^ HV_OFF_TEST);
+            test_at = now_ms + PDTEST_PERIOD_MS;
+        }
+    }
+#endif
+}
+
+bool pd_dock_may_power(void)
+{
+    uint8_t s = state;
+
+    return s == S_OFF || ((s == S_READY || s == S_NO_PD) && !transition);
+}
+
+uint32_t pd_contract_mv(void)
+{
+    return contract_mv;
+}
+
+uint32_t pd_contract_ma(void)
+{
+    return contract_ma;
+}
+
+uint32_t pd_budget_ma(void)
+{
+    return budget_ma;
+}
+
+void pd_hv_block(bool on)
+{
+    if (on && !(hv_off & HV_OFF_DOCK)) {
+        log_printf("pd: overcurrent at %lumV, 5 V until the iron leaves\n", pd_contract_mv());
+    }
+    hv_off = on ? (uint8_t)(hv_off | HV_OFF_DOCK) : (uint8_t)(hv_off & ~HV_OFF_DOCK);
+}
+
+#endif

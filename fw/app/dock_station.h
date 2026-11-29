@@ -20,6 +20,12 @@ void dock_station_force(uint8_t mode);
 /* The iron was in the dock at the last tick (the forced value, if one is set). */
 bool dock_station_iron_in(void);
 
+/*
+ * From the PD interrupt (pd.c), for a voltage change or a Hard Reset: PB9 = 0 at once; true if the power was on, and then
+ * the next tick takes it as off (powered, the over-current interrupt) and switches it on again once PD allows it.
+ */
+bool dock_station_pd_cut(void);
+
 #endif
 
 #endif
