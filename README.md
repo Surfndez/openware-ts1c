@@ -80,7 +80,8 @@ Needs `arm-none-eabi-gcc` (`/opt/homebrew/bin`) and Python 3.
    way, twice: the first copy ends as `.err` and the second as `.rdy`, as on the station; the iron
    does not reconnect after a copy. Unplug the iron, plug it back without BOOST, and it enumerates
    as USB 1209:0002 "ts1c app". On macOS `cp` of the image onto the iron's updater disk (ten copies of it
-   mounted, or one) did not take in three tries: the iron stayed on the stock firmware.
+   mounted, or one) did not take in three tries: the iron stayed on the stock firmware; dragged in the Finder, the third copy
+   ended as `.rdy`, and the station took its image the same way.
 
 ### Every day
 
