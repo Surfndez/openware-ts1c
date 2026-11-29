@@ -1,15 +1,15 @@
 /*
- * USB PD sink of the station on its own USB-C (pd.c): the ET7301B (FUSB302B registers) on the software I2C of PB1/PB2,
- * its INT_N on PB0, served in the TMR3 interrupt at 1 kHz with the lowest NVIC priority. It asks for the highest fixed
- * PDO up to 12 V with 3 A or more, else for PDO 1 (5 V), at min(the PDO's current, 3 A); the dock's budget is that
- * current less 200 mA. It never sends Hard Reset: with no caps it tries one Soft_Reset, then stays without PD, and the
- * dock, USB and Bluetooth work as they do without it. Station only.
+ * USB PD sink of the station and of the iron on their own USB-C (pd.c): the ET7301B (station) or FUSB302 (iron), the
+ * FUSB302B's registers, on a software I2C bus, its INT_N polled, served in a timer interrupt at 1 kHz with the lowest
+ * NVIC priority: the station's on PB1/PB2, INT_N PB0, TMR3; the iron's on PB9/PA7, INT_N PB13, TMR2. The station asks
+ * for the highest fixed PDO up to 12 V with 3 A or more, else for PDO 1 (5 V), at min(the PDO's current, 3 A); the dock's
+ * budget is that current less 200 mA. The iron asks for PDO 1 only, at the same current; its USB-C input limit is that
+ * current less 200 mA. Neither sends Hard Reset: with no caps one tries one Soft_Reset, then stays without PD, and the
+ * dock, USB and Bluetooth work as they do without it.
  */
 
 #ifndef PD_H
 #define PD_H
-
-#if defined(BOARD_STATION)
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -17,41 +17,36 @@
 #include "pd_msg.h"
 
 /*
- * Blocking, once, before ble_init(): PB0 an input with the pull-up, the bus released, the chip reset and set up as a
- * sink with every interrupt but the ones PD needs masked; logs its Device ID, or that it does not answer (PD stays off
- * until the reset, pd_dock_may_power() is then always true).
+ * Blocking, once, before ble_init(): the INT_N pin an input with the pull-up, the bus released, the chip reset and set
+ * up as a sink with every interrupt but the ones PD needs masked; logs its Device ID, or that it does not answer (PD
+ * stays off until the reset; on the station pd_dock_may_power() is then always true).
  */
 void pd_init(void);
 
-/* Right after the main loop's SysTick is running: TMR3 at 1 kHz, its interrupt at the lowest priority, the CC search. */
+/* Right after the main loop's SysTick is running: the timer at 1 kHz, its interrupt at the lowest priority, the CC search. */
 void pd_start(void);
 
 /*
- * From the main loop: the log lines of the interrupt's events (it does not log itself), once the NVIC priorities, and
- * the dock word to the iron (ble_station_send_dock()) when the contract's voltage or the budget changes. With PDTEST the
- * wanted voltage alternates every 5 s between the rule's and 5 V while the iron is out of the dock and PD is in Ready.
+ * From the main loop: the log lines of the interrupt's events (it does not log itself), once the NVIC priorities and,
+ * on the station, the dock word to the iron (ble_station_send_dock()) when the contract's voltage or the budget changes.
+ * With PDTEST the wanted voltage alternates every 5 s between the rule's and 5 V while the iron is out of the dock and
+ * PD is in Ready.
  */
 void pd_poll(void);
-
-/*
- * The dock's power may be switched on now: PD is in Ready or there is none (no source, no Rp, the chip silent), and no
- * voltage change is running. Read it together with the write PB9 = 1, interrupts off (irq_save()).
- */
-bool pd_dock_may_power(void);
 
 /* The contract: its voltage and current, 0 while there is none or it is not known. */
 uint32_t pd_contract_mv(void);
 uint32_t pd_contract_ma(void);
 
-/* The dock's budget: the contract's current less 200 mA; 0 without a contract. */
+/* The budget: the contract's current less 200 mA; 0 without a contract. The station's dock budget, the iron's USB-C limit. */
 uint32_t pd_budget_ma(void);
 
-/* What the station tells about its USB-C power source. */
+/* What the board tells about its USB-C power source. */
 enum pd_state {
     PD_ST_NO_CHIP,          /* the chip does not answer */
-    PD_ST_NO_SOURCE,        /* no Rp on either CC */
+    PD_ST_NO_SOURCE,        /* no Rp on either CC (the iron goes on searching: a source may come any time) */
     PD_ST_NO_PD,            /* an Rp, but no caps, or a Soft_Reset failed */
-    PD_ST_WAIT_CAPS,        /* the CC search or the wait for Source_Capabilities */
+    PD_ST_WAIT_CAPS,        /* the CC search (up to its first miss: then no source) or the wait for Source_Capabilities */
     PD_ST_NEGOTIATING,      /* the Request up to PS_RDY, or a Soft_Reset */
     PD_ST_READY,
 };
@@ -59,21 +54,30 @@ enum pd_state {
 struct pd_status {
     uint8_t state;          /* enum pd_state */
     uint8_t cc;             /* the CC taken, 1 or 2, 0 none yet */
-    uint8_t bc_lvl;         /* its BC_LVL: 1 default USB, 2 1.5 A, 3 3 A */
+    uint8_t bc_lvl;         /* its BC_LVL: 1 default USB, 2 1.5 A, 3 3 A; 0 until a CC is taken; read again once a
+                               second while there is no PD (0 on the iron: the CC search again), with PD the last read */
     uint8_t rev;            /* the major PD revision of the caps, 0 none */
     uint8_t pdo_count;      /* the caps' PDO count, 0 none */
     uint8_t req_pos;        /* the last Request: position (0 none), voltage, current */
-    bool hv_block;          /* only 5 V is asked for now (the dock over-current, two failed transitions, PDTEST) */
+    bool hv_block;          /* only 5 V is asked for now (the dock over-current, two failed transitions, PDTEST; the iron: only the latch) */
     bool transition;        /* a change from the contract to another voltage runs, the Request up to PS_RDY */
     uint32_t pdo[PD_MAX_PDO];
     uint32_t req_mv, req_ma;
     uint32_t contract_mv, contract_ma;  /* 0 without a contract */
-    uint32_t budget_ma;     /* the dock's budget */
+    uint32_t budget_ma;     /* the contract's current less 200 mA: the dock's budget, the iron's USB-C limit */
     uint32_t longest_us;    /* the longest service of the interrupt since the start */
 };
 
 /* A consistent copy of the above, taken with interrupts off. */
 void pd_status_get(struct pd_status *out);
+
+#if defined(BOARD_STATION)
+
+/*
+ * The dock's power may be switched on now: PD is in Ready or there is none (no source, no Rp, the chip silent), and no
+ * voltage change is running. Read it together with the write PB9 = 1, interrupts off (irq_save()).
+ */
+bool pd_dock_may_power(void);
 
 /*
  * The source's caps hold a fixed PDO the rule would take above 5 V (at most PD_HV_MAX_MV, 3 A or more): what it can
@@ -88,6 +92,21 @@ bool pd_source_hv(void);
  * the dock). PD asks for the voltage again in Ready.
  */
 void pd_hv_block(bool on);
+
+#else
+
+/*
+ * The source's caps hold a fixed PDO the rule by power (pd_choose_power(), at most PD_HV_MAX_MV) would take above 5 V:
+ * what the iron's USB-C source can give, not the contract (the first step asks for 5 V only). The latch of two failed
+ * transitions above 5 V counts against it, false while it holds.
+ */
+bool pd_source_power_hv(void);
+
+/*
+ * From the main loop, when USB-C VBUS reads below 3.5 V: the source is gone. The CC search starts again, the caps, the
+ * contract and the latch of two failed transitions are forgotten (BC_LVL reads 0 at once), no Hard Reset is sent.
+ */
+void pd_vbus_lost(void);
 
 #endif
 

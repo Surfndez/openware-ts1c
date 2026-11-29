@@ -102,6 +102,8 @@ Needs `arm-none-eabi-gcc` (`/opt/homebrew/bin`) and Python 3.
   firmware's drawing code with the host `cc`, and `tools/screens.py` writes every home screen in every test state (the
   iron's telemetry built from a bench run, `tools/screens/bench.log`) and the menu into `build/screens/`, in the
   panel's colours and 4 times the size, with all of them on `sheet.png`.
+- `make pdtest` builds and runs the host test of `fw/app/pd_msg.c` (the PD messages, both rules for choosing a PDO, the
+  CRC-32), no board needed.
 
 `make screens` needs Python with Pillow, the other targets do not.
 
@@ -158,19 +160,22 @@ PineSAM and PineTool clients use, so that a phone can stand in for the station l
   junction), the reg setpoint, the heater's PWM level 0..255 (the duty of the last second), power
   source 0 (DC), tip resistance from the last `heat rtip`, maximum 400 °C, uptime, last movement, the
   thermocouple amplifier output in µV, operating mode (0 off, 1 soldering on the supercap, 3 sleeping
-  on USB, 5 debug in `rtip` and `otg`), estimated heater power; the Hall sensor word is 0;
-  the TS1C telemetry `9eae1100-9d0d-48c5-aa55-33e27f9bc533`, ours, not IronOS: 28 words of 4 bytes
+  on USB, 5 debug in `rtip` and `otg`), estimated heater power; the Hall sensor and the movement words are 0;
+  the TS1C telemetry `9eae1100-9d0d-48c5-aa55-33e27f9bc533`, ours, not IronOS: 29 words of 4 bytes
   little-endian, read by offset — uptime, USB-C input, dock contacts, SC8815 node and supercap
   voltages, IBUS and IBAT, whether the SC8815 answers, tip, handle, supercap and chip temperatures,
   tip µV, BC_LVL, charge state, VINREG and IBUS limit, heat mode, `reg` source, the user's and the
   working setpoints, last pulse, duty, estimated power, tip resistance, whether it sleeps, the build id, the power
   switches as bits read from the pins and timers (USB-C input, dock switch, SC8815 enabled, reverse mode, a heater
-  pulse on: `TS1C_SW_*`); the layout
+  pulse on: `TS1C_SW_*`), and whether the iron's USB-C source can give more than 5 V (`TS1C_TEL_PD_HV`); the layout
   with units is `enum ts1c_tel` in `fw/app/ironos.h`; the TS1C settings `9eae1101-9d0d-48c5-aa55-33e27f9bc533`,
   ours, read and write, four u16 (`enum ts1c_set`: the dock preheat and the sleep setpoints in °C, the sleep and the
   shutdown time in s), written whole; and the TS1C dock word `9eae1102-9d0d-48c5-aa55-33e27f9bc533`, ours, read and
   write, one u16 (1 while the station's dock sensor sees the iron in the dock), written by the station at every link and
-  every change and forgotten at the disconnect;
+  every change and forgotten at the disconnect; and the iron's USB PD snapshot `9eae1103-9d0d-48c5-aa55-33e27f9bc533`,
+  ours, read only, 17 words of 4 bytes little-endian, read by offset (`enum ts1c_pdw`: PD state, the CC taken and its
+  BC_LVL, the PD revision, the PDO count and the 7 raw source PDOs, the request and the contract in mV and mA, the longest
+  service of the PD interrupt in µs), for a phone application;
   Build `v0.0.<image id>`,
   dotted numbers like IronOS's `v2.24`, since PineSAM parses them; DeviceID) and the Settings service
   `f6d80000-5a10-4eba-aa55-33e27f9bc533` (SetTemperature drives heating, see below; SleepTemp
@@ -203,8 +208,8 @@ PineSAM and PineTool clients use, so that a phone can stand in for the station l
   fast turn loses no steps while a frame is drawn.
   A short press of A (released before 525 ms) turns the heat off (writes 0) or on (writes the target), or, if the iron
   sleeps, writes the target to wake it; taking the iron out of the dock turns the heat on with the target if it is off.
-  Neither turns the heat on while the USB-C source offers no PD above 5 V and the No-PD Heat item is Off: the home screen
-  shows `NO PD` for 2 s where it shows `OFF`.
+  Neither turns the heat on while neither the station's USB-C source nor the iron's (its telemetry, while linked) can
+  give more than 5 V by PD and the No-PD Heat item is Off: the home screen shows `NO PD` for 2 s where it shows `OFF`.
   B opens the menu with the stock station's items (V1.60) without Language and the disconnect, with Boost Temp,
   Screen, No-PD Heat and PD items: Work Temp, Boost Temp, Preheat Temp, Sleep Temp, Sleep Time (30-900 s), Idle Time (30-1800 s), Temp Unit, Temp Step (1-25), Back Light
   (1-10), Screen (Classic, Budget, Power flow, Dial, Graph, Sources, Trend), No-PD Heat (Off, On; Off by default), PD (the state of the USB-C power source: its PD state, the CC and its Type-C current, the contract and the dock's budget, the source's PDOs, the 5 V-only block, the longest service of the PD interrupt; redrawn every 250 ms while open), Versions (the Miniware loader's version and the station's build id,
@@ -226,16 +231,24 @@ PineSAM and PineTool clients use, so that a phone can stand in for the station l
   source once a second: the CH579 ADC (USB-C input on PA5, dock on PA12, cold-junction NTC PA4,
   thermocouple PA15, supercap NTC PA8, the chip's temperature sensor), the SC8815 ADC (VBUS,
   VBAT, IBUS, IBAT; the charger is enabled by PB15 = 0 with PSTOP = PB14 held at 1, and only
-  AD_START is written), the FUSB302 (device id, BC_LVL of the connected CC line) and an
-  accelerometer if one answers (none does on the bench iron). A `sense:` log line once a minute
+  AD_START is written) and the BC_LVL of the CC line the PD sink took (below). The accelerometer on the sensor bus is
+  not polled: none answers on the bench iron. A `sense:` log line once a minute
   carries every value with its raw reading; it replaces `alive` on the iron. The measurements never
   drive the heater, PWM or dock pins (PA3, PB1, PA6, PB0, PA2, PB8).
+- Both boards are USB PD sinks on their own USB-C (`fw/app/pd.c`, messages in `fw/app/pd_msg.c`, host test `make pdtest`):
+  the chip (FUSB302B registers) on a software I2C bus, served by a 1 kHz timer interrupt at the lowest priority (the
+  station's TMR3, the iron's TMR2). The station asks for the highest fixed PDO up to 12 V with 3 A or more, else for 5 V,
+  and powers the dock with it; the iron asks for 5 V at min(the PDO's current, 3 A) only, searches for the CC for as long
+  as there is no source, and starts over when USB-C VBUS reads below 3.5 V or, without PD, the taken CC's BC_LVL reads 0. Neither sends Hard Reset. `PDTEST=1` (station)
+  builds the variant whose wanted voltage alternates every 5 s.
 - The iron charges the supercap from the USB-C input (`fw/app/charge.c`): with PSTOP = 1 it writes
   the SC8815 charging setup of the stock (VCELL 4.1 V, IBAT_LIM 3.05 A, charging mode) and an
-  IBUS_LIM from the source's BC_LVL (2, 1.5 or 3 A: default USB is taken as 2 A, since a USB-A to
-  USB-C cable announces it whatever the port gives) and a VINREG 0.3 V above the supercap (3.72 to
+  IBUS_LIM of the PD contract's current less 200 mA, without a contract from the source's BC_LVL (2, 1.5 or 3 A: default
+  USB is taken as 2 A, since a USB-A to USB-C cable announces it whatever the port gives; while PD waits for the
+  source's caps or negotiates, about 1.3 s with a compliant source, the USB-C charge does not start; without PD the BC_LVL
+  is read again once a second) and a VINREG 0.3 V above the supercap (3.72 to
   4.48 V, moved as it charges), reads every register back, then PB4 = 1
-  and PSTOP = 0. It stops (PSTOP = 1, then PB4 = 0) when the source goes, its BC_LVL changes
+  and PSTOP = 0. It stops (PSTOP = 1, then PB4 = 0) when the source goes, its BC_LVL or its PD contract changes
   (started again with the new limit), the supercap NTC passes 50 °C (again below 40 °C) or reads
   0 °C (open: no charge), or the SC8815 stops answering. USB-C comes before the dock: the dock (contacts at 4 V or
   more) is the input only while USB-C has no source on CC; then the charge runs from it at IBUS_LIM 1 A with PB4 = 0,

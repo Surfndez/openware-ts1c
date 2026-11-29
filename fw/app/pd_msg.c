@@ -1,6 +1,4 @@
-/* USB PD messages of the station's sink, see pd_msg.h. */
-
-#if defined(BOARD_STATION)
+/* USB PD messages of the sink of the station and of the iron, see pd_msg.h. */
 
 #include "pd_msg.h"
 
@@ -73,6 +71,45 @@ bool pd_caps_hv(const uint32_t *pdo, unsigned count)
     return c.pos != 0 && c.mv > PD_SAFE_MV;
 }
 
+void pd_choose_power(const uint32_t *pdo, unsigned count, uint32_t max_mv, unsigned skip, struct pd_choice *out)
+{
+    uint32_t best = 0;
+
+    if (count > PD_MAX_PDO) {
+        count = PD_MAX_PDO;
+    }
+    out->pos = 0;
+    out->mv = 0;
+    out->ma = 0;
+    for (unsigned i = 0; i < count; i++) {
+        uint32_t mv = pd_pdo_mv(pdo[i]);
+        uint32_t ma = pd_pdo_ma(pdo[i]);
+        uint32_t power;
+
+        if (i + 1u == skip || pd_pdo_kind(pdo[i]) != PD_PDO_FIXED || mv > max_mv) {
+            continue;
+        }
+        if (ma > PD_REQUEST_MAX_MA) {
+            ma = PD_REQUEST_MAX_MA;
+        }
+        power = mv * ma;
+        if (out->pos == 0 || power > best || (power == best && mv < out->mv)) {
+            out->pos = i + 1u;
+            out->mv = mv;
+            out->ma = ma;
+            best = power;
+        }
+    }
+}
+
+bool pd_caps_power_hv(const uint32_t *pdo, unsigned count)
+{
+    struct pd_choice c;
+
+    pd_choose_power(pdo, count, PD_HV_MAX_MV, 0, &c);
+    return c.pos != 0 && c.mv > PD_SAFE_MV;
+}
+
 uint32_t pd_rdo(unsigned pos, uint32_t ma)
 {
     uint32_t units = ma / 10u;
@@ -122,5 +159,3 @@ unsigned pd_tx_bytes(uint8_t out[PD_TX_MAX], uint16_t header, const uint32_t *ob
     out[n++] = TOKEN_TXON;
     return n;
 }
-
-#endif

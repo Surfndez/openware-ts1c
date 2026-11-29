@@ -1,15 +1,13 @@
 /*
- * USB PD messages of the station's sink (pd.c), without the hardware: the message header, the source's power data
- * objects, the choice of one of them, the request and sink capabilities objects, the CRC-32 of a packet and the bytes
- * of a message for the FUSB302B's transmit FIFO. Pure functions, also built on the computer for make pdtest. Station
- * only. The layouts are those of USB PD 3.0 V2.0: the header Table 6-1, the source PDOs Table 6-9, the sink PDOs Table
+ * USB PD messages of the sink of the station and of the iron (pd.c), without the hardware: the message header, the
+ * source's power data objects, the choice of one of them, the request and sink capabilities objects, the CRC-32 of a
+ * packet and the bytes of a message for the FUSB302B's transmit FIFO. Pure functions, also built on the computer for
+ * make pdtest. The layouts are those of USB PD 3.0 V2.0: the header Table 6-1, the source PDOs Table 6-9, the sink PDOs Table
  * 6-14, the request Table 6-18, the CRC section 5.6.2; the FIFO tokens are the FUSB302B datasheet's Table 41.
  */
 
 #ifndef PD_MSG_H
 #define PD_MSG_H
-
-#if defined(BOARD_STATION)
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -113,13 +111,24 @@ void pd_choose(const uint32_t *pdo, unsigned count, uint32_t max_mv, unsigned sk
 bool pd_caps_hv(const uint32_t *pdo, unsigned count);
 
 /*
+ * The rule by power (the iron's): among the fixed PDOs at most max_mv the one with the highest voltage x current, the
+ * current taken as min(the PDO's, PD_REQUEST_MAX_MA); a tie goes to the lower voltage. skip as in pd_choose(). pos 0
+ * when no fixed PDO qualifies. The current asked for is that same min(). Only pdo[0 .. count - 1] is read, and at most
+ * PD_MAX_PDO of them.
+ */
+void pd_choose_power(const uint32_t *pdo, unsigned count, uint32_t max_mv, unsigned skip, struct pd_choice *out);
+
+/* pd_choose_power() with PD_HV_MAX_MV would take a fixed PDO above PD_SAFE_MV from these caps. */
+bool pd_caps_power_hv(const uint32_t *pdo, unsigned count);
+
+/*
  * A fixed request (Table 6-18): object position pos, operating and maximum current both ma, no GiveBack, no capability
  * mismatch, USB communications capable and no USB suspend (as the stock station asks), chunked.
  */
 uint32_t pd_rdo(unsigned pos, uint32_t ma);
 
 /*
- * The PDOs of this sink's Sink_Capabilities, the fixed voltages the rule may ask for: 5 V 3 A with higher capability
+ * The PDOs of the sink's Sink_Capabilities, the fixed voltages the rule may ask for: 5 V 3 A with higher capability
  * and USB communications, 9 V 3 A, 12 V 3 A.
  */
 #define PD_SINK_PDOS        3u
@@ -144,7 +153,5 @@ static inline uint32_t pd_get32(const uint8_t *p)
  * the header and the pd_hdr_ndo(header) objects of obj low byte first, JAM_CRC, EOP, TXOFF, TXON. Returns how many.
  */
 unsigned pd_tx_bytes(uint8_t out[PD_TX_MAX], uint16_t header, const uint32_t *obj);
-
-#endif
 
 #endif

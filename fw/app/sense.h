@@ -1,8 +1,8 @@
 /*
  * What the iron measures, nothing heats or charges (sense.c): the CH579 ADC (USB-C VBUS on PA5, the
  * dock contacts on PA12, the cold-junction NTC on PA4, the thermocouple on PA15, the supercapacitor
- * NTC on PA8, the chip's own temperature sensor), the SC8815's ADC, the accelerometer and the CC line
- * of the FUSB302. The station builds none of it.
+ * NTC on PA8, the chip's own temperature sensor), the SC8815's ADC and the BC_LVL of the CC line the PD sink took
+ * (pd.c). The station builds none of it.
  */
 
 #ifndef SENSE_H
@@ -18,23 +18,20 @@ struct sense {
     int32_t  vin_mv;                /* USB-C VBUS: PA5 x 11 */
     int32_t  dock_mv;               /* dock contacts: PA12 x 11 */
     int32_t  handle_dc;             /* cold-junction NTC, 0.1 deg C */
-    uint32_t move_ds;               /* main loop time of the last movement, 0.1 s; 0 = none yet */
     int32_t  ntc2_dc;               /* supercapacitor NTC (PA8), 0.1 deg C, within 0..110 deg C */
     int32_t  chip_dc;               /* the chip's own temperature sensor, 0.1 deg C; 0 without calibration data */
     int32_t  sc_vbus_mv;            /* SC8815 ADC, the last good reading */
     int32_t  sc_vbat_mv;
     int32_t  sc_ibus_ma;
     int32_t  sc_ibat_ma;
-    uint8_t  bc_lvl;                /* FUSB302 BC_LVL of the CC line with Rp; 0 also when it does not answer */
+    uint8_t  bc_lvl;                /* BC_LVL of the CC line taken by pd.c (pd_status_get()), as of the last step; 0 without a source */
 };
 
 #if defined(BOARD_IRON)
 
 /*
  * Once, before ble_init(): probe the SC8815 with /CE as the board leaves it, then PSTOP (PB14) = 1
- * and /CE (PB15) = 0, so the SC8815 goes to standby (no switching, I2C on) until charge.c starts it;
- * read the FUSB302's device id and power its measure block; identify and set up the accelerometer as
- * the stock does.
+ * and /CE (PB15) = 0, so the SC8815 goes to standby (no switching, I2C on) until charge.c starts it.
  */
 void sense_init(void);
 

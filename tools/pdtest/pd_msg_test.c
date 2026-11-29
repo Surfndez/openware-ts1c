@@ -1,7 +1,7 @@
 /*
  * Host test of fw/app/pd_msg.c (make pdtest): the header built and taken apart, the source PDOs read, the choice of
- * the station's sink on the source lists below, whether the caps allow more than 5 V, the request object and its bytes in the transmit FIFO, the
- * Sink_Capabilities objects, the CRC-32. The expected CRCs are zlib.crc32() of the same bytes, the GoodCRC one also
+ * the station's sink and the choice by power of the iron's on the source lists below, whether the caps allow more than
+ * 5 V by either rule, the request object and its bytes in the transmit FIFO, the Sink_Capabilities objects, the CRC-32. The expected CRCs are zlib.crc32() of the same bytes, the GoodCRC one also
  * the example of USB PD 3.0 V2.0 Appendix A (packet data 0x0101, CRC 2FC51328h). Prints every failed check, exits 1 if
  * any failed.
  */
@@ -46,6 +46,23 @@ static void check_choice(const uint32_t *pdo, unsigned count, uint32_t max_mv, u
 }
 
 #define CHOICE(pdo, count, max_mv, skip, pos, mv, ma) check_choice(pdo, count, max_mv, skip, pos, mv, ma, __LINE__)
+
+static void check_choice_power(const uint32_t *pdo, unsigned count, uint32_t max_mv, unsigned skip, unsigned pos,
+                               uint32_t mv, uint32_t ma, int line)
+{
+    struct pd_choice c;
+
+    pd_choose_power(pdo, count, max_mv, skip, &c);
+    checks++;
+    if (c.pos != pos || c.mv != mv || c.ma != ma) {
+        failed++;
+        printf("%s:%d: chose by power %u %umV %umA, expected %u %umV %umA\n", __FILE__, line, c.pos, (unsigned)c.mv,
+               (unsigned)c.ma, pos, (unsigned)mv, (unsigned)ma);
+    }
+}
+
+#define CHOICE_POWER(pdo, count, max_mv, skip, pos, mv, ma) \
+    check_choice_power(pdo, count, max_mv, skip, pos, mv, ma, __LINE__)
 
 static void test_header(void)
 {
@@ -178,6 +195,60 @@ static void test_caps_hv(void)
     CHECK(pd_caps_hv(v12, COUNT(v12)));
 }
 
+static void test_choice_power(void)
+{
+    const uint32_t only_5v3a[] = { FIXED(5000, 3000) | SRC_5V_FLAGS };
+    const uint32_t only_5v15a[] = { FIXED(5000, 1500) | SRC_5V_FLAGS };
+    const uint32_t nine_2a[] = { FIXED(5000, 3000) | SRC_5V_FLAGS, FIXED(9000, 2000) };
+    const uint32_t nine_3a_12v_15a[] = { FIXED(5000, 3000) | SRC_5V_FLAGS, FIXED(9000, 3000), FIXED(12000, 1500) };
+    const uint32_t tie_9v_first[] = { FIXED(5000, 3000) | SRC_5V_FLAGS, FIXED(9000, 2000), FIXED(12000, 1500) };
+    const uint32_t tie_12v_first[] = { FIXED(5000, 3000) | SRC_5V_FLAGS, FIXED(12000, 1500), FIXED(9000, 2000) };
+    const uint32_t nine_1a[] = { FIXED(5000, 3000) | SRC_5V_FLAGS, FIXED(9000, 1000) };
+    const uint32_t nine_5a[] = { FIXED(5000, 3000) | SRC_5V_FLAGS, FIXED(9000, 5000) };
+    const uint32_t twelve_3a_20v[] = { FIXED(5000, 3000) | SRC_5V_FLAGS, FIXED(12000, 3000), FIXED(20000, 3250) };
+    const uint32_t hv_only[] = { FIXED(15000, 3000), FIXED(20000, 3250) };
+    const uint32_t not_fixed[] = { FIXED(5000, 3000) | SRC_5V_FLAGS, BATTERY_LIKE_9V_3A, VARIABLE_LIKE_9V_3A,
+                                   APDO_LIKE_9V_3A };
+    const uint32_t past_one[] = { FIXED(5000, 2000) | SRC_5V_FLAGS, FIXED(9000, 3000) };
+
+    CHOICE_POWER(only_5v3a, COUNT(only_5v3a), PD_HV_MAX_MV, 0, 1, 5000, 3000);
+    CHOICE_POWER(only_5v15a, COUNT(only_5v15a), PD_HV_MAX_MV, 0, 1, 5000, 1500);
+    CHOICE_POWER(nine_2a, COUNT(nine_2a), PD_HV_MAX_MV, 0, 2, 9000, 2000);                  /* 18 W over 15 W */
+    CHOICE_POWER(nine_3a_12v_15a, COUNT(nine_3a_12v_15a), PD_HV_MAX_MV, 0, 2, 9000, 3000);  /* 27 W over 18 W */
+    CHOICE_POWER(tie_9v_first, COUNT(tie_9v_first), PD_HV_MAX_MV, 0, 2, 9000, 2000);        /* 18 W both: 9 V */
+    CHOICE_POWER(tie_12v_first, COUNT(tie_12v_first), PD_HV_MAX_MV, 0, 3, 9000, 2000);
+    CHOICE_POWER(nine_1a, COUNT(nine_1a), PD_HV_MAX_MV, 0, 1, 5000, 3000);                  /* 9 W under 15 W */
+    CHOICE_POWER(nine_5a, COUNT(nine_5a), PD_HV_MAX_MV, 0, 2, 9000, 3000);                  /* the current at most 3 A */
+    CHOICE_POWER(twelve_3a_20v, COUNT(twelve_3a_20v), PD_HV_MAX_MV, 0, 2, 12000, 3000);     /* 20 V is over the ceiling */
+    CHOICE_POWER(hv_only, COUNT(hv_only), PD_HV_MAX_MV, 0, 0, 0, 0);
+    CHOICE_POWER(not_fixed, COUNT(not_fixed), PD_HV_MAX_MV, 0, 1, 5000, 3000);
+    CHOICE_POWER(past_one, 1, PD_HV_MAX_MV, 0, 1, 5000, 2000);
+    CHOICE_POWER(nine_2a, 0, PD_HV_MAX_MV, 0, 0, 0, 0);
+    CHOICE_POWER(nine_2a, COUNT(nine_2a), PD_SAFE_MV, 0, 1, 5000, 3000);
+    CHOICE_POWER(nine_2a, COUNT(nine_2a), PD_HV_MAX_MV, 2, 1, 5000, 3000);
+    CHOICE_POWER(only_5v3a, COUNT(only_5v3a), PD_HV_MAX_MV, 1, 0, 0, 0);
+}
+
+static void test_caps_power_hv(void)
+{
+    const uint32_t v5[] = { SRC_5V_FLAGS | FIXED(5000, 3000) };
+    const uint32_t v9_2a[] = { SRC_5V_FLAGS | FIXED(5000, 3000), FIXED(9000, 2000) };
+    const uint32_t v9_3a_v12_15a[] = { SRC_5V_FLAGS | FIXED(5000, 3000), FIXED(9000, 3000), FIXED(12000, 1500) };
+    const uint32_t tie[] = { SRC_5V_FLAGS | FIXED(5000, 3000), FIXED(9000, 2000), FIXED(12000, 1500) };
+    const uint32_t v9_1a[] = { SRC_5V_FLAGS | FIXED(5000, 3000), FIXED(9000, 1000) };
+    const uint32_t pps[] = { SRC_5V_FLAGS | FIXED(5000, 3000), PPS_3V3_21V_3A };
+    const uint32_t v15_20[] = { SRC_5V_FLAGS | FIXED(5000, 3000), FIXED(15000, 3000), FIXED(20000, 3000) };
+
+    CHECK(!pd_caps_power_hv(v5, 0));
+    CHECK(!pd_caps_power_hv(v5, COUNT(v5)));
+    CHECK(pd_caps_power_hv(v9_2a, COUNT(v9_2a)));
+    CHECK(pd_caps_power_hv(v9_3a_v12_15a, COUNT(v9_3a_v12_15a)));
+    CHECK(pd_caps_power_hv(tie, COUNT(tie)));
+    CHECK(!pd_caps_power_hv(v9_1a, COUNT(v9_1a)));
+    CHECK(!pd_caps_power_hv(pps, COUNT(pps)));
+    CHECK(!pd_caps_power_hv(v15_20, COUNT(v15_20)));
+}
+
 static void test_rdo(void)
 {
     const uint8_t request[] = { 0x12, 0x12, 0x12, 0x13, 0x86, 0x42, 0x10, 0x2C, 0xB1, 0x04, 0x23,
@@ -250,6 +321,8 @@ int main(void)
     test_pdo();
     test_choice();
     test_caps_hv();
+    test_choice_power();
+    test_caps_power_hv();
     test_rdo();
     test_sink_caps();
     test_crc();

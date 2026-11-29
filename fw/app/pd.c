@@ -1,16 +1,19 @@
 /*
- * USB PD sink of the station, see pd.h.
+ * USB PD sink of the station and of the iron, see pd.h. The board-specific parts are the #if blocks: the station's chip
+ * is on its own bus and timer, INT_N on PB0, and its dock hangs on the voltage; the iron's is on the sensor bus and
+ * TMR2, INT_N on PB13, and its CC search never gives up.
  *
- * Where it runs. Everything after pd_init() runs in TMR3_IRQHandler, every 1 ms, at the lowest of the CH579's four NVIC
- * priorities (IPR4 byte 0 = 0xC0; every other interrupt keeps 0 from the reset): the Bluetooth link layer, the
- * encoder's TMR2 and the dock's over-current GPIO interrupt preempt it, and it preempts the main loop. The main loop
+ * Where it runs. Everything after pd_init() runs in the timer interrupt (TMR3 on the station, TMR2 on the iron, where
+ * nothing else uses it), every 1 ms, at the lowest of the CH579's four NVIC priorities (the top two bits of the IPR
+ * byte = 3; every other interrupt keeps 0 from the reset): the Bluetooth link layer, the iron's TMR1, the station's
+ * encoder TMR2 and the dock's over-current GPIO interrupt preempt it, and it preempts the main loop. The main loop
  * would not do: a frame of home screen D takes up to 17 ms and a Source_Capabilities exchange over this software I2C up
- * to 12 ms, together more than the source's shortest tSenderResponse, 24 ms, after which it sends Hard Reset and VBUS,
- * the station's own power, drops. The GPIO interrupt would not either: it shares the Bluetooth's priority. A tick
- * without work takes 1-2 us: it counts the time by SysTick and serves the chip only while INT_N (PB0) is low or a timer
+ * to 12 ms, together more than the source's shortest tSenderResponse, 24 ms, after which it sends Hard Reset and VBUS
+ * drops, the station's own power. The GPIO interrupt would not either: it shares the Bluetooth's priority. A tick
+ * without work takes 1-2 us: it counts the time by SysTick and serves the chip only while INT_N is low or a timer
  * of the state machine is due. The interrupt does not log (log.c has no lock): it queues events, a code and up to three
- * numbers, in a ring of 16 that pd_poll() prints from the main loop. TMR3's output is never enabled: it is PA2, the
- * dock sensor.
+ * numbers, in a ring of 16 that pd_poll() prints from the main loop. On the station TMR3's output is never enabled: it
+ * is PA2, the dock sensor.
  *
  * The chip: Power 0x0F (everything on, also after transmitting), Control3 0x07 (3 automatic retries, no automatic soft
  * or hard reset), only I_ALERT, I_COLLISION, I_RETRYFAIL, I_TXSENT, I_SOFTRST, I_HARDRST and I_GCRCSENT unmasked;
@@ -26,27 +29,51 @@
  * answered with Sink_Capabilities; DR_Swap, PR_Swap, VCONN_Swap, GotoMin and Get_Source_Cap rejected; Ping, BIST and
  * Vendor_Defined ignored; GoodCRC and a repeated MessageID dropped; anything else dropped with a log line (the
  * specification would send Soft_Reset). No caps in 620 ms: one Soft_Reset, then no PD; no Accept in 30 ms or no PS_RDY in
- * 550 ms: Soft_Reset. Never Hard Reset: it takes VBUS to 0 V, the station lives on it. After Reject the PDO is not asked
+ * 550 ms: Soft_Reset. Never Hard Reset: it takes VBUS to 0 V, the station lives on it, the iron charges from it. After Reject the PDO is not asked
  * for again until new caps; after Wait the Request goes again in 100 ms. Two failed transitions above 5 V: 5 V only
  * until the reset. Without PD the interrupt stays alive: late caps or a source's Soft_Reset are still taken.
  *
- * The dock (dock_station.c): a voltage change while its power is on cuts it first (dock_station_pd_cut(): PB9 = 0 and a
- * flag for its tick) and keeps it off until PS_RDY, which is the Sink Standby of the specification; a Hard Reset cuts it
- * too. pd_dock_may_power() is true in Ready and without PD, while no such change runs.
+ * The station's dock (dock_station.c): a voltage change while its power is on cuts it first (dock_station_pd_cut(): PB9
+ * = 0 and a flag for its tick) and keeps it off until PS_RDY, which is the Sink Standby of the specification; a Hard
+ * Reset cuts it too. pd_dock_may_power() is true in Ready and without PD, while no such change runs.
+ *
+ * The iron asks for PDO 1 only (the first step: 5 V at min(its current, 3 A)). Its source can go and come back with no
+ * word to the chip: charge.c calls pd_vbus_lost() when USB-C VBUS reads below 3.5 V, and the search for the CC starts
+ * again with every cap and the contract forgotten; so it does when, without PD, the taken CC's BC_LVL reads 0 (the
+ * plug turned over between two VBUS readings). The search itself never gives up.
  */
-
-#if defined(BOARD_STATION)
 
 #include <stdbool.h>
 #include <stdint.h>
 
 #include "../common/board.h"
 #include "../common/log.h"
-#include "ble_station.h"
-#include "dock_station.h"
 #include "i2c.h"
 #include "pd.h"
 #include "pd_msg.h"
+
+#if defined(BOARD_STATION)
+#include "ble_station.h"
+#include "dock_station.h"
+
+#define PD_BUS              (&i2c_pd)
+#define PIN_INT_N           (1u << 0)   /* PB0: the chip's INT_N, an input with the pull-up, read in the tick */
+#define PD_IRQn             TMR3_IRQn
+#define PD_IRQ_HANDLER      TMR3_IRQHandler
+#define PD_TMR_CTRL_MOD     R8_TMR3_CTRL_MOD
+#define PD_TMR_CNT_END      R32_TMR3_CNT_END
+#define PD_TMR_INT_FLAG     R8_TMR3_INT_FLAG
+#define PD_TMR_INTER_EN     R8_TMR3_INTER_EN
+#else
+#define PD_BUS              (&i2c_sensors)
+#define PIN_INT_N           (1u << 13)  /* PB13: the chip's INT_N, an input with the pull-up, read in the tick */
+#define PD_IRQn             TMR2_IRQn
+#define PD_IRQ_HANDLER      TMR2_IRQHandler
+#define PD_TMR_CTRL_MOD     R8_TMR2_CTRL_MOD
+#define PD_TMR_CNT_END      R32_TMR2_CNT_END
+#define PD_TMR_INT_FLAG     R8_TMR2_INT_FLAG
+#define PD_TMR_INTER_EN     R8_TMR2_INTER_EN
+#endif
 
 #define FUSB_ADDR           0x22u
 #define REG_DEVICE_ID       0x01u
@@ -92,8 +119,6 @@
 #define TOKEN_SOP_MASK      0xE0u       /* RxFIFO token 111b_bbbb: an SOP packet (Table 42) */
 #define TOKEN_SOP           0xE0u
 
-#define PIN_INT_N           (1u << 0)   /* PB0: the chip's INT_N, an input with the pull-up, read in the tick */
-
 #define NVIC_ISER           (*(volatile uint32_t *)0xE000E100u)
 #define NVIC_ICPR           (*(volatile uint32_t *)0xE000E280u)
 /* NVIC_IPR0..7: a byte per IRQ, word access only on the Cortex-M0 (CMSIS core_cm0.h NVIC_SetPriority does the same) */
@@ -105,7 +130,10 @@
 #define ID_RETRY_MS         10u
 #define CC_SETTLE_MS        2u          /* at least 1 ms of the measure block on one CC before BC_LVL is read */
 #define CC_RETRY_MS         100u
-#define CC_TRIES            10u
+#define BC_POLL_MS          1000u       /* no PD: the taken CC's BC_LVL read again, a source without PD may change its Rp */
+#if defined(BOARD_STATION)
+#define CC_TRIES            10u         /* the iron's search never gives up */
+#endif
 #define WAIT_CAPS_MS        620u        /* tTypeCSinkWaitCap, its longest */
 #define SENDER_RESPONSE_MS  30u         /* tSenderResponse, its longest, from the GoodCRC */
 #define PS_TRANSITION_MS    550u        /* tPSTransition, its longest */
@@ -113,16 +141,20 @@
 #define TX_TIMEOUT_MS       10u         /* 4 tries of tTransmit 195 us + tReceive 1.1 ms take ~5 ms */
 #define TX_SENDS            2u          /* sends of one message stopped by collisions */
 #define HV_FAILS_MAX        2u
-#define BUDGET_RESERVE_MA   200u        /* the station's own current and the margin below the 3 A limit of PWM9 */
-#define PDTEST_PERIOD_MS    5000u
+/* Left of the contract's current for the budget: on the station its own current and the margin below the 3 A limit of
+ * PWM9 (the dock's budget), on the iron the margin below the contract in its USB-C input limit. */
+#define BUDGET_RESERVE_MA   200u
 #define TICK_CLK            (F_SYS_HZ / 1000u)
 
+#if defined(BOARD_STATION)
+#define PDTEST_PERIOD_MS    5000u
 #define HV_OFF_DOCK         0x01u       /* pd_hv_block() */
 #define HV_OFF_TEST         0x02u       /* PDTEST: the 5 V half of the cycle */
+#endif
 
 enum state {
-    S_OFF,                  /* the chip did not answer: no PD until the reset, TMR3 not started */
-    S_CC,                   /* measuring CC1 and CC2 */
+    S_OFF,                  /* the chip did not answer: no PD until the reset, the timer not started */
+    S_CC,                   /* measuring CC1 and CC2; on the iron also while there is no Rp on either */
     S_WAIT_CAPS,
     S_REQUEST,              /* the Request on its way, until I_TXSENT */
     S_WAIT_ACCEPT,
@@ -158,6 +190,7 @@ enum event_code {
     EV_BAD_CRC,
     EV_DUPLICATE,           /* a: the MessageID */
     EV_GOODCRC_ID,          /* a: the GoodCRC's MessageID, b: the one of our last message */
+    EV_BC_ZERO,             /* a: the CC taken; without PD its BC_LVL read 0, the search again */
 };
 
 #define EVENTS              16u
@@ -172,10 +205,12 @@ static volatile uint32_t ev_lost;       /* events the full ring could not take *
 
 /* Shared with the main loop: the interrupt writes all of them but hv_off, which only the main loop writes. */
 static volatile uint8_t state = S_OFF;
+#if defined(BOARD_STATION)
 static volatile bool transition;        /* a voltage change cut the dock's power: until PS_RDY */
+#endif
 static volatile uint32_t contract_mv, contract_ma, budget_ma;
-static volatile uint8_t hv_off;         /* HV_OFF_* */
-static bool no_rp;                      /* S_NO_PD because neither CC had an Rp */
+static volatile uint8_t hv_off;         /* HV_OFF_*; stays 0 on the iron */
+static bool no_rp;                      /* neither CC had an Rp: S_NO_PD on the station, S_CC on the iron */
 static uint8_t cc_taken, cc_taken_bc;   /* the CC taken, 0 none yet, and its BC_LVL */
 static uint8_t caps_rev;                /* the major PD revision of the caps kept, 0 none */
 static uint32_t longest_all_us;         /* the longest service since the start; longest_us restarts at each contract */
@@ -185,7 +220,10 @@ static volatile uint32_t now_ms;        /* the interrupt's clock */
 static uint32_t last_cvr, clk;          /* SYST_CVR at the last count, SysTick cycles not yet counted into now_ms */
 static bool timer_on;
 static uint32_t timer_at;
-static uint8_t cc_step, cc_tries, cc_bc1;
+static uint8_t cc_step, cc_bc1;
+#if defined(BOARD_STATION)
+static uint8_t cc_tries;                /* searches that found no Rp */
+#endif
 static uint8_t tx_id;                   /* the MessageID of our next message */
 static int rx_id = -1;                  /* the MessageID last received, -1 none */
 static struct {
@@ -237,12 +275,12 @@ static void timer(uint32_t ms)
 
 static bool wr(uint8_t reg, uint8_t value)
 {
-    return i2c_write(&i2c_pd, FUSB_ADDR, reg, value);
+    return i2c_write(PD_BUS, FUSB_ADDR, reg, value);
 }
 
 static bool rd(uint8_t reg, uint8_t *buf, unsigned len)
 {
-    return i2c_read(&i2c_pd, FUSB_ADDR, reg, buf, len);
+    return i2c_read(PD_BUS, FUSB_ADDR, reg, buf, len);
 }
 
 static void event(uint8_t code, uint32_t a, uint32_t b, uint32_t c)
@@ -270,7 +308,7 @@ static void tx_write(void)
 
     tx.sends++;
     (void)wr(REG_CONTROL0, CONTROL0_TX_FLUSH);
-    (void)i2c_write_buf(&i2c_pd, FUSB_ADDR, REG_FIFO, buf, n);
+    (void)i2c_write_buf(PD_BUS, FUSB_ADDR, REG_FIFO, buf, n);
     clock_update();
     tx.pending = true;
     tx.at = now_ms + TX_TIMEOUT_MS;
@@ -297,7 +335,12 @@ static void no_pd(uint8_t code)
     caps_count = 0;
     caps_rev = 0;
     timer_on = false;
-    transition = false;                 /* no PS_RDY is coming: the dock may power again (the iron sees no word) */
+    if (cc_taken != 0) {
+        timer(BC_POLL_MS);              /* a source without PD: its BC_LVL followed (on_timeout()) */
+    }
+#if defined(BOARD_STATION)
+    transition = false;                /* no PS_RDY is coming: the dock may power again (the iron sees no word) */
+#endif
     contract_pos = 0;
     contract_mv = contract_ma = budget_ma = 0;
     event(code, 0, 0, 0);
@@ -338,22 +381,31 @@ static bool hv_barred(void)
     return hv_off != 0 || hv_fails >= HV_FAILS_MAX;
 }
 
-/* The rule (pd_choose()) on the caps kept, with the voltages above 5 V barred as hv_barred() says. */
+/*
+ * The station: the rule (pd_choose()) on the caps kept, with the voltages above 5 V barred as hv_barred() says. The iron:
+ * PDO 1, the first step takes no more than 5 V.
+ */
 static void choose(struct pd_choice *c)
 {
+#if defined(BOARD_STATION)
     pd_choose(caps, caps_count, hv_barred() ? PD_SAFE_MV : PD_HV_MAX_MV, rejected, c);
+#else
+    pd_choose(caps, caps_count, PD_SAFE_MV, rejected, c);
+#endif
 }
 
-/* Asks for c: the dock's power cut first if the voltage changes under it. */
+/* Asks for c: on the station the dock's power cut first if the voltage changes under it. */
 static void request_start(const struct pd_choice *c)
 {
     uint32_t rdo = pd_rdo(c->pos, c->ma);
 
     hv_seen = hv_off;
+#if defined(BOARD_STATION)
     if (c->mv != contract_mv && dock_station_pd_cut()) {
         transition = true;
         event(EV_DOCK_OFF, 0, 0, 0);
     }
+#endif
     req.pos = c->pos;
     req.mv = c->mv;
     req.ma = c->ma;
@@ -404,7 +456,9 @@ static void source_soft_reset(void)
 /* Hard Reset signalling received: the dock off, the PD logic and both FIFOs reset, no contract. VBUS goes to 0 V next. */
 static void hard_reset(void)
 {
+#if defined(BOARD_STATION)
     (void)dock_station_pd_cut();
+#endif
     (void)wr(REG_RESET, RESET_PD_RESET);
     (void)wr(REG_CONTROL0, CONTROL0_TX_FLUSH);
     (void)wr(REG_CONTROL1, CONTROL1_RX_FLUSH);
@@ -463,7 +517,9 @@ static void rx_control(unsigned type)
     case PD_CTRL_WAIT:
         if (state == S_WAIT_ACCEPT) {
             event(type == PD_CTRL_REJECT ? EV_REJECT : EV_WAIT, 0, 0, 0);
+#if defined(BOARD_STATION)
             transition = false;         /* the source keeps its voltage */
+#endif
             if (contract_pos == 0) {
                 state = S_WAIT_CAPS;
                 timer(WAIT_CAPS_MS);
@@ -484,7 +540,9 @@ static void rx_control(unsigned type)
             contract_mv = req.mv;
             contract_ma = req.ma;
             budget_ma = req.ma > BUDGET_RESERVE_MA ? req.ma - BUDGET_RESERVE_MA : 0;
+#if defined(BOARD_STATION)
             transition = false;
+#endif
             state = S_READY;
             timer_on = false;
             event(EV_CONTRACT, req.mv << 16 | req.ma, now_ms - req_ms, longest_us);
@@ -599,13 +657,21 @@ static void cc_step_run(void)
     bc2 = status0 & STATUS0_BC_LVL;
     cc_step = 0;
     if (cc_bc1 == 0 && bc2 == 0) {
+#if defined(BOARD_STATION)
         if (++cc_tries >= CC_TRIES) {
             no_pd(EV_NO_RP);
-        } else {
-            timer(CC_RETRY_MS);
+            return;
         }
+#else
+        if (!no_rp) {
+            event(EV_NO_RP, 0, 0, 0);   /* once while the search goes on */
+        }
+        no_rp = true;
+#endif
+        timer(CC_RETRY_MS);
         return;
     }
+    no_rp = false;
     cc = bc2 > cc_bc1 ? 2u : 1u;
     cc_taken = (uint8_t)cc;
     cc_taken_bc = (uint8_t)(cc == 1u ? cc_bc1 : bc2);
@@ -622,6 +688,31 @@ static void cc_step_run(void)
     state = S_WAIT_CAPS;
     timer(WAIT_CAPS_MS);
 }
+
+#if !defined(BOARD_STATION)
+/* Everything known of the source forgotten, the CC search from the next tick; the interrupt's or under irq_save. */
+static void search_again(void)
+{
+    state = S_CC;
+    cc_step = 0;
+    cc_taken = cc_taken_bc = 0;
+    caps_rev = 0;
+    caps_count = 0;
+    rejected = 0;
+    req.pos = 0;
+    req.mv = req.ma = 0;
+    contract_pos = 0;
+    contract_mv = contract_ma = budget_ma = 0;
+    soft_reset_done = false;
+    hv_fails = 0;
+    no_rp = false;
+    tx.pending = false;
+    tx_id = 0;
+    rx_id = -1;
+    timer_on = true;
+    timer_at = now_ms;
+}
+#endif
 
 static void on_timeout(void)
 {
@@ -655,6 +746,22 @@ static void on_timeout(void)
     case S_READY:
         ready_check();
         break;
+    case S_NO_PD: {
+        uint8_t status0;
+
+        if (rd(REG_STATUS0, &status0, 1)) {
+            cc_taken_bc = status0 & STATUS0_BC_LVL;
+#if !defined(BOARD_STATION)
+            if (cc_taken_bc == 0) {
+                event(EV_BC_ZERO, cc_taken, 0, 0);
+                search_again();         /* no Rp on the taken CC: the plug turned over, or the source gone */
+                break;
+            }
+#endif
+        }
+        timer(BC_POLL_MS);
+        break;
+    }
     default:
         break;
     }
@@ -699,12 +806,12 @@ static void service(bool int_low)
     }
 }
 
-void TMR3_IRQHandler(void)
+void PD_IRQ_HANDLER(void)
 {
     uint32_t start = SYST_CVR;
     bool int_low;
 
-    R8_TMR3_INT_FLAG = RB_TMR_IF_CYC_END;
+    PD_TMR_INT_FLAG = RB_TMR_IF_CYC_END;
     clock_update();
     int_low = !(R32_PB_PIN & PIN_INT_N);
     if (int_low || (timer_on && reached(timer_at)) || (tx.pending && reached(tx.at))
@@ -731,7 +838,7 @@ void pd_init(void)
     R32_PB_DIR &= ~PIN_INT_N;
     R32_PB_PD_DRV &= ~PIN_INT_N;        /* on an input it is the pull-down */
     R32_PB_PU |= PIN_INT_N;
-    i2c_init(&i2c_pd);
+    i2c_init(PD_BUS);
     (void)wr(REG_RESET, RESET_SW_RES);
     spin_ms(RESET_WAIT_MS);
     for (unsigned n = 0; n < ID_TRIES && !ok; n++) {
@@ -761,15 +868,15 @@ void pd_start(void)
     last_cvr = SYST_CVR;
     timer_on = true;                    /* the first CC step on the first tick */
     timer_at = now_ms;
-    R8_TMR3_CTRL_MOD = RB_TMR_ALL_CLEAR;
-    R32_TMR3_CNT_END = TICK_CLK;
-    R8_TMR3_INT_FLAG = RB_TMR_IF_CYC_END;
-    R8_TMR3_INTER_EN = RB_TMR_IE_CYC_END;
-    R8_TMR3_CTRL_MOD = RB_TMR_COUNT_EN;     /* timer mode, counts up to CNT_END and over again; no RB_TMR_OUT_EN */
-    NVIC_IPR(TMR3_IRQn / 4u) = (NVIC_IPR(TMR3_IRQn / 4u) & ~(0xFFu << 8u * (TMR3_IRQn % 4u)))
-                             | PRIO_LOWEST << 8u * (TMR3_IRQn % 4u);
-    NVIC_ICPR = 1u << TMR3_IRQn;
-    NVIC_ISER = 1u << TMR3_IRQn;
+    PD_TMR_CTRL_MOD = RB_TMR_ALL_CLEAR;
+    PD_TMR_CNT_END = TICK_CLK;
+    PD_TMR_INT_FLAG = RB_TMR_IF_CYC_END;
+    PD_TMR_INTER_EN = RB_TMR_IE_CYC_END;
+    PD_TMR_CTRL_MOD = RB_TMR_COUNT_EN;      /* timer mode, counts up to CNT_END and over again; no RB_TMR_OUT_EN */
+    NVIC_IPR(PD_IRQn / 4u) = (NVIC_IPR(PD_IRQn / 4u) & ~(0xFFu << 8u * (PD_IRQn % 4u)))
+                           | PRIO_LOWEST << 8u * (PD_IRQn % 4u);
+    NVIC_ICPR = 1u << PD_IRQn;
+    NVIC_ISER = 1u << PD_IRQn;
 }
 
 /* One source PDO of the caps line: fixed ones with their voltage and current, the others by kind. */
@@ -798,7 +905,14 @@ static void log_event(const volatile struct event *e)
         log_printf("pd: cc1 bc_lvl %lu cc2 bc_lvl %lu, cc%lu\n", a, b, c);
         break;
     case EV_NO_RP:
+#if defined(BOARD_STATION)
         log_printf("pd: no Rp on CC, no PD\n");
+#else
+        log_printf("pd: no Rp on CC, searching\n");
+#endif
+        break;
+    case EV_BC_ZERO:
+        log_printf("pd: cc%lu bc_lvl 0 without PD, searching again\n", a);
         break;
     case EV_CAPS:
         log_printf("pd: caps rev %lu.0:", a);
@@ -887,8 +1001,8 @@ static void log_event(const volatile struct event *e)
 void pd_poll(void)
 {
     static bool ipr_logged;
-    static uint32_t lost_seen, sent_mv, sent_budget;
-    uint32_t mv, budget, lost;
+    static uint32_t lost_seen;
+    uint32_t lost;
 
     if (!ipr_logged) {
         ipr_logged = true;
@@ -904,12 +1018,17 @@ void pd_poll(void)
         log_printf("pd: %lu events lost\n", lost - lost_seen);
         lost_seen = lost;
     }
-    mv = contract_mv;
-    budget = budget_ma;
-    if (mv != sent_mv || budget != sent_budget) {
-        sent_mv = mv;
-        sent_budget = budget;
-        (void)ble_station_send_dock();      /* at the next link it goes anyway */
+#if defined(BOARD_STATION)
+    {
+        static uint32_t sent_mv, sent_budget;
+        uint32_t mv = contract_mv;
+        uint32_t budget = budget_ma;
+
+        if (mv != sent_mv || budget != sent_budget) {
+            sent_mv = mv;
+            sent_budget = budget;
+            (void)ble_station_send_dock();  /* at the next link it goes anyway */
+        }
     }
 #if defined(PDTEST)
     {
@@ -926,14 +1045,17 @@ void pd_poll(void)
         }
     }
 #endif
+#endif
 }
 
+#if defined(BOARD_STATION)
 bool pd_dock_may_power(void)
 {
     uint8_t s = state;
 
     return s == S_OFF || ((s == S_READY || s == S_NO_PD) && !transition);
 }
+#endif
 
 uint32_t pd_contract_mv(void)
 {
@@ -960,6 +1082,8 @@ void pd_status_get(struct pd_status *out)
         out->state = PD_ST_NO_CHIP;
         break;
     case S_CC:
+        out->state = no_rp ? PD_ST_NO_SOURCE : PD_ST_WAIT_CAPS;
+        break;
     case S_WAIT_CAPS:
         out->state = PD_ST_WAIT_CAPS;
         break;
@@ -993,7 +1117,8 @@ void pd_status_get(struct pd_status *out)
     irq_restore(primask);
 }
 
-bool pd_source_hv(void)
+/* The caps' PDOs and the latch of two failed transitions, taken with interrupts off, then the rule. */
+static bool source_hv(bool (*rule)(const uint32_t *pdo, unsigned count))
 {
     uint32_t pdo[PD_MAX_PDO];
     unsigned count;
@@ -1006,7 +1131,13 @@ bool pd_source_hv(void)
     }
     latched = hv_fails >= HV_FAILS_MAX;
     irq_restore(primask);
-    return !latched && pd_caps_hv(pdo, count);
+    return !latched && rule(pdo, count);
+}
+
+#if defined(BOARD_STATION)
+bool pd_source_hv(void)
+{
+    return source_hv(pd_caps_hv);
 }
 
 void pd_hv_block(bool on)
@@ -1016,5 +1147,25 @@ void pd_hv_block(bool on)
     }
     hv_off = on ? (uint8_t)(hv_off | HV_OFF_DOCK) : (uint8_t)(hv_off & ~HV_OFF_DOCK);
 }
+#else
+bool pd_source_power_hv(void)
+{
+    return source_hv(pd_caps_power_hv);
+}
 
+/*
+ * Everything the state machine knows of the source is forgotten, with interrupts off so that the interrupt cannot run
+ * in between, and the search for the CC starts at the interrupt's next tick; the chip is set up again when it finds one.
+ */
+void pd_vbus_lost(void)
+{
+    uint32_t primask;
+
+    if (state == S_OFF) {
+        return;
+    }
+    primask = irq_save();
+    search_again();
+    irq_restore(primask);
+}
 #endif

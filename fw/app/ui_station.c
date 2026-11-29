@@ -7,8 +7,8 @@
  * the target is written to it over Bluetooth; with the heat off the home screen shows the target for 2 s where it shows
  * OFF. A short press of button A turns the heat off (writes 0) or on (writes the target); with the iron asleep it writes
  * the target, which wakes it. Taking the iron out of the dock turns the heat on with the target if it is off. Neither
- * turns it on while the USB-C source offers no PD above 5 V (pd_source_hv()) and No-PD Heat is Off: the home screen
- * shows NO PD for 2 s where it shows OFF.
+ * turns it on while neither the station's USB-C source (pd_source_hv()) nor the iron's (its telemetry word PD_HV) offers
+ * PD above 5 V and No-PD Heat is Off: the home screen shows NO PD for 2 s where it shows OFF.
  *
  * The encoder is decoded in the TMR2 interrupt, 1 kHz, so that no step is lost while the main loop draws a frame; the
  * main loop takes the steps it has counted. The buttons are polled from the main loop.
@@ -219,12 +219,14 @@ static bool heat_on(const struct station_link *link)
 }
 
 /*
- * The heat may be turned on: the USB-C source offers PD above 5 V, or No-PD Heat is On. If not, the home screen shows NO PD
- * for 2 s where it shows OFF.
+ * The heat may be turned on: the station's USB-C source offers PD above 5 V, or the iron's own does (its telemetry, while
+ * linked), or No-PD Heat is On. If not, the home screen shows NO PD for 2 s where it shows OFF.
  */
 static bool heat_may_start(uint32_t now)
 {
-    if (station_settings.nopd_heat || pd_source_hv()) {
+    const struct station_link *link = ble_station_link();
+
+    if (station_settings.nopd_heat || pd_source_hv() || (link->linked && link->tel[TS1C_TEL_PD_HV] != 0)) {
         return true;
     }
     show_target = false;
@@ -432,7 +434,9 @@ static void draw_pd(void)
     }
     if (st.cc != 0) {
         end = put_str(put_uint(put_str(end, "CC"), st.cc), " ");
-        put_str(end, st.bc_lvl == 1 ? "USB" : st.bc_lvl == 2 ? "1.5A" : "3A");
+        if (st.bc_lvl != 0) {
+            put_str(end, st.bc_lvl == 1 ? "USB" : st.bc_lvl == 2 ? "1.5A" : "3A");
+        }
     }
     pd_row(0, st.transition ? "V CHANGE" : pd_state_word[st.state], right);
     if (st.contract_mv != 0) {

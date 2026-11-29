@@ -2,7 +2,8 @@
  * The iron's measurements, see sense.h. Nothing here heats, charges or switches a power path: of the
  * power pins only PSTOP (PB14, set to 1 here, released by charge.c) and /CE (PB15) are driven, and
  * of the SC8815 registers only AD_START in CTRL3 is written (charge.c writes the rest). Formulas and
- * constants are the stock firmware's (docs/iron.md 4.2, 1.2, 4.5; addresses there).
+ * constants are the stock firmware's (docs/iron.md 4.2, 1.2, 4.5; addresses there). The sensor bus (PB9, PA7) is the PD
+ * interrupt's alone (pd.c); the accelerometer on it does not answer on this iron (docs/iron.md 4.5) and is not polled.
  *
  * Every source is read once a second, one per main loop tick, so no step blocks the loop for more
  * than a few milliseconds. The log line once a minute carries every value with its raw reading:
@@ -20,6 +21,7 @@
 #include "adc.h"
 #include "charge.h"
 #include "i2c.h"
+#include "pd.h"
 #include "sense.h"
 #include "../common/board.h"
 #include "../common/log.h"
@@ -51,24 +53,6 @@
 #define SC_CTRL3        0x0Cu
 #define SC_AD_START     0x20u
 #define SC_ADC_FIRST    0x0Du       /* VBUS, VBAT, IBUS, IBAT: high byte, then bits 7:6 of the low one */
-
-#define FUSB_ADDR       0x22u
-#define FUSB_DEVICE_ID  0x01u
-#define FUSB_SWITCHES0  0x02u
-#define FUSB_POWER      0x0Bu
-#define FUSB_STATUS0    0x40u
-#define FUSB_PDWN       0x03u       /* Rd on both CC lines, the reset value */
-#define FUSB_MEAS_CC1   0x04u
-#define FUSB_MEAS_CC2   0x08u
-#define FUSB_POWER_ALL  0x0Fu
-#define FUSB_BC_LVL     0x03u
-#define FUSB_VBUSOK     0x80u
-
-#define ACC_ADDR        0x19u       /* 8-bit 0x32 in the stock */
-#define ACC_WHO_AM_I    0x0Fu
-#define ACC_CTRL1       0x20u
-#define ACC_OUT_X_L     0x28u
-#define ACC_MOVE        100         /* counts on any axis between readings, 0x954C */
 
 /* Cold junction (0x200001B2 in the stock .data): count of V*4096/3.3 at T = 0.5*i - 1 deg C. The stock
  * table has 3982 at 46 and 3615 at 64; the curve gives 2982 and 2615. */
@@ -113,13 +97,6 @@ static struct {
 static bool sc_ack_ce_high, sc_ok, sc_logged;
 static uint8_t sc_ratio, sc_ctrl3;
 static uint16_t sc_code[4];
-
-static bool fusb_present, fusb_ok;
-static uint8_t fusb_id, fusb_status0, fusb_cc;     /* fusb_cc: the CC line with Rp seen, 0 = none */
-
-static bool acc_present, acc_ok, acc_have_prev;
-static uint8_t acc_id;
-static int16_t acc[3];
 
 /* The stock's 12-bit count of a 3.3 V scale: V * 1000 / 3300 * 4096. */
 static int32_t count_3v3(int32_t uv)
@@ -273,59 +250,13 @@ bool sense_sc_sample(int32_t out[4])
     return true;
 }
 
-/* fusb_PollCC 0x6204: measure CC1, then CC2 if CC1 shows no Rp (BC_LVL 0). */
-static bool fusb_measure(uint8_t meas)
+/* The BC_LVL of the CC the PD sink (pd.c) took, 0 until it takes one; the rest of the code reads it from here. */
+static void bc_step(void)
 {
-    if (!i2c_write(&i2c_sensors, FUSB_ADDR, FUSB_SWITCHES0, FUSB_PDWN)
-        || !i2c_write(&i2c_sensors, FUSB_ADDR, FUSB_SWITCHES0, FUSB_PDWN | meas)) {
-        return false;
-    }
-    spin_ms(1);
-    return i2c_read(&i2c_sensors, FUSB_ADDR, FUSB_STATUS0, &fusb_status0, 1);
-}
+    struct pd_status pd;
 
-static void fusb_step(void)
-{
-    if (!fusb_present) {
-        return;
-    }
-    fusb_cc = 1;
-    fusb_ok = fusb_measure(FUSB_MEAS_CC1);
-    if (fusb_ok && (fusb_status0 & FUSB_BC_LVL) == 0) {
-        fusb_ok = fusb_measure(FUSB_MEAS_CC2);
-        fusb_cc = (fusb_status0 & FUSB_BC_LVL) != 0 ? 2 : 0;
-    }
-    values.bc_lvl = fusb_ok ? fusb_status0 & FUSB_BC_LVL : 0u;
-}
-
-/* 0x1875C: each output register on its own, 12 bits left-aligned; movement as 0x954C. */
-static void accel_step(uint32_t ticks)
-{
-    uint8_t out[6];
-    int16_t now[3];
-    bool moved = false;
-
-    if (!acc_present) {
-        return;
-    }
-    acc_ok = true;
-    for (unsigned i = 0; i < 6 && acc_ok; i++) {
-        acc_ok = i2c_read(&i2c_sensors, ACC_ADDR, (uint8_t)(ACC_OUT_X_L + i), &out[i], 1);
-    }
-    if (!acc_ok) {
-        return;
-    }
-    for (unsigned i = 0; i < 3; i++) {
-        now[i] = (int16_t)((int16_t)(out[2 * i] | out[2 * i + 1u] << 8) >> 4);
-        if (acc_have_prev && (now[i] - acc[i] > ACC_MOVE || acc[i] - now[i] > ACC_MOVE)) {
-            moved = true;
-        }
-        acc[i] = now[i];
-    }
-    acc_have_prev = true;
-    if (moved) {
-        values.move_ds = ticks;
-    }
+    pd_status_get(&pd);
+    values.bc_lvl = pd.bc_lvl;
 }
 
 /* v / 10 with one decimal, sign kept: into buf, at least 13 bytes. */
@@ -359,7 +290,7 @@ static void log_line(void)
     log_printf("sense: vin %ldmV(%u:%u) dock %ldmV(%u:%u) cj %sC(%u:%u) tc %sC %lduV(%u:%u) pb0 %u"
                " ntc2 %sC(%u:%u) chip %sC(%u)"
                " | sc %s vbus %ldmV vbat %ldmV ibus %ldmA ibat %ldmA raw %u %u %u %u ratio %02x ctrl3 %02x"
-               " | acc %s %d %d %d | fusb %s cc%u bc %u vbusok %u s0 %02x | chg %s\n",
+               " | bc %u | chg %s\n",
                values.vin_mv, vin.gain, vin.raw, values.dock_mv, dock.gain, dock.raw,
                tenths(t_cj, values.handle_dc), cj.gain, cj.raw,
                tenths(t_tc, values.tip_dc), values.tip_uv, tip_held ? 0u : tc.gain, tip_held ? 0u : tc.raw,
@@ -367,15 +298,12 @@ static void log_line(void)
                tenths(t_ntc2, values.ntc2_dc), ntc2.gain, ntc2.raw, tenths(t_chip, values.chip_dc), chip_raw,
                sc_ok ? "ok" : "nack", values.sc_vbus_mv, values.sc_vbat_mv, values.sc_ibus_ma, values.sc_ibat_ma,
                sc_code[0], sc_code[1], sc_code[2], sc_code[3], sc_ratio, sc_ctrl3,
-               acc_ok ? "ok" : "nack", acc[0], acc[1], acc[2],
-               fusb_ok ? "ok" : "nack", fusb_cc, fusb_status0 & FUSB_BC_LVL, (fusb_status0 & FUSB_VBUSOK) != 0,
-               fusb_status0, charge_state());
+               values.bc_lvl, charge_state());
 }
 
 void sense_init(void)
 {
     uint8_t value;
-    const char *name;
 
     R32_PA_PD_DRV &= ~ADC_PINS;                 /* floating inputs, as adcpins_Init 0x10702 */
     R32_PA_PU &= ~ADC_PINS;
@@ -391,30 +319,6 @@ void sense_init(void)
     R32_PB_DIR |= PIN_CE;
     log_printf("sense: SC8815 with /CE as the board holds it: %s; now PSTOP (PB14) 1, /CE (PB15) 0\n",
                sc_ack_ce_high ? "ACK" : "NACK");
-
-    i2c_init(&i2c_sensors);
-    fusb_present = i2c_read(&i2c_sensors, FUSB_ADDR, FUSB_DEVICE_ID, &fusb_id, 1)
-                   && i2c_write(&i2c_sensors, FUSB_ADDR, FUSB_POWER, FUSB_POWER_ALL);
-    if (fusb_present) {
-        log_printf("sense: FUSB302 device id 0x%02x, measure block on\n", fusb_id);
-    } else {
-        log_printf("sense: FUSB302 does not answer\n");
-    }
-
-    /* acc_Init 0x18700: 100 Hz XYZ, data-ready on INT1, +-4 g high resolution. */
-    acc_present = i2c_read(&i2c_sensors, ACC_ADDR, ACC_WHO_AM_I, &acc_id, 1);
-    if (!acc_present) {
-        log_printf("sense: accelerometer does not answer\n");
-        return;
-    }
-    acc_present = i2c_write(&i2c_sensors, ACC_ADDR, ACC_CTRL1, 0x57)
-                  && i2c_write(&i2c_sensors, ACC_ADDR, ACC_CTRL1 + 1u, 0x00)
-                  && i2c_write(&i2c_sensors, ACC_ADDR, ACC_CTRL1 + 2u, 0x10)
-                  && i2c_write(&i2c_sensors, ACC_ADDR, ACC_CTRL1 + 3u, 0x18)
-                  && i2c_write(&i2c_sensors, ACC_ADDR, ACC_CTRL1 + 4u, 0x00);
-    name = acc_id == 0x33u ? "LIS3DH or LIS2DH12" : acc_id == 0x11u ? "SC7A20" : "unknown";
-    log_printf("sense: accelerometer WHO_AM_I 0x%02x (%s), set up %s\n", acc_id, name,
-               acc_present ? "ok" : "failed");
 }
 
 void sense_tick(uint32_t ticks)
@@ -427,10 +331,7 @@ void sense_tick(uint32_t ticks)
         sc8815_step();
         break;
     case 3:
-        fusb_step();
-        break;
-    case 4:
-        accel_step(ticks);
+        bc_step();
         break;
     case 5:
         /* Once a minute: a line is ~280 bytes, so the 1 KB log keeps ~3 minutes of other events too. */

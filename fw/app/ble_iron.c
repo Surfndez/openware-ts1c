@@ -8,7 +8,8 @@
  *     the TS1C's own Settings characteristic (TS1C_SET_COUNT u16, whole writes only; see ironos.h); and its Dock
  *     characteristic (TS1C_DOCKW_COUNT u16, whole writes only: the station's dock sensor 0 or 1, its PD contract's mV and
  *     the dock's budget in mA, written by the station at every link and at every change, handed to charge.c, forgotten
- *     at the disconnect; read: charge_docked() and the word's mV and budget);
+ *     at the disconnect; read: charge_docked() and the word's mV and budget); and its read-only PD characteristic
+ *     (TS1C_PDW_COUNT words, long reads by offset: the snapshot of the PD sink, see ironos.h);
  *   - Settings: SetTemperature (written: a setpoint for heat.c, 0 stops the heat, 1..400 deg C holds the tip
  *     there, anything else is refused, and a lost link stops the heat whose last command came from here;
  *     read: the reg setpoint heat.c holds now, 0 unless reg is on or pending), SleepTemp (10..400 deg C),
@@ -27,11 +28,14 @@
 #include "charge.h"
 #include "heat.h"
 #include "ironos.h"
+#include "pd.h"
 #include "sense.h"
 #include "../common/log.h"
 #include "../common/ts1c.h"
 
-#define ROM_MAC_ADDR        0x40608u    /* the chip's MAC, 6 bytes little-endian; BLE_LibInit takes it from here */
+_Static_assert(TS1C_PDW_PDOS == PD_MAX_PDO, "the PD characteristic's PDO words");
+
+#define ROM_MAC_ADDR        0x40608u   /* the chip's MAC, 6 bytes little-endian; BLE_LibInit takes it from here */
 #define ADV_INTERVAL        80u         /* 625 us units: 50 ms, as the WCH example */
 #define NAME_PREFIX         "Pinecil-"  /* IronOS: Pinecil-%08X of the low and high 32 bits of the device id, XORed */
 #define NAME_LEN            (sizeof(NAME_PREFIX) - 1u + 8u)
@@ -71,6 +75,7 @@ static const uint8_t device_id_uuid[ATT_UUID_SIZE] = IRONOS_BULK_UUID(IRONOS_BUL
 static const uint8_t telemetry_uuid[ATT_UUID_SIZE] = IRONOS_BULK_UUID(IRONOS_BULK_TELEMETRY);
 static const uint8_t settings_uuid[ATT_UUID_SIZE] = IRONOS_BULK_UUID(IRONOS_BULK_SETTINGS);
 static const uint8_t dock_uuid[ATT_UUID_SIZE] = IRONOS_BULK_UUID(IRONOS_BULK_DOCK);
+static const uint8_t pd_uuid[ATT_UUID_SIZE] = IRONOS_BULK_UUID(IRONOS_BULK_PD);
 static const uint8_t settings_service_uuid[ATT_UUID_SIZE] = IRONOS_SETTINGS_UUID(IRONOS_SETTINGS_SERVICE);
 static const uint8_t set_temperature_uuid[ATT_UUID_SIZE] = IRONOS_SETTINGS_UUID(IRONOS_SET_TEMPERATURE);
 static const uint8_t sleep_temp_uuid[ATT_UUID_SIZE] = IRONOS_SETTINGS_UUID(IRONOS_SET_SLEEP_TEMP);
@@ -97,6 +102,7 @@ static uint8_t sleep_time[2];
 static uint8_t shutdown_time[2];
 static uint8_t settings[TS1C_SET_SIZE];     /* enum ts1c_set, u16 LE each, filled on every read */
 static uint8_t dock[TS1C_DOCKW_SIZE];       /* enum ts1c_dockw, u16 LE each, filled from charge.c on every read */
+static uint8_t pd_snap[TS1C_PDW_SIZE];      /* enum ts1c_pdw, u32 LE each, a read at offset 0 refreshes it */
 static uint8_t save[2];                     /* reads as 0 */
 
 static gattAttribute_t bulk_attrs[] = {
@@ -113,6 +119,8 @@ static gattAttribute_t bulk_attrs[] = {
     { { ATT_UUID_SIZE, settings_uuid }, GATT_PERMIT_READ | GATT_PERMIT_WRITE, 0, settings },
     { { ATT_BT_UUID_SIZE, characterUUID }, GATT_PERMIT_READ, 0, &props_read_write },
     { { ATT_UUID_SIZE, dock_uuid }, GATT_PERMIT_READ | GATT_PERMIT_WRITE, 0, dock },
+    { { ATT_BT_UUID_SIZE, characterUUID }, GATT_PERMIT_READ, 0, &props_read },
+    { { ATT_UUID_SIZE, pd_uuid }, GATT_PERMIT_READ, 0, pd_snap },
 };
 
 static gattAttribute_t settings_attrs[] = {
@@ -180,10 +188,8 @@ static uint32_t positive(int32_t value)
  * source (0, DC: there is no PD or QC here), the tip resistance, the maximum temperature, the operating mode
  * (HomeScreen with the heat off, DebugMenuReadout in rtip and otg, Soldering in reg from the supercapacitor,
  * Sleeping in reg from USB, where it only holds the idle setpoint, and in reg's sleep) and the estimated power. Only the
- * Hall sensor word is left 0. Word 10 carries the amplifier output at PA15, not the thermocouple-referred
- * uV of IronOS: the amplifier's gain is not known. The last movement is in main loop ticks, the uptime in TMOS's:
- * the main loop does not count while ble_init() waits for the crystal (COUNTFLAG keeps one wrap), so the two
- * start within about one tick.
+ * Hall sensor and the movement words are left 0 (the accelerometer does not answer on this iron). Word 10 carries the
+ * amplifier output at PA15, not the thermocouple-referred uV of IronOS: the amplifier's gain is not known.
  */
 static uint32_t bulk_data_fill(void)
 {
@@ -208,7 +214,6 @@ static uint32_t bulk_data_fill(void)
     put_u32(&bulk_data[IRONOS_BULK_SOURCE * 4u], 0);
     put_u32(&bulk_data[IRONOS_BULK_TIP_RES_DOHM * 4u], h.tip_mohm / 100u);
     put_u32(&bulk_data[IRONOS_BULK_UPTIME_DS * 4u], uptime);
-    put_u32(&bulk_data[IRONOS_BULK_MOVEMENT_DS * 4u], s->move_ds);
     put_u32(&bulk_data[IRONOS_BULK_MAX_C * 4u], HEAT_REG_MAX_C);
     put_u32(&bulk_data[IRONOS_BULK_TIP_UV * 4u], positive(s->tip_uv));
     put_u32(&bulk_data[IRONOS_BULK_MODE * 4u], mode);
@@ -253,6 +258,28 @@ static void telemetry_fill(void)
     put_tel(TS1C_TEL_SLEEP, h.sleep);
     put_tel(TS1C_TEL_IMAGE_ID, *(const volatile uint32_t *)APP_IMAGE_ID_ADDR);
     put_tel(TS1C_TEL_SWITCHES, charge_switches() | (h.heater_on ? TS1C_SW_HEATER : 0u));
+    put_tel(TS1C_TEL_PD_HV, pd_source_power_hv());
+}
+
+/* The PD characteristic: every word of enum ts1c_pdw from one pd_status_get(). */
+static void pd_fill(void)
+{
+    struct pd_status st;
+
+    pd_status_get(&st);
+    put_u32(&pd_snap[TS1C_PDW_STATE * 4u], st.state);
+    put_u32(&pd_snap[TS1C_PDW_CC * 4u], st.cc);
+    put_u32(&pd_snap[TS1C_PDW_BC_LVL * 4u], st.bc_lvl);
+    put_u32(&pd_snap[TS1C_PDW_REV * 4u], st.rev);
+    put_u32(&pd_snap[TS1C_PDW_PDO_COUNT * 4u], st.pdo_count);
+    for (unsigned i = 0; i < TS1C_PDW_PDOS; i++) {
+        put_u32(&pd_snap[(TS1C_PDW_PDO + i) * 4u], st.pdo[i]);
+    }
+    put_u32(&pd_snap[TS1C_PDW_REQ_MV * 4u], st.req_mv);
+    put_u32(&pd_snap[TS1C_PDW_REQ_MA * 4u], st.req_ma);
+    put_u32(&pd_snap[TS1C_PDW_CONTRACT_MV * 4u], st.contract_mv);
+    put_u32(&pd_snap[TS1C_PDW_CONTRACT_MA * 4u], st.contract_ma);
+    put_u32(&pd_snap[TS1C_PDW_LONGEST_US * 4u], st.longest_us);
 }
 
 static uint8_t read_attr(uint16_t conn_handle, gattAttribute_t *attr, uint8_t *value, uint16_t *len,
@@ -278,6 +305,11 @@ static uint8_t read_attr(uint16_t conn_handle, gattAttribute_t *attr, uint8_t *v
             telemetry_fill();
         }
         size = sizeof(telemetry);
+    } else if (src == pd_snap) {
+        if (offset == 0) {
+            pd_fill();
+        }
+        size = sizeof(pd_snap);
     } else if (src == build) {
         size = build_len;
     } else if (src == device_id) {

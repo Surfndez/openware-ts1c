@@ -41,8 +41,8 @@ CFLAGS  := -mcpu=cortex-m0 -mthumb -Os -Wall -Wextra -ffreestanding -MMD -MP \
            -Ivendor/wch -D__PACKED= -DBOARD_$(if $(filter iron,$(BOARD)),IRON,STATION) $(BTLOG_DEF) $(PDTEST_DEF)
 
 LOADER_OBJ := $(addprefix $(BUILD)/loader/,main.o flash.o board.o usb.o startup.o)
-# ble_iron.c, sense.c, charge.c, ble_station.c, oled.c, fonts.c, home_station.c, ui_station.c, settings_station.c,
-# dock_station.c, pd.c and pd_msg.c compile to nothing on the other board (BOARD_IRON, BOARD_STATION); i2c.c is both's.
+# ble_iron.c, sense.c, charge.c, ble_station.c, oled.c, fonts.c, home_station.c, ui_station.c, settings_station.c and
+# dock_station.c compile to nothing on the other board (BOARD_IRON, BOARD_STATION); i2c.c, pd.c and pd_msg.c are both's.
 APP_OBJ    := $(addprefix $(BUILD)/app/,main.o fault.o log.o board.o usb.o flash.o mem.o settings_station.o \
                 ble.o $(BLE_ROLE_OBJ) adc.o sense.o i2c.o charge.o heat.o oled.o fonts.o home_station.o \
                 ui_station.o dock_station.o pd.o pd_msg.o startup.o)
@@ -73,7 +73,7 @@ help:
 	@echo "make app      build $(APP_HEX)"
 	@echo "make fonts    regenerate fw/app/fonts.c and fonts.h from vendor/fonts/ and fw/app/dial_ring.h"
 	@echo "make screens  draw the station's home screens in every test state and the menu with the firmware's code on this computer (host cc, Pillow) into build/screens/"
-	@echo "make pdtest   build and run the host test of fw/app/pd_msg.c (the station's PD messages, PDO choice, CRC-32) on this computer"
+	@echo "make pdtest   build and run the host test of fw/app/pd_msg.c (the PD messages, the choice of a PDO by either rule, CRC-32) on this computer"
 	@echo "make flash    build the app and flash it over USB through $(STATION_HOST) (STATION_HOST=user@host to change)"
 	@echo "make info     print what the board reports over USB (loader or app, image id, reset reason)"
 	@echo "make heat     iron only: MODE=off (default), rtip, otg, pulse or reg switches the heating (tip resistance, SC8815 reverse 12 V, one 100 ms heater pulse in otg, hold TEMP=1..400 deg C in reg)"
@@ -110,12 +110,12 @@ $(SCREENS_HARNESS): tools/screens/harness.c fw/app/ui_station.c fw/app/settings_
 screens: $(SCREENS_HARNESS)
 	python3 tools/screens.py $< build/screens
 
-# The station's PD messages built for this computer (tools/pdtest/pd_msg_test.c and fw/app/pd_msg.c), run at once.
+# The PD messages built for this computer (tools/pdtest/pd_msg_test.c and fw/app/pd_msg.c), run at once.
 PDTEST_BIN := build/pdtest/pd_msg_test
 
 $(PDTEST_BIN): tools/pdtest/pd_msg_test.c fw/app/pd_msg.c fw/app/pd_msg.h
 	mkdir -p $(@D)
-	cc -O1 -Wall -Wextra -DBOARD_STATION -Ifw/app tools/pdtest/pd_msg_test.c fw/app/pd_msg.c -o $@
+	cc -O1 -Wall -Wextra -Ifw/app tools/pdtest/pd_msg_test.c fw/app/pd_msg.c -o $@
 
 pdtest: $(PDTEST_BIN)
 	$<

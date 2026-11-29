@@ -3,8 +3,10 @@
  * stock firmware sets it up for charging (sc_Init 0xEC98, sc_SetMode 0xED0C: 1S at 4.1 V, IBAT_LIM
  * 3.05 A) except CTRL1, the end of charge judged by IBUS, and VINREG at 40x (100x from a 12 V dock), kept 0.3 V above the
  * supercapacitor within 3.72-4.48 V (charge.c). From any
- * 5 V source: the input current limit follows what the source advertises on CC (FUSB302 BC_LVL 1, 2, 3
- * -> 2, 1.5, 3 A); when that changes the charge stops and starts again with the new limit. USB-C comes before the
+ * 5 V source: the input current limit is the PD contract's current less 200 mA (pd.c), without a contract what the
+ * source advertises on CC (BC_LVL 1, 2, 3 -> 2, 1.5, 3 A); when that changes the charge stops and starts again with the
+ * new limit, and while the PD sink waits for the source's caps or negotiates the USB-C charge does not start. When USB-C
+ * VBUS reads below 3.5 V the sink's search for the CC starts over (pd_vbus_lost()). USB-C comes before the
  * dock: the dock (its contacts at 4 V or more) is the input only while USB-C has no source, through its switch (TMR3
  * PWM on PA2, PB8 pulled low) with PB4 off, at 1 A; otherwise the dock switch stays off (PB8 an output at 1), and the
  * contacts read the station's own voltage. When a source appears on USB-C or goes the charge moves to the other

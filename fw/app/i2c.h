@@ -3,11 +3,11 @@
  * pulled low by making it an output with its latch at 0 and released by making it an input, with the
  * internal pull-up on as the stock firmware has it on SDA. About 50 kHz, within standard mode; a slave
  * may stretch the clock for a short while.
- *   - the iron's sensor bus: SCL PB9, SDA PA7 (FUSB302 0x22, accelerometer 0x19);
+ *   - the iron's sensor bus: SCL PB9, SDA PA7 (FUSB302 0x22; no accelerometer answers on it);
  *   - the iron's charger bus: SCL PB16, SDA PB17 (SC8815 0x74);
  *   - the station's PD bus: SCL PB1, SDA PB2 (ET7301B, FUSB302B-compatible, 0x22).
- * One bus, one context: the station's bus from pd_init(), then only from the PD interrupt (pd.c), the iron's two only from
- * the main loop. A bus changes the DIR register of its pins' port by read-modify-write and always leaves its lines
+ * One bus, one context: the station's bus and the iron's sensor bus from pd_init(), then only from the PD interrupt
+ * (pd.c), the iron's charger bus only from the main loop. A bus changes the DIR register of its pins' port by read-modify-write and always leaves its lines
  * released, so another context that writes the same DIR register must not run while it is in use.
  */
 
@@ -38,7 +38,7 @@ struct i2c_bus {
 };
 
 #if defined(BOARD_IRON)
-extern const struct i2c_bus i2c_sensors;    /* FUSB302, accelerometer */
+extern const struct i2c_bus i2c_sensors;    /* FUSB302 */
 extern const struct i2c_bus i2c_charger;    /* SC8815 */
 #else
 extern const struct i2c_bus i2c_pd;         /* ET7301B */

@@ -142,8 +142,9 @@ static tmosEvents hal_process_event(tmosTaskID task_id, tmosEvents events)
 }
 
 /*
- * The interrupt of the BLE library (IRQ 5; the only others are heat.c's TMR1 on the iron, dock_station.c's GPIO,
- * ui_station.c's TMR2 of the encoder and pd.c's TMR3, the lowest priority, on the station): the library
+ * The interrupt of the BLE library (IRQ 5; the only others are heat.c's TMR1 and pd.c's TMR2, the lowest priority, on
+ * the iron, dock_station.c's GPIO, ui_station.c's TMR2 of the encoder and pd.c's TMR3, the lowest priority, on the
+ * station): the library
  * enables it in the NVIC when advertising or scanning first starts (LL_Init), the loader has
  * unmasked interrupts (cpsie i) before starting the application.
  */
