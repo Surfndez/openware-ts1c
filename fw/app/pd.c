@@ -33,9 +33,11 @@
  * for again until new caps; after Wait the Request goes again in 100 ms. Two failed transitions above 5 V: 5 V only
  * until the reset. Without PD the interrupt stays alive: late caps or a source's Soft_Reset are still taken.
  *
- * The station's dock (dock_station.c): a voltage change while its power is on cuts it first (dock_station_pd_cut(): PB9
- * = 0 and a flag for its tick) and keeps it off until PS_RDY, which is the Sink Standby of the specification; a Hard
- * Reset cuts it too. pd_dock_may_power() is true in Ready and without PD, while no such change runs.
+ * The station's dock (dock_station.c), as the stock's ladder does it: its contacts are switched on only at 5 V or without
+ * PD, and the voltages above 5 V are asked for only once the power has been on for a while (pd_dock_low()); the power
+ * stays on while the source moves to the new voltage. 12 V switched onto the contacts at once tripped the over-current at
+ * that moment (bench). pd_dock_may_power() is true in Ready at 5 V and without PD, while no voltage change runs; a Hard Reset cuts
+ * the power (dock_station_pd_cut(): PB9 = 0 and a flag for its tick).
  *
  * The iron asks by power (pd_choose_power(), up to 12 V), but for 5 V only while charge.c holds it (pd_hv_hold(),
  * HV_OFF_NODE): the node follows USB-C, and while the dock switch may conduct it would reach the station's contacts,
@@ -153,6 +155,7 @@
 #define HV_OFF_TEST         0x02u       /* PDTEST: on the station the 5 V half of the cycle, on the iron a step of the test */
 #if defined(BOARD_STATION)
 #define HV_OFF_DOCK         0x01u       /* pd_hv_block() */
+#define HV_OFF_RAMP         0x04u       /* pd_dock_low(): not one of the blocks pd_status_get() reports */
 #else
 #define HV_OFF_NODE         0x01u       /* pd_hv_hold(): the node may reach where 9-12 V must not go */
 #endif
@@ -178,7 +181,6 @@ enum event_code {
     EV_CAPS,                /* a: the revision's major number, b: the PDO count; EV_CAPS_PDOS follow */
     EV_CAPS_PDOS,           /* up to three PDOs, in order */
     EV_REQUEST,             /* a: position << 16 | mV, b: mA, c: ms since the caps */
-    EV_DOCK_OFF,
     EV_ACCEPT,
     EV_REJECT,
     EV_WAIT,
@@ -211,7 +213,7 @@ static volatile uint32_t ev_lost;       /* events the full ring could not take *
 /* Shared with the main loop: the interrupt writes all of them but hv_off, which only the main loop writes. */
 static volatile uint8_t state = S_OFF;
 #if defined(BOARD_STATION)
-static volatile bool transition;        /* a voltage change cut the dock's power: until PS_RDY */
+static volatile bool transition;        /* a voltage change runs: the dock is not switched on until it is over */
 #endif
 static volatile uint32_t contract_mv, contract_ma, budget_ma;
 static volatile uint8_t hv_off;         /* HV_OFF_*; on the iron HV_OFF_NODE, in its PDTEST also HV_OFF_TEST */
@@ -408,16 +410,15 @@ static void choose(struct pd_choice *c)
 #endif
 }
 
-/* Asks for c: on the station the dock's power cut first if the voltage changes under it. */
+/* Asks for c: on the station a voltage change keeps the dock from being switched on until it is over. */
 static void request_start(const struct pd_choice *c)
 {
     uint32_t rdo = pd_rdo(c->pos, c->ma);
 
     hv_seen = hv_off;
 #if defined(BOARD_STATION)
-    if (c->mv != contract_mv && dock_station_pd_cut()) {
+    if (c->mv != contract_mv) {
         transition = true;
-        event(EV_DOCK_OFF, 0, 0, 0);
     }
 #endif
     req.pos = c->pos;
@@ -951,9 +952,6 @@ static void log_event(const volatile struct event *e)
     case EV_REQUEST:
         log_printf("pd: request %lu %lumV %lumA, %lums after the caps\n", a >> 16, a & 0xFFFFu, b, c);
         break;
-    case EV_DOCK_OFF:
-        log_printf("pd: dock off for a voltage change\n");
-        break;
     case EV_ACCEPT:
         log_printf("pd: accept\n");
         break;
@@ -1083,7 +1081,16 @@ bool pd_dock_may_power(void)
 {
     uint8_t s = state;
 
-    return s == S_OFF || ((s == S_READY || s == S_NO_PD) && !transition);
+    return s == S_OFF || ((s == S_READY || s == S_NO_PD) && !transition && contract_mv <= PD_SAFE_MV);
+}
+
+bool pd_dock_hv(void)
+{
+    uint32_t primask = irq_save();
+    bool hv = contract_mv > PD_SAFE_MV || (transition && req.mv > PD_SAFE_MV);
+
+    irq_restore(primask);
+    return hv;
 }
 #endif
 
@@ -1140,7 +1147,11 @@ void pd_status_get(struct pd_status *out)
     out->contract_mv = contract_mv;
     out->contract_ma = contract_ma;
     out->budget_ma = budget_ma;
+#if defined(BOARD_STATION)
+    out->hv_block = (hv_off & ~HV_OFF_RAMP) != 0 || hv_fails >= HV_FAILS_MAX;
+#else
     out->hv_block = hv_barred();
+#endif
     out->transition = contract_pos != 0 && req.mv != contract_mv
                       && (s == S_REQUEST || s == S_WAIT_ACCEPT || s == S_WAIT_PS_RDY);
     out->longest_us = longest_all_us;
@@ -1173,9 +1184,14 @@ bool pd_source_hv(void)
 void pd_hv_block(bool on)
 {
     if (on && !(hv_off & HV_OFF_DOCK)) {
-        log_printf("pd: overcurrent at %lumV, 5 V until the iron leaves\n", pd_contract_mv());
+        log_printf("pd: overcurrent at %lumV (asked %lumV), 5 V until the iron leaves\n", pd_contract_mv(), req.mv);
     }
     hv_off = on ? (uint8_t)(hv_off | HV_OFF_DOCK) : (uint8_t)(hv_off & ~HV_OFF_DOCK);
+}
+
+void pd_dock_low(bool on)
+{
+    hv_off = on ? (uint8_t)(hv_off | HV_OFF_RAMP) : (uint8_t)(hv_off & ~HV_OFF_RAMP);
 }
 #else
 void pd_hv_hold(bool on)

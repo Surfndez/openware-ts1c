@@ -111,6 +111,13 @@ bool charge_dock_hv(void);
 bool charge_dock_unbudgeted(void);
 
 /*
+ * The charge runs from a PD station's 5 V dock (its word says 5000 mV) and started less than 5 s ago: the station may
+ * raise the voltage under it (2 s after the power came on, the power left on), and a pulse at the heater's full current
+ * would then take ~2.9 A at 12 V on top of the charge and trip the dock. No pulse from the node meanwhile.
+ */
+bool charge_dock_may_rise(void);
+
+/*
  * heat.c: true while it pulses from the node in a charge_dock_hv() dock. The next second's charge tick sets IBUS_LIM to
  * at most the budget less HEATER_K_MIN_PERMILLE of charge_dock_heater_ma(), so that the heater keeps at least what PB1
  * at 100 % lets through; false: at most the budget.

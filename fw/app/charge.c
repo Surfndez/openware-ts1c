@@ -87,6 +87,8 @@
 #define DOCK_LATCH_MS   10u         /* PB8 held low; on the bench a ~2 ms low cleared it */
 /* no reverse mode this long after the dock switch was let go: on the bench the node was at the USB-C level in 62 ms */
 #define DOCK_OFF_TICKS  10u
+/* charge_dock_may_rise(): a PD station raises its 5 V dock 2 s after the power, the charge starts after the power */
+#define DOCK_RISE_TICKS 50u
 
 #define SC8815_ADDR     0x74u
 #define SC_VBAT_SET     0x00u
@@ -198,6 +200,7 @@ static uint16_t dock_word_budget_ma;
 static bool share_wanted;           /* charge_dock_share() */
 static bool share_set;              /* IBUS_LIM holds the heater's share, read back */
 static bool mismatch_logged;        /* the dock word's mismatch, once a charge */
+static uint32_t dock_start_ticks;   /* the tick the last charge from the dock started */
 static uint32_t usb_pd_mv;          /* the PD contract's voltage the USB-C charge started with, 0 none */
 static uint32_t usb_budget_ma;      /* the USB-C limit (the contract's current less 200 mA) the charge started with */
 static volatile bool heat_gate;     /* charge_heat_pulse(): a heater pulse runs, PSTOP is held at 1 for it */
@@ -464,6 +467,7 @@ static void start(const struct sense *s, const struct pd_status *pd, uint32_t s_
     /* the input once the charging mode is set, then the converter */
     if (from == IN_DOCK) {
         pd_hv_hold(true);           /* before the switch conducts: no 9-12 V asked for while it may */
+        dock_start_ticks = tick_now;
         dock_switch_on();
     } else {
         R32_PB_OUT |= PIN_VIN_SWITCH;
@@ -819,6 +823,12 @@ bool charge_dock_unbudgeted(void)
     const struct sense *s = sense_values();
 
     return state == ON && input == IN_DOCK && s->dock_mv >= TS1C_DOCK_HV_MV && !dock_hv_word(s);
+}
+
+bool charge_dock_may_rise(void)
+{
+    return state == ON && input == IN_DOCK && dock_word_valid && dock_word && dock_word_mv != 0
+           && dock_word_mv <= PD_SAFE_MV && tick_now - dock_start_ticks < DOCK_RISE_TICKS;
 }
 
 void charge_dock_share(bool on)

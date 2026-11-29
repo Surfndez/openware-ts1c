@@ -224,7 +224,9 @@ PineSAM and PineTool clients use, so that a phone can stand in for the station l
 - The station powers the dock contacts while the iron sits in it (`fw/app/dock_station.c`, as the stock does): the iron is in
   the dock when PA2 reads 0 or AIN0 is outside 1.5-2.2 V; the current-limit reference (PWM9 on PB3, 104/128, the stock's value for a 3 A PDO) goes
   on at once, PB9 powers the contacts after 2.5 s, and both go off the moment the iron leaves. A rise on PA9 (over-current)
-  cuts the power, which returns 2 s later. The sensor can be forced for a lift emulator: `make input KEY=dock-out`,
+  cuts the power, which returns 2 s later. On a USB PD source the contacts come on only at 5 V (or without PD) and the station asks
+  for more 2 s later with the power left on, as the stock's ladder does: 12 V switched onto them at once tripped the
+  over-current. The sensor can be forced for a lift emulator: `make input KEY=dock-out`,
   `dock-in` or `dock-auto` (the real one); the dock power, the word sent to the iron and the heat-on at a lift follow it.
 - `make log` and `make log BOARD=iron` show both ends: `ble: found ...`, `ble: DeviceID ...`,
   `ble: BulkData ...`, `ble: telemetry ...` on the station, `ble: advertising as ...`, `ble: connected to ...` on the iron.

@@ -13,11 +13,14 @@
  * The sensor can be forced (dock_station_force(), REQ_INPUT INPUT_DOCK): in or out of the dock whatever the pins read,
  * a lift emulator; everything here and dock_station_iron_in() follow the forced value as they follow the sensor.
  *
- * USB PD (pd.c): the power comes on only while pd_dock_may_power(), checked with PB9 set in one go, interrupts off, so
- * that the PD interrupt cannot change the voltage between the two. For a voltage change the PD interrupt cuts PB9
- * itself (dock_station_pd_cut()) and the next tick takes the power and the over-current interrupt as off; the power
- * comes back as soon as PD allows, the 2.5 s being over. An over-current at a contract above 5 V asks PD for 5 V until
- * the iron leaves (pd_hv_block()).
+ * USB PD (pd.c), as the stock's ladder (docs/station.md 4.3): while the iron is in the dock and the power has not been on
+ * for 2 s, PD asks for 5 V only (pd_dock_low()); the power comes on only while pd_dock_may_power() (5 V or no PD),
+ * checked with PB9 set in one go, interrupts off, so that the PD interrupt cannot change the voltage between the two; 2 s
+ * later PD asks for its rule's voltage with the power left on. 12 V switched onto the contacts at once tripped the
+ * over-current at that moment (bench). A Hard Reset cuts PB9 in the PD interrupt (dock_station_pd_cut()) and the next
+ * tick takes the power and the over-current interrupt as off; the power comes back as soon as PD allows, the 2.5 s
+ * being over. An over-current above 5 V, or on the way there (pd_dock_hv()), asks PD for 5 V until the iron leaves
+ * (pd_hv_block()).
  */
 
 #if defined(BOARD_STATION)
@@ -44,20 +47,21 @@
 #define TICK_MS             100u
 #define POWER_AFTER_MS      2500u       /* the power comes on once the iron has been in the dock more than this */
 #define RETRY_FROM_MS       500u        /* after an over-current: 2 s more of waiting */
+#define HV_AFTER_MS         2000u       /* above 5 V once the power has been on this long: the stock asks 2 s after it */
 #define ILIMIT_PWM_DATA     104         /* the stock's HW 1.80 formula for 3000 mA (a 5 V 3 A PDO): 81 % of 128 */
 #define ILIMIT_PWM_DIV      25          /* 10 kHz with 128 clocks to a cycle */
 #define ILIMIT_PWM_7BIT     0x04        /* RB_PWM_CYC_MOD: 7 bit data, RB_PWM_CYCLE_SEL 0: 128 clocks */
 #define AIN_DOCK            0u          /* AIN0 = PA4 */
 #define AIN_WINDOW_MIN_MV   1500        /* no iron on AIN0 between these */
 #define AIN_WINDOW_MAX_MV   2200
-#define PD_LOW_MV           5000        /* an over-current above this contract voltage bars the higher ones */
 
 static uint8_t forced = INPUT_DOCK_AUTO;    /* INPUT_DOCK_OUT, _IN or _AUTO */
 static bool in_dock;
 static bool powered;
 static uint32_t dock_ms;                /* time in the dock */
+static uint32_t powered_ms;             /* time since the power came on */
 static volatile bool overcurrent;       /* GPIO_IRQHandler: PB9 was cut */
-static volatile bool pd_cut;            /* dock_station_pd_cut(): PB9 was cut for a voltage change */
+static volatile bool pd_cut;            /* dock_station_pd_cut(): PB9 was cut by a Hard Reset */
 
 static bool iron_in_dock(void)
 {
@@ -138,6 +142,7 @@ void dock_station_tick(void)
             R32_PB_CLR = PIN_DOCK_POWER;
             reference_off();
             pd_hv_block(false);
+            pd_dock_low(false);
             log_printf("dock: iron out\n");
         }
         in_dock = false;
@@ -159,7 +164,7 @@ void dock_station_tick(void)
         powered = false;
         dock_ms = RETRY_FROM_MS;
         log_printf("dock: overcurrent, off\n");
-        if (pd_contract_mv() > PD_LOW_MV) {
+        if (pd_dock_hv()) {
             pd_hv_block(true);
         }
     }
@@ -169,19 +174,24 @@ void dock_station_tick(void)
         powered = false;
     }
     dock_ms += TICK_MS;
+    if (powered) {
+        powered_ms += TICK_MS;
+    }
     if (!powered && dock_ms > POWER_AFTER_MS) {
         uint32_t primask = irq_save();
 
         if (pd_dock_may_power()) {
             powered = true;
+            powered_ms = 0;
             overcurrent_arm();          /* PA9 is low with the reference on: arming first loses no edge */
             R32_PB_OUT |= PIN_DOCK_POWER;
         }
         irq_restore(primask);
         if (powered) {
-            log_printf("dock: power on\n");
+            log_printf("dock: power on at %lumV\n", pd_contract_mv());
         }
     }
+    pd_dock_low(!powered || powered_ms < HV_AFTER_MS);
 }
 
 void dock_station_force(uint8_t mode)

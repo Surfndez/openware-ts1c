@@ -80,8 +80,9 @@
  *     heater's current k (pb1_curve) keeps k x V / R within H (k 1: PB1 stays 0; H below HEATER_K_MIN_PERMILLE of V / R:
  *     no pulse), k x V / R plus IBUS_LIM must be within the budget, and the node not above the word's voltage + 10 %;
  *     PWM7 runs only during the pulse, its end (TMR1_IRQHandler) and every stop put PB1 back to 0, as the stock's
- *     heat_Stop 0x5F88. From a dock at 7 V or more without such a word no pulse at all (node_pulse_ok()). On the
- *     supercapacitor (reverse mode) PB1 stays 0.
+ *     heat_Stop 0x5F88. From a dock at 7 V or more without such a word no pulse at all (node_pulse_ok()), nor in the
+ *     first 5 s of a charge from a PD station's 5 V dock, which may go to 12 V under a pulse (charge_dock_may_rise()). On
+ *     the supercapacitor (reverse mode) PB1 stays 0.
  *   - a USB-C source that can give 9-12 V (pd_source_power_hv()): the iron "on the wire". There is no reverse mode
  *     under its contract (charge.c), so usb is the only source, as in the dock (reg_tick(), reason "USB-C above 5 V"), and once the charge
  *     runs from USB-C under a 9 or 12 V contract with 1 A or more after the 200 mA (charge_usb_hv()) reg heats from the node at the user's
@@ -261,6 +262,7 @@ static const char *cap_why = "";    /* why the rest was cleared since reg_to_usb
 static volatile bool tmr1_done;     /* TMR1_IRQHandler: the pulse has ended */
 static volatile bool pulse_gated;   /* the running pulse holds the converter stopped (charge_heat_pulse()) */
 static bool dock_refused_logged;    /* node_pulse_ok() refused a pulse in this reg run */
+static bool rise_refused_logged;    /* ... for charge_dock_may_rise() */
 static int32_t pb1_logged;          /* the PWM7 data node_pulse_ok() last logged in this reg run, -1 none */
 static uint32_t pulse_k = 1000u;    /* the heater's share of V / R in the last pulse, 1/1000 (PB1) */
 
@@ -837,6 +839,13 @@ static bool node_pulse_ok(uint32_t *pb1)
         data = pb1_data(budget > ibus ? budget - ibus : 0u, heater, &k, &heat_ma);
         share_pending = !charge_dock_share_ready();
         ok = !share_pending && heat_ma + ibus <= budget && reg.sc[0] <= (int32_t)(charge_dock_word_mv() * 11u / 10u);
+    } else if (charge_dock_may_rise()) {
+        /* a PD station's 5 V dock may go to 12 V under this pulse */
+        if (!rise_refused_logged) {
+            rise_refused_logged = true;
+            log_printf("heat: no pulse from the dock for 5 s: its station may raise it above 5 V\n");
+        }
+        return false;
     } else if (charge_dock_unbudgeted() || reg.sc[0] >= TS1C_DOCK_HV_MV) {
         int32_t mv = reg.sc[0] > sense_values()->dock_mv ? reg.sc[0] : sense_values()->dock_mv;
 
@@ -1097,6 +1106,7 @@ static void reg_begin(uint32_t s_now)
     }
     heated = true;
     dock_refused_logged = false;
+    rise_refused_logged = false;
     pb1_logged = -1;
     on_ticks = 0;
     reg.dock_prev = charge_docked();

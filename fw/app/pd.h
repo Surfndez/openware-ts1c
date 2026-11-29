@@ -77,10 +77,20 @@ void pd_status_get(struct pd_status *out);
 #if defined(BOARD_STATION)
 
 /*
- * The dock's power may be switched on now: PD is in Ready or there is none (no source, no Rp, the chip silent), and no
- * voltage change is running. Read it together with the write PB9 = 1, interrupts off (irq_save()).
+ * The dock's power may be switched on now: PD is in Ready with a 5 V contract or there is none (no source, no Rp, the
+ * chip silent), and no voltage change is running. Read it together with the write PB9 = 1, interrupts off (irq_save()).
  */
 bool pd_dock_may_power(void);
+
+/*
+ * From the main loop (dock_station.c): true asks for 5 V only, while the iron is in the dock and its power has not been on
+ * long enough; false lets the interrupt choose again in Ready, with the power left on. Not a block: pd_status_get()
+ * leaves it out of hv_block.
+ */
+void pd_dock_low(bool on);
+
+/* The dock's voltage is above 5 V or on its way there (a Request above 5 V up to its PS_RDY): an over-current now is one above 5 V. */
+bool pd_dock_hv(void);
 
 /*
  * The source's caps hold a fixed PDO the rule would take above 5 V (at most PD_HV_MAX_MV, 3 A or more): what it can
