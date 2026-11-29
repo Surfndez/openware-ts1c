@@ -15,9 +15,10 @@
  *   - on / eoc: VINREG is moved to follow VBAT (vinreg_set()), at 40x, or at 100x from a dock whose contacts read
  *     VINREG_100X_MV or more (a 12 V contract; the datasheet: 40x only below 12 V; the ratio is set with PSTOP = 1, so
  *     the contacts crossing it restart the charge in the same tick); STATUS bit 1 (EOC) is followed and
- *     logged; the SC8815 ends the charge at EOC and starts it again below 95 % of 4.1 V by itself
- *     (DIS_TERM = 0); EOC needs both VBAT above 98 % of 4.1 V and the charging current below 1/10 of
- *     its limit. A change of input stops it and starts it again from the other input in the same tick: a source
+ *     logged; the SC8815 ends the charge at EOC and starts it again below 95 % of VCELL by itself
+ *     (DIS_TERM = 0); EOC needs both VBAT above 98 % of VCELL and the charging current below 1/10 of
+ *     its limit. VCELL is 4.2 V until the cell itself (cell_mv()) reads 4.1 V, then the charge starts again at 4.1 V
+ *     (not while PD negotiates: that start would take USB-C mid-way). A change of input stops it and starts it again from the other input in the same tick: a source
  *     appearing on CC while charging from the dock, or BC_LVL 0 (the source gone) while charging from USB-C with the
  *     dock present. BC_LVL 0 out of the dock, another BC_LVL or another PD contract, voltage or current (off, then started again with
  *     its limit), the dock gone
@@ -104,8 +105,21 @@ struct reg_value {
     uint8_t reg, value;
 };
 
+/*
+ * The supercapacitor's own voltage: VBAT less IBAT x CELL_MOHM. At 4.1 V on the terminals the charge current
+ * would fall off while the cell is still ~0.1 V lower (the drop on its resistance and wiring), so the charge runs
+ * with VCELL 4.2 V until the cell itself reads CELL_FULL_MV, then starts again at 4.1 V (the owner's choice:
+ * docs/SPEC.md). CELL_MOHM is the lowest the bench showed (docs/iron.md 1.5): a higher real resistance makes the
+ * switch come early, not late; at worst the SC8815 holds the terminals at 4.2 V, the cell's pulse rating.
+ */
+#define VBAT_SET_4V1    0x00u       /* no IR compensation (20 mOhm did nothing: probably scaled to a 10 mOhm shunt, this one
+                                       is 2), internal, 1S, VCELL 4.1 V */
+#define VBAT_SET_4V2    0x01u       /* ... VCELL 4.2 V */
+#define CELL_MOHM       25
+#define CELL_FULL_MV    4100
+
 static const struct reg_value setup_table[] = {
-    { SC_VBAT_SET, 0x00 },  /* no IR compensation, internal, 1S, VCELL 4.1 V */
+    { SC_VBAT_SET, VBAT_SET_4V1 },  /* VBAT_SET_4V2 while cell_high (start()) */
     { SC_CTRL3, 0x23 },     /* AD_START, EOC at 1/10 of the limit, PFM (discharging only) */
     { SC_RATIO, 0x2A },     /* reserved bit 5 kept, IBAT 6x, IBUS 3x, VBAT_MON 5x, VBUS 12.5x */
     /*
@@ -129,7 +143,7 @@ static const struct reg_value setup_table[] = {
  * 10 A out of the supercapacitor. The block 0x00..0x0C is written in this order and read back.
  */
 static const struct reg_value otg_table[] = {
-    { SC_VBAT_SET, 0x00 },      /* as for charging (sc_Init) */
+    { SC_VBAT_SET, VBAT_SET_4V1 },  /* as for charging at 4.1 V (sc_Init) */
     { SC_CTRL3, 0x23 },         /* as for charging: AD_START, EOC at 1/10, PFM */
     { SC_RATIO, 0x2A },         /* IBAT 6x, IBUS 3x, VBAT_MON 5x, VBUS 12.5x: sc_SetVbusRef_Int sets RATIO bit 0 only for V <= 10.24 V */
     { SC_CTRL1, 0x45 },         /* as for charging */
@@ -158,7 +172,8 @@ static const struct reg_value otg_table[] = {
 
 #define DOCK_HV_BUDGET_MIN_MA   1000u   /* an HV dock's budget below this is none */
 #define DOCK_HV_MATCH_PERCENT   15      /* the contacts this close to the word's voltage: not a race with a voltage change */
-#define CAP_FULL_MV             4100u   /* VCELL: IBAT_LIM at this takes the most from the input ... */
+#define CAP_FULL_MV             4100u   /* the cell full: IBAT_LIM at this takes the most from the input (the 4.2 V part ends
+                                           with up to ~4.18 V on the terminals, ~2 % more, left out) ... */
 #define CONVERTER_PERCENT       90u     /* ... through the converter at this efficiency; more IBUS is no faster */
 
 enum state { OFF, ON, HOT, FAIL, OTG };
@@ -167,6 +182,7 @@ enum input { IN_USB, IN_DOCK };
 
 static enum state state;
 static enum input input;            /* the one the charge runs from, while on */
+static bool cell_high;              /* the charge runs at VCELL 4.2 V: the cell below CELL_FULL_MV at its start */
 static bool eoc;
 static enum otg_request otg_req;
 static enum state otg_prev;         /* the state otg_stop() goes back to: off, hot or fail */
@@ -407,6 +423,11 @@ static void log_regs(void)
                regs[11], regs[12]);
 }
 
+static int32_t cell_mv(const struct sense *s)
+{
+    return s->sc_vbat_mv - s->sc_ibat_ma * CELL_MOHM / 1000;
+}
+
 static void start(const struct sense *s, const struct pd_status *pd, uint32_t s_now)
 {
     struct reg_value table[SETUP_STEPS];
@@ -416,11 +437,13 @@ static void start(const struct sense *s, const struct pd_status *pd, uint32_t s_
     uint8_t ibus = from == IN_DOCK ? dock_set : ibus_set(usb_limit_ma(s, pd));
     uint32_t ratio = vinreg_ratio_of(from, s);
     uint8_t vin = vinreg_set(s->sc_vbat_mv, ratio);
+    bool high = cell_mv(s) < CELL_FULL_MV;
 
     for (unsigned i = 0; i < SETUP_STEPS; i++) {
         table[i].reg = setup_table[i].reg;
         table[i].value = setup_table[i].reg == SC_IBUS_LIM ? ibus
                        : setup_table[i].reg == SC_VINREG ? vin
+                       : setup_table[i].reg == SC_VBAT_SET && high ? VBAT_SET_4V2
                        : setup_table[i].reg == SC_CTRL0 && ratio == 100u ? CTRL0_100X : setup_table[i].value;
     }
     if (!setup(table, SETUP_STEPS)) {
@@ -431,6 +454,7 @@ static void start(const struct sense *s, const struct pd_status *pd, uint32_t s_
     ibus_lim = ibus;
     vinreg = vin;
     vinreg_ratio = ratio;
+    cell_high = high;
     input = from;
     usb_pd_mv = pd->contract_mv;
     share_set = from == IN_DOCK && share;
@@ -451,9 +475,9 @@ static void start(const struct sense *s, const struct pd_status *pd, uint32_t s_
         log_printf("charge: start at %lus from USB-C, BC_LVL %u, PD contract %lumV %lumA:", s_now, s->bc_lvl,
                    pd->contract_mv, pd->contract_ma);
     }
-    log_printf(" IBUS_LIM %u (%lumA) IBAT_LIM %u (%lumA) VINREG %lumV at %lux VBAT 4.1V;", ibus_lim,
+    log_printf(" IBUS_LIM %u (%lumA) IBAT_LIM %u (%lumA) VINREG %lumV at %lux VBAT %s;", ibus_lim,
                ibus_lim_ma(ibus_lim), regs[SC_IBAT_LIM], ibat_lim_ma(regs[SC_IBAT_LIM]), (vinreg + 1u) * vinreg_ratio,
-               vinreg_ratio);
+               vinreg_ratio, high ? "4.2V until the cell reads 4.1V" : "4.1V");
     log_regs();
     log_printf(" STATUS 0x%02x before the setup, 0x%02x after;", status_before, status_after);
     log_values(s);
@@ -647,6 +671,10 @@ void charge_tick(uint32_t ticks)
                 } else {
                     stop(OFF, "SC8815 NACK writing VINREG", s_now, s);
                 }
+            }
+            if (state == ON && cell_high && !usb_pd_wait && cell_mv(s) >= CELL_FULL_MV) {
+                stop(OFF, "the cell reads 4.1 V, start again at VCELL 4.1 V", s_now, s);
+                start(s, &pd, s_now);
             }
             if (state == ON && input == IN_DOCK) {
                 dock_ibus_follow(s, s_now);
