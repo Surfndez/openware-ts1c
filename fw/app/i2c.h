@@ -1,11 +1,14 @@
 /*
- * Software I2C master of the iron (the CH579 has no I2C master), open drain by direction: a line is
+ * Software I2C master of the iron and the station (the CH579 has no I2C master), open drain by direction: a line is
  * pulled low by making it an output with its latch at 0 and released by making it an input, with the
  * internal pull-up on as the stock firmware has it on SDA. About 50 kHz, within standard mode; a slave
  * may stretch the clock for a short while.
- *   - the sensor bus: SCL PB9, SDA PA7 (FUSB302 0x22, accelerometer 0x19);
- *   - the charger bus: SCL PB16, SDA PB17 (SC8815 0x74).
- * Call from the main loop only: the bus pins share their port registers with other pins.
+ *   - the iron's sensor bus: SCL PB9, SDA PA7 (FUSB302 0x22, accelerometer 0x19);
+ *   - the iron's charger bus: SCL PB16, SDA PB17 (SC8815 0x74);
+ *   - the station's PD bus: SCL PB1, SDA PB2 (ET7301B, FUSB302B-compatible, 0x22).
+ * One bus, one context: the station's bus from pd_init(), then only from the PD interrupt (pd.c), the iron's two only from
+ * the main loop. A bus changes the DIR register of its pins' port by read-modify-write and always leaves its lines
+ * released, so another context that writes the same DIR register must not run while it is in use.
  */
 
 #ifndef I2C_H
@@ -34,8 +37,12 @@ struct i2c_bus {
     uint32_t sda;
 };
 
+#if defined(BOARD_IRON)
 extern const struct i2c_bus i2c_sensors;    /* FUSB302, accelerometer */
 extern const struct i2c_bus i2c_charger;    /* SC8815 */
+#else
+extern const struct i2c_bus i2c_pd;         /* ET7301B */
+#endif
 
 /* Release both lines and clock out a slave left holding SDA low by a reset in the middle of a read. */
 void i2c_init(const struct i2c_bus *bus);
@@ -45,5 +52,8 @@ bool i2c_read(const struct i2c_bus *bus, uint8_t addr7, uint8_t reg, uint8_t *bu
 
 /* Write one register; false on a NACK or a stuck SCL. */
 bool i2c_write(const struct i2c_bus *bus, uint8_t addr7, uint8_t reg, uint8_t value);
+
+/* Write len bytes from register reg on in one transaction (into a FIFO register: all of them to it); false as above. */
+bool i2c_write_buf(const struct i2c_bus *bus, uint8_t addr7, uint8_t reg, const uint8_t *buf, unsigned len);
 
 #endif

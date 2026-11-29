@@ -6,8 +6,9 @@
  *     in IronOS units), Build, DeviceID, and the TS1C's own read-only Telemetry (TS1C_TEL_COUNT words, long
  *     reads by offset: every voltage, current, temperature, the charge and heat state; see ironos.h);
  *     the TS1C's own Settings characteristic (TS1C_SET_COUNT u16, whole writes only; see ironos.h); and its Dock
- *     characteristic (u16, 0 or 1: the station's dock sensor, written by the station at every link and at every change,
- *     handed to charge.c, forgotten at the disconnect; read: charge_docked());
+ *     characteristic (TS1C_DOCKW_COUNT u16, whole writes only: the station's dock sensor 0 or 1, its PD contract's mV and
+ *     the dock's budget in mA, written by the station at every link and at every change, handed to charge.c, forgotten
+ *     at the disconnect; read: charge_docked() and the word's mV and budget);
  *   - Settings: SetTemperature (written: a setpoint for heat.c, 0 stops the heat, 1..400 deg C holds the tip
  *     there, anything else is refused, and a lost link stops the heat whose last command came from here;
  *     read: the reg setpoint heat.c holds now, 0 unless reg is on or pending), SleepTemp (10..400 deg C),
@@ -95,7 +96,7 @@ static uint8_t sleep_temp[2];               /* u16 LE, filled from heat_setting(
 static uint8_t sleep_time[2];
 static uint8_t shutdown_time[2];
 static uint8_t settings[TS1C_SET_SIZE];     /* enum ts1c_set, u16 LE each, filled on every read */
-static uint8_t dock[2];                     /* u16 LE, filled from charge_docked() on every read */
+static uint8_t dock[TS1C_DOCKW_SIZE];       /* enum ts1c_dockw, u16 LE each, filled from charge.c on every read */
 static uint8_t save[2];                     /* reads as 0 */
 
 static gattAttribute_t bulk_attrs[] = {
@@ -302,7 +303,9 @@ static uint8_t read_attr(uint16_t conn_handle, gattAttribute_t *attr, uint8_t *v
         }
         size = sizeof(settings);
     } else if (src == dock) {
-        put_u16(dock, charge_docked() ? 1u : 0u);
+        put_u16(&dock[TS1C_DOCKW_IN * 2u], charge_docked() ? 1u : 0u);
+        put_u16(&dock[TS1C_DOCKW_MV * 2u], charge_dock_word_mv());
+        put_u16(&dock[TS1C_DOCKW_BUDGET_MA * 2u], charge_dock_word_budget_ma());
         size = sizeof(dock);
     } else if (src == save) {
         size = sizeof(save);
@@ -319,7 +322,7 @@ static uint8_t read_attr(uint16_t conn_handle, gattAttribute_t *attr, uint8_t *v
     return SUCCESS;
 }
 
-/* Write request and write command alike: a u16 LE, or for the settings characteristic TS1C_SET_SIZE bytes, whole. */
+/* Write request and write command alike: a u16 LE, or TS1C_SET_SIZE bytes for the settings, TS1C_DOCKW_SIZE for the dock, whole. */
 static uint8_t write_attr(uint16_t conn_handle, gattAttribute_t *attr, uint8_t *value, uint16_t len,
                           uint16_t offset, uint8_t method)
 {
@@ -335,7 +338,7 @@ static uint8_t write_attr(uint16_t conn_handle, gattAttribute_t *attr, uint8_t *
     if (offset != 0) {
         return ATT_ERR_ATTR_NOT_LONG;
     }
-    if (len != (dst == settings ? TS1C_SET_SIZE : 2u)) {
+    if (len != (dst == settings ? TS1C_SET_SIZE : dst == dock ? TS1C_DOCKW_SIZE : 2u)) {
         return ATT_ERR_INVALID_VALUE_SIZE;
     }
     v = get_u16(value);
@@ -386,12 +389,15 @@ static uint8_t write_attr(uint16_t conn_handle, gattAttribute_t *attr, uint8_t *
                    (unsigned)get_u16(&value[TS1C_SET_OFF_S * 2u]),
                    response == TS1C_RESPONSE_FAST ? "fast" : "precise");
     } else if (dst == dock) {
+        uint16_t mv = get_u16(&value[TS1C_DOCKW_MV * 2u]);
+        uint16_t budget = get_u16(&value[TS1C_DOCKW_BUDGET_MA * 2u]);
+
         if (v > 1u) {
             log_printf("ble: dock %u refused\n", (unsigned)v);
             return ATT_ERR_INVALID_VALUE;
         }
-        charge_dock_word_set(v != 0);
-        log_printf("ble: dock %u\n", (unsigned)v);
+        charge_dock_word_set(v != 0, mv, budget);
+        log_printf("ble: dock %u %umV %umA\n", (unsigned)v, (unsigned)mv, (unsigned)budget);
     } else {
         log_printf("ble: save %u, nothing to store\n", (unsigned)v);
     }

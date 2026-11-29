@@ -12,6 +12,12 @@
  *
  * The sensor can be forced (dock_station_force(), REQ_INPUT INPUT_DOCK): in or out of the dock whatever the pins read,
  * a lift emulator; everything here and dock_station_iron_in() follow the forced value as they follow the sensor.
+ *
+ * USB PD (pd.c): the power comes on only while pd_dock_may_power(), checked with PB9 set in one go, interrupts off, so
+ * that the PD interrupt cannot change the voltage between the two. For a voltage change the PD interrupt cuts PB9
+ * itself (dock_station_pd_cut()) and the next tick takes the power and the over-current interrupt as off; the power
+ * comes back as soon as PD allows, the 2.5 s being over. An over-current at a contract above 5 V asks PD for 5 V until
+ * the iron leaves (pd_hv_block()).
  */
 
 #if defined(BOARD_STATION)
@@ -24,6 +30,7 @@
 #include "../common/ts1c.h"
 #include "adc.h"
 #include "dock_station.h"
+#include "pd.h"
 
 #define PIN_DOCK_SENSE      (1u << 2)   /* PA2: input with a pull-up, 0 = the iron is in the dock */
 #define PIN_DOCK_ANALOG     (1u << 4)   /* PA4 = AIN0: floating input */
@@ -43,12 +50,14 @@
 #define AIN_DOCK            0u          /* AIN0 = PA4 */
 #define AIN_WINDOW_MIN_MV   1500        /* no iron on AIN0 between these */
 #define AIN_WINDOW_MAX_MV   2200
+#define PD_LOW_MV           5000        /* an over-current above this contract voltage bars the higher ones */
 
 static uint8_t forced = INPUT_DOCK_AUTO;    /* INPUT_DOCK_OUT, _IN or _AUTO */
 static bool in_dock;
 static bool powered;
 static uint32_t dock_ms;                /* time in the dock */
 static volatile bool overcurrent;       /* GPIO_IRQHandler: PB9 was cut */
+static volatile bool pd_cut;            /* dock_station_pd_cut(): PB9 was cut for a voltage change */
 
 static bool iron_in_dock(void)
 {
@@ -100,6 +109,17 @@ void GPIO_IRQHandler(void)
     R16_PA_INT_IF = PIN_OVERCURRENT;
 }
 
+bool dock_station_pd_cut(void)
+{
+    bool on = (R32_PB_OUT & PIN_DOCK_POWER) != 0;
+
+    R32_PB_CLR = PIN_DOCK_POWER;        /* one write: no read-modify-write to race with */
+    if (on) {
+        pd_cut = true;
+    }
+    return on;
+}
+
 void dock_station_init(void)
 {
     R32_PA_DIR &= ~(PIN_DOCK_SENSE | PIN_DOCK_ANALOG | PIN_OVERCURRENT);
@@ -117,11 +137,13 @@ void dock_station_tick(void)
             overcurrent_disarm();
             R32_PB_CLR = PIN_DOCK_POWER;
             reference_off();
+            pd_hv_block(false);
             log_printf("dock: iron out\n");
         }
         in_dock = false;
         powered = false;
         overcurrent = false;
+        pd_cut = false;
         dock_ms = 0;
         return;
     }
@@ -137,13 +159,28 @@ void dock_station_tick(void)
         powered = false;
         dock_ms = RETRY_FROM_MS;
         log_printf("dock: overcurrent, off\n");
+        if (pd_contract_mv() > PD_LOW_MV) {
+            pd_hv_block(true);
+        }
+    }
+    if (pd_cut) {
+        pd_cut = false;
+        overcurrent_disarm();
+        powered = false;
     }
     dock_ms += TICK_MS;
     if (!powered && dock_ms > POWER_AFTER_MS) {
-        powered = true;
-        overcurrent_arm();              /* PA9 is low with the reference on: arming first loses no edge */
-        R32_PB_OUT |= PIN_DOCK_POWER;
-        log_printf("dock: power on\n");
+        uint32_t primask = irq_save();
+
+        if (pd_dock_may_power()) {
+            powered = true;
+            overcurrent_arm();          /* PA9 is low with the reference on: arming first loses no edge */
+            R32_PB_OUT |= PIN_DOCK_POWER;
+        }
+        irq_restore(primask);
+        if (powered) {
+            log_printf("dock: power on\n");
+        }
     }
 }
 

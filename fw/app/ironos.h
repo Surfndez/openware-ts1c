@@ -25,7 +25,7 @@
 #define IRONOS_BULK_DEVICE_ID       0x9eae1004u     /* read: u64 LE, the MAC in IronOS */
 #define IRONOS_BULK_TELEMETRY       0x9eae1100u     /* read: TS1C_TEL_COUNT x 4 bytes LE, TS1C only (enum ts1c_tel) */
 #define IRONOS_BULK_SETTINGS        0x9eae1101u     /* read, write: TS1C_SET_COUNT x u16 LE, TS1C only (enum ts1c_set) */
-/* read, write: u16 LE, TS1C only: 1 while the station's dock sensor sees the iron in the dock, 0 while not */
+/* read, write: TS1C_DOCKW_COUNT x u16 LE, TS1C only (enum ts1c_dockw): the station's dock sensor and its PD contract */
 #define IRONOS_BULK_DOCK            0x9eae1102u
 #define IRONOS_SETTINGS_SERVICE     0xf6d80000u
 /* Settings are f6d7NNNN with NNNN the IronOS setting index; each is read, write, write without response: u16 LE. */
@@ -123,6 +123,23 @@ enum ts1c_set {
 /* Values of TS1C_SET_RESPONSE. */
 #define TS1C_RESPONSE_FAST          0   /* heats up faster, overshoots */
 #define TS1C_RESPONSE_PRECISE       1   /* does not overshoot, heats up slower */
+
+/*
+ * Words of the dock characteristic IRONOS_BULK_DOCK: not IronOS, the TS1C firmware's own, u16 LE each, written whole by
+ * the station at every link, at every change of its dock sensor and of its USB PD contract (pd.c); the iron forgets them
+ * at the link's end.
+ */
+enum ts1c_dockw {
+    TS1C_DOCKW_IN,                  /* 1 while the station's dock sensor sees the iron in the dock, 0 while not */
+    TS1C_DOCKW_MV,                  /* the station's PD contract, mV; 0 without PD or while not known */
+    TS1C_DOCKW_BUDGET_MA,           /* what the dock may take, mA: the contract's current less 200; 0 without PD */
+    TS1C_DOCKW_COUNT
+};
+
+#define TS1C_DOCKW_SIZE             (TS1C_DOCKW_COUNT * 2u)
+
+/* A station contract from this voltage up (9 or 12 V) is an HV dock: the iron's budget rules (charge.c) and the screens' dock power. */
+#define TS1C_DOCK_HV_MV             7000
 
 /* Values of TS1C_TEL_CHARGE_STATE. */
 #define TS1C_TEL_CHARGE_OFF         0

@@ -1,6 +1,7 @@
 /*
  * Steps 1 to 4 of heating, see heat.h. PA3, PA6 and PB1 are held at 0; only a pulse request in otg and the
- * reg mode drive PA3, from TMR0.
+ * reg mode drive PA3, from TMR0, and only reg's pulses from the node of an HV dock with a budget drive PB1, the heater's
+ * current limiter, from PWM7 (node_pulse_ok()).
  *   - off: the reverse mode stopped (PSTOP = 1 through charge_otg(false), if it runs) and PB0 = 0,
  *     written by the USB handler or the Bluetooth callback itself; charging goes on as usual.
  *   - rtip: once a second the current source PB0 is switched on (tick 7), PA15 measured with it on
@@ -65,10 +66,18 @@
  *   - the button (PA0, button_poll()): held out of the dock, the setpoint is TS1C_SET_BOOST_C; out of the dock three
  *     short presses in a row turn the heat off; a held button is work. With the heat off it does nothing.
  *   - the setpoint in force, reg_sp(): the user's, or the boost one while the button is held out of the dock; docked at most the preheat setting; asleep at most the sleep
- *     setting; on USB at most REG_IDLE_DC. The settings (enum ts1c_set) live in RAM, factory values after a reset;
+ *     setting; on USB at most REG_IDLE_DC, but not in an HV dock with a budget (charge_dock_hv()). The settings (enum ts1c_set) live in RAM, factory values after a reset;
  *     the station writes them over Bluetooth (ble_iron.c).
+ *   - an HV dock with a budget (9 or 12 V): while reg is on usb there (to-usb included) charge.c leaves the heater's PB1
+ *     floor out of IBUS_LIM (charge_dock_share()); before every pulse from the node that IBUS_LIM must be read back, the
+ *     heater gets the rest of the budget, H = budget - IBUS_LIM: PB1's PWM7 duty is the least whose measured share of the
+ *     heater's current k (pb1_curve) keeps k x V / R within H (k 1: PB1 stays 0; H below HEATER_K_MIN_PERMILLE of V / R:
+ *     no pulse), k x V / R plus IBUS_LIM must be within the budget, and the node not above the word's voltage + 10 %;
+ *     PWM7 runs only during the pulse, its end (TMR1_IRQHandler) and every stop put PB1 back to 0, as the stock's
+ *     heat_Stop 0x5F88. From a dock at 7 V or more without such a word no pulse at all (node_pulse_ok()). On the
+ *     supercapacitor (reverse mode) PB1 stays 0.
  *   - telemetry (heat_telemetry()): the mode, source, setpoint, last pulse, duty of the last full second and
- *     estimated power (duty x V^2 / HEATER_MOHM, V of the SC8815 node) for the Bluetooth characteristic, and the
+ *     estimated power (duty x V^2 / HEATER_MOHM x the last pulse's k, V of the SC8815 node) for the Bluetooth characteristic, and the
  *     last tip resistance rtip measured.
  *   - Bluetooth (step 4, heat_ble_setpoint()): SetTemperature 1..400 deg C is a setpoint for reg, as above;
  *     0 is off; a value above 400 is refused. The heat stops when the link is lost (heat_ble_link_lost()) if its
@@ -93,7 +102,7 @@
 #include "../common/ts1c.h"
 
 #define PIN_ISRC        (1u << 0)   /* PB0: the tip resistance current source */
-#define PIN_HEAT_B      (1u << 1)   /* PB1: heater output, held at 0 */
+#define PIN_HEAT_B      (1u << 1)   /* PB1: the heater's current limiter (PWM7), 0 = the whole current */
 #define PIN_HEAT_A      ((1u << 3) | (1u << 6))     /* PA3, PA6: heater outputs, held at 0 */
 #define PIN_BUTTON      (1u << 0)   /* PA0: the handle's BOOST button, pressed = 0 */
 
@@ -101,11 +110,13 @@
 #define AFTER_MS        50u         /* the stock measures ~45 ms after a pulse */
 #define AFTER_N         10u         /* tip readings, one per tick, after that */
 #define OTG_VBUS_MIN_MV 10800       /* 90 % of 12 V: the node must hold at least this for a pulse and in reg */
-#define HEATER_MOHM     4190u       /* the hot heater, measured on the bench (docs/iron.md 1.7) */
 #define STR_(x)         #x
 #define STR(x)          STR_(x)
 #define TMR0_PERIOD     320u        /* 100 kHz at 32 MHz */
 #define TMR0_DUTY       160u        /* 50 % */
+#define PWM7_CLOCK_DIV  12u         /* Fsys / 12, 128 clocks a cycle: 20.83 kHz, as the stock (docs/iron.md 7) */
+#define PWM7_7BIT       0x04u       /* RB_PWM_CYC_MOD 01: 7 bit data; RB_PWM_CYCLE_SEL 0: 128 clocks a cycle */
+#define PWM7_FULL       128u        /* data of the whole cycle: PB1 driven 1 as a GPIO instead */
 
 #define REG_VBAT_MIN_MV     2600        /* the supercapacitor below this: stop */
 #define REG_MAX_DC          (HEAT_REG_MAX_C * 10)   /* 0.1 deg C units: the stock's ceiling; no pulse from here */
@@ -246,6 +257,22 @@ static const char *work_why = "";   /* what the last work was, the reason of a s
 static bool asleep;                 /* reg holds the sleep setpoint */
 
 static volatile bool tmr1_done;     /* TMR1_IRQHandler: the pulse has ended */
+static bool dock_refused_logged;    /* node_pulse_ok() refused a pulse in this reg run */
+static int32_t pb1_logged;          /* the PWM7 data node_pulse_ok() last logged in this reg run, -1 none */
+static uint32_t pulse_k = 1000u;    /* the heater's share of V / R in the last pulse, 1/1000 (PB1) */
+
+/*
+ * PB1's PWM7 data (of PWM7_FULL) and the heater's average current in a pulse at it, 1/1000 of V / R with PB1 = 0: the
+ * bench, 12 V node from the supercapacitor, 100 ms pulses, SC8815 ADC (2302, 2280, 1872, 1372, 851, 653 mA); the tip
+ * heats in the same proportion. Falling with the data.
+ */
+static const struct {
+    uint8_t data;
+    uint16_t k;
+} pb1_curve[] = {
+    { 0, 1000 }, { 17, 990 }, { 40, 810 }, { 70, 600 }, { 110, 370 }, { PWM7_FULL, HEATER_K_MIN_PERMILLE },
+};
+#define PB1_POINTS      (sizeof(pb1_curve) / sizeof(pb1_curve[0]))
 
 /* The power source reg is on or switching to. */
 static bool reg_usb_side(void)
@@ -265,7 +292,8 @@ static int32_t reg_sp(void)
     if (asleep && setting[TS1C_SET_SLEEP_C] * 10 < sp) {
         sp = setting[TS1C_SET_SLEEP_C] * 10;
     }
-    return reg_usb_side() && sp > REG_IDLE_DC ? REG_IDLE_DC : sp;
+    /* an HV dock with a budget holds the preheat setpoint, not only what 5 V gives */
+    return reg_usb_side() && !charge_dock_hv() && sp > REG_IDLE_DC ? REG_IDLE_DC : sp;
 }
 
 /* The last work moment: work, or the user's activity on the iron; wakes reg if it sleeps, and is the only wake. */
@@ -294,11 +322,19 @@ static void reg_to_usb(const char *why)
                reg_sp() / 10, why);
 }
 
+/* PB1 back to 0 after the heater: PWM7's output off, the pin at its GPIO level 0 (heat_Stop 0x5F88). */
+static void pb1_off(void)
+{
+    R8_PWM_OUT_EN &= ~RB_PWM7_OUT_EN;
+    R32_PB_CLR = PIN_HEAT_B;
+}
+
 /* A running pulse cut (a new setpoint or the input's stop can come in the middle of one): both timers cleared. */
 static void reg_pulse_cut(void)
 {
     R8_TMR0_CTRL_MOD = RB_TMR_ALL_CLEAR;
     R8_TMR1_CTRL_MOD = RB_TMR_ALL_CLEAR;
+    pb1_off();
     reg.pulsing = false;
 }
 
@@ -318,7 +354,8 @@ static void reg_to_cap(const char *why)
 
 /*
  * Push-pull 20 mA at 0: the stock's idle heater state (GPIOA_ModeCfg(PA3, 4), GPIOA_ModeCfg(PA6, 4),
- * GPIOB_ModeCfg(PB1, 4); heat_Stop 0x5F88 drives them 0) and PB0 as adcpins_Init 0x10702 sets it.
+ * GPIOB_ModeCfg(PB1, 4); heat_Stop 0x5F88 drives them 0) and PB0 as adcpins_Init 0x10702 sets it. PWM7 set up as the
+ * stock's (Fsys / 12, 128 clocks, active high), its output off.
  */
 static void pins_init(void)
 {
@@ -328,6 +365,10 @@ static void pins_init(void)
     R32_PB_CLR = PIN_HEAT_B | PIN_ISRC;
     R32_PB_DIR |= PIN_HEAT_B | PIN_ISRC;
     R32_PB_PD_DRV |= PIN_HEAT_B | PIN_ISRC;
+    R8_PWM_OUT_EN &= ~RB_PWM7_OUT_EN;
+    R8_PWM_CLOCK_DIV = PWM7_CLOCK_DIV;
+    R8_PWM_CONFIG = (R8_PWM_CONFIG & 0xF0u) | PWM7_7BIT;
+    R8_PWM_POLAR &= ~RB_PWM7_POLAR;
     pins_ready = true;
 }
 
@@ -346,6 +387,7 @@ void heat_init(void)
 static void pulse_abort(void)
 {
     R8_TMR0_CTRL_MOD = RB_TMR_ALL_CLEAR;
+    pb1_off();
     pulse_req = false;
     after_left = 0;
     after_late = false;
@@ -476,7 +518,7 @@ void heat_telemetry(struct heat_tel *t)
     t->pulse_us = on ? reg.out * 50u : 0u;
     t->duty_permille = on ? reg.duty_last_us / 1000u : 0u;
     /* The heater sits on the SC8815 node; V^2 / R in mW, divided before the duty so that nothing overflows 32 bits. */
-    t->power_dw = t->duty_permille * (vbus_mv * vbus_mv / HEATER_MOHM) / 100000u;
+    t->power_dw = t->duty_permille * (vbus_mv * vbus_mv / HEATER_MOHM) / 100000u * pulse_k / 1000u;
     t->tip_mohm = tip_mohm;
     t->sleep = on && asleep;
     t->heater_on = (R8_TMR0_CTRL_MOD & RB_TMR_OUT_EN) != 0;
@@ -620,21 +662,24 @@ static void after_tick(void)
 
 /*
  * The pulse's end: TMR1 counted REG_OUT_STEP_CLK x out clocks. Both timers are put back to the cleared state, which
- * drops PA3 to its GPIO level 0, whatever the main loop is doing.
+ * drops PA3 to its GPIO level 0, then PB1 to 0, whatever the main loop is doing.
  */
 void TMR1_IRQHandler(void)
 {
     R8_TMR0_CTRL_MOD = RB_TMR_ALL_CLEAR;
     R8_TMR1_CTRL_MOD = RB_TMR_ALL_CLEAR;
+    pb1_off();
     R8_TMR1_INT_FLAG = RB_TMR_IF_CYC_END;
     tmr1_done = true;
 }
 
 /*
- * A pulse of out x 50 us: TMR1 and TMR0 started with interrupts off, so that no interrupt between the two can
- * let TMR1 end the pulse before PA3 is driven and leave PA3 driven with no end armed.
+ * A pulse of out x 50 us: TMR1, PB1 and TMR0 started with interrupts off, so that no interrupt between them can
+ * let TMR1 end the pulse before PA3 is driven and leave PA3 or PB1 driven with no end armed. PB1 (pb1: PWM7 data, 0
+ * leaves it at 0, PWM7_FULL drives it 1) comes before PA3, so the heater never starts without its limit, as the stock
+ * (PWM7 0xD8FC, then heat_TMR0_On50 0x585C).
  */
-static void reg_pulse(uint32_t out)
+static void reg_pulse(uint32_t out, uint32_t pb1)
 {
     uint32_t primask = irq_save();
 
@@ -644,6 +689,12 @@ static void reg_pulse(uint32_t out)
     R8_TMR1_INT_FLAG = RB_TMR_IF_CYC_END;
     R8_TMR1_INTER_EN = RB_TMR_IE_CYC_END;
     R8_TMR1_CTRL_MOD = RB_TMR_COUNT_EN;
+    if (pb1 >= PWM7_FULL) {
+        R32_PB_OUT |= PIN_HEAT_B;
+    } else if (pb1 != 0) {
+        R8_PWM7_DATA = (uint8_t)pb1;
+        R8_PWM_OUT_EN |= RB_PWM7_OUT_EN;
+    }
     pwm_start();
     irq_restore(primask);
 }
@@ -702,11 +753,82 @@ static void reg_stop(const char *why, bool sc)
     heat_off();
 }
 
+/* pb1_curve at PWM7 data: k, 1/1000, interpolated and rounded up (the larger current). */
+static uint32_t pb1_k(uint32_t data)
+{
+    unsigned i = 1;
+    uint32_t d0, d1, k0, k1;
+
+    while (i < PB1_POINTS - 1u && data > pb1_curve[i].data) {
+        i++;
+    }
+    d0 = pb1_curve[i - 1u].data;
+    d1 = pb1_curve[i].data;
+    k0 = pb1_curve[i - 1u].k;
+    k1 = pb1_curve[i].k;
+    return k0 - (data - d0) * (k0 - k1) / (d1 - d0);
+}
+
+/*
+ * Before a pulse from the node (usb) while the charge runs from a dock at TS1C_DOCK_HV_MV or more, *pb1 the PWM7 data for
+ * it. In an HV dock with a budget (charge_dock_hv()): only with the heater's share left out of IBUS_LIM read back
+ * (charge_dock_share_ready()); the heater gets H = budget - IBUS_LIM, *pb1 is the least data whose k keeps
+ * k x V / R within H (k_max = H / (V / R): 1 or more PB1 stays 0, below HEATER_K_MIN_PERMILLE no pulse), the check is
+ * k x V / R + IBUS_LIM within the budget and the node at most 10 % above the word's voltage (else it feeds on something
+ * else). From such a dock without the word never, nor while the node itself reads TS1C_DOCK_HV_MV or more without the
+ * word (the contacts are read once a second: the dock may have gone up since). Else *pb1 0 and true. Refused: logged
+ * once a reg run, not while only the heater's share is still being set; the data taken: logged when it changes.
+ */
+static bool node_pulse_ok(uint32_t *pb1)
+{
+    uint32_t heater, ibus = charge_ibus_lim_ma(), budget = charge_dock_word_budget_ma();
+    uint32_t k_max, k = 1000u, data = 0, heat_ma;
+    bool ok, share_pending = false;
+
+    *pb1 = 0;
+    if (charge_dock_hv()) {
+        heater = charge_dock_heater_ma();
+        k_max = (budget > ibus ? budget - ibus : 0u) * 1000u / heater;
+        while (data < PWM7_FULL && pb1_k(data) > k_max) {
+            data++;
+        }
+        k = pb1_k(data);
+        heat_ma = (heater * k + 999u) / 1000u;
+        share_pending = !charge_dock_share_ready();
+        ok = !share_pending && k <= k_max && heat_ma + ibus <= budget
+             && reg.sc[0] <= (int32_t)(charge_dock_word_mv() * 11u / 10u);
+    } else if (charge_dock_unbudgeted() || reg.sc[0] >= TS1C_DOCK_HV_MV) {
+        int32_t mv = reg.sc[0] > sense_values()->dock_mv ? reg.sc[0] : sense_values()->dock_mv;
+
+        heater = heat_ma = (uint32_t)mv * 1000u / HEATER_MOHM;
+        ok = false;
+    } else {
+        pulse_k = 1000u;
+        return true;
+    }
+    if (!ok && !share_pending && !dock_refused_logged) {
+        dock_refused_logged = true;
+        log_printf("heat: no pulse from the dock: PB1 %lu/128 k %lu.%03lu: heater %lumA + IBUS %lumA, budget %umA,"
+                   " node %ldmV\n", data, k / 1000u, k % 1000u, heat_ma, ibus, (unsigned)budget, reg.sc[0]);
+    }
+    if (ok) {
+        *pb1 = data;
+        pulse_k = k;
+        if ((int32_t)data != pb1_logged) {
+            pb1_logged = (int32_t)data;
+            log_printf("heat: PB1 %lu/128 in the dock, k %lu.%03lu: heater %lumA of %lumA + IBUS %lumA, budget %umA\n",
+                       data, k / 1000u, k % 1000u, heat_ma, heater, ibus, (unsigned)budget);
+        }
+    }
+    return ok;
+}
+
 /* One cycle: measure, check, control, start the pulse. */
 static void reg_measure(void)
 {
     int32_t uv = sense_tc_uv();
     const struct reg_tune *tune;
+    uint32_t pb1 = 0;               /* PWM7 data of this pulse: 0, PB1 at 0, unless node_pulse_ok() sets it */
 
     sense_tip_set(uv);
     reg.pv_dc = sense_tip_dc(uv);
@@ -757,7 +879,15 @@ static void reg_measure(void)
         reg.next_ms = reg.ms + REG_IDLE_MS;
         return;
     }
-    reg_pulse(reg.out);
+    if (reg.src == HEAT_SRC_USB && !node_pulse_ok(&pb1)) {
+        reg.out = 0;
+        reg.next_ms = reg.ms + REG_IDLE_MS;
+        return;
+    }
+    if (reg.src != HEAT_SRC_USB) {
+        pulse_k = 1000u;
+    }
+    reg_pulse(reg.out, pb1);
     reg.pulsing = true;
     reg.next_ms = reg.ms + reg.out / 20u + REG_AFTER_MS;
 }
@@ -878,6 +1008,8 @@ static void reg_begin(uint32_t s_now)
                    tip, handle);
     }
     heated = true;
+    dock_refused_logged = false;
+    pb1_logged = -1;
     idle_work("reg start");
     reg.dock_prev = charge_docked();
     reg_resume(HEAT_SRC_CAP);
@@ -1006,6 +1138,8 @@ void heat_tick(uint32_t ticks)
         apply();
         applied = ticks;
     }
+    /* the heater's share of the dock's IBUS_LIM: while reg is on the node of a docked HV dock with a budget */
+    charge_dock_share(reg.on && reg_usb_side() && charge_docked() && charge_dock_hv());
     if (mode == MODE_RTIP) {
         rtip_tick(ticks % 10u);
         return;

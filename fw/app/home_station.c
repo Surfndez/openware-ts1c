@@ -3,7 +3,8 @@
  * of fonts.c. Everything is integer: temperatures in 0.1 deg C, voltages in mV, currents in mA, power in 0.1 W.
  *
  * What each input can give, the supercapacitor's power and the time left are derived from the telemetry: the input
- * limits are the iron's own (ironos.h), the supercapacitor is taken as 750 F between 2.6 V (empty, reg stops) and 4.1 V
+ * limits are the iron's own (ironos.h), the dock's with a station contract of 7 V or more its budget (pd.c), the
+ * supercapacitor is taken as 750 F between 2.6 V (empty, reg stops) and 4.1 V
  * (full), the converter as 90 % efficient. While the SC8815 does not answer (TS1C_TEL_SC_OK 0) its words (the node and
  * supercapacitor voltages and currents) are stale: the supercapacitor's voltage shows as "---", its level as empty, and
  * nothing is derived from them.
@@ -22,6 +23,7 @@
 #include "icons.h"
 #include "ironos.h"
 #include "oled.h"
+#include "pd.h"
 #include "settings_station.h"
 
 _Static_assert(SCREEN_COUNT == SET_SCREEN_COUNT, "the Screen item picks one of the home screens");
@@ -250,6 +252,7 @@ struct st {
     int vbat_mv, vbus_mv, ibat_ma, ibus_ma, vin_mv, dock_mv, vinreg_mv;
     int src, cs, bc_lvl;
     unsigned switches;
+    int pd_mv, pd_budget_ma;            /* the station's own USB PD contract and the dock's budget (pd.c), 0 without PD */
     int p_cap_avg_dw;                   /* the tip's power on the supercapacitor since the tip first got to the setpoint */
     enum phase ph;
 };
@@ -315,6 +318,8 @@ static void state(struct st *st, const struct station_link *link, bool heat_on, 
     st->cs = tel[TS1C_TEL_CHARGE_STATE];
     st->bc_lvl = tel[TS1C_TEL_BC_LVL];
     st->switches = (unsigned)tel[TS1C_TEL_SWITCHES];
+    st->pd_mv = (int)pd_contract_mv();
+    st->pd_budget_ma = (int)pd_budget_ma();
     /*
      * The average for LEFT: the newest readings with cap_warm, i.e. of the current run on the supercapacitor without the
      * heat-up that opened it, so the joints count and the waiting between them, not only the last seconds.
@@ -449,14 +454,14 @@ static void model(struct model *m, const struct st *st)
     act = m->sw_usb ? ACT_USB : m->sw_dock ? ACT_DOCK : ACT_NONE;
     m->usb = act == ACT_USB ? IN_ACTIVE : usb_present ? IN_PRESENT : IN_ABSENT;
     m->dock = act == ACT_DOCK ? IN_ACTIVE : dock_present ? IN_PRESENT : IN_ABSENT;
-    /* what each input can give: the iron's own limit for it times its voltage ... */
+    /* what each input can give: the iron's own limit for it times its voltage, a 9 or 12 V dock's budget for the dock ... */
     if (usb_present) {
         m->usb_w_ok = true;
         m->usb_w = dw_of(st->vin_mv, ts1c_source_ma((unsigned)st->bc_lvl));
     }
     if (dock_present) {
         m->dock_w_ok = true;
-        m->dock_w = dw_of(st->dock_mv, TS1C_DOCK_MA);
+        m->dock_w = dw_of(st->dock_mv, st->pd_mv >= TS1C_DOCK_HV_MV ? st->pd_budget_ma : TS1C_DOCK_MA);
     }
     m->p_tip = st->power_dw;
     m->sw_heat = st->duty > 0;          /* DUTY_PERMILLE, not the 1 Hz snapshot TS1C_SW_HEATER */

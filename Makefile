@@ -23,8 +23,13 @@ endif
 BTLOG ?=
 BLE_ROLE_OBJ := $(if $(filter 1,$(BTLOG)),ble_log.o,ble_iron.o ble_station.o)
 
-BUILD := build/$(BOARD)$(if $(filter 1,$(BTLOG)),-btlog)
+# PDTEST=1: the station's PD test build (pd.c), whose wanted voltage alternates every 5 s while the iron is out of the
+# dock; its own output directory too, for the same reason.
+PDTEST ?=
+
+BUILD := build/$(BOARD)$(if $(filter 1,$(BTLOG)),-btlog)$(if $(filter 1,$(PDTEST)),-pdtest)
 BTLOG_DEF := $(if $(filter 1,$(BTLOG)),-DBTLOG)
+PDTEST_DEF := $(if $(filter 1,$(PDTEST)),-DPDTEST)
 
 # Identifies one build of the application: the loader reports it back after a flash.
 IMAGE_ID := $(shell date +%s)
@@ -33,14 +38,14 @@ IMAGE_ID := $(shell date +%s)
 CFLAGS  := -mcpu=cortex-m0 -mthumb -Os -Wall -Wextra -ffreestanding -MMD -MP \
            -fno-unwind-tables -fno-asynchronous-unwind-tables \
            -ffunction-sections -fdata-sections \
-           -Ivendor/wch -D__PACKED= -DBOARD_$(if $(filter iron,$(BOARD)),IRON,STATION) $(BTLOG_DEF)
+           -Ivendor/wch -D__PACKED= -DBOARD_$(if $(filter iron,$(BOARD)),IRON,STATION) $(BTLOG_DEF) $(PDTEST_DEF)
 
 LOADER_OBJ := $(addprefix $(BUILD)/loader/,main.o flash.o board.o usb.o startup.o)
-# ble_iron.c, sense.c, i2c.c, charge.c, ble_station.c, oled.c, fonts.c, home_station.c, ui_station.c, settings_station.c and
-# dock_station.c compile to nothing on the other board (BOARD_IRON, BOARD_STATION).
+# ble_iron.c, sense.c, charge.c, ble_station.c, oled.c, fonts.c, home_station.c, ui_station.c, settings_station.c,
+# dock_station.c, pd.c and pd_msg.c compile to nothing on the other board (BOARD_IRON, BOARD_STATION); i2c.c is both's.
 APP_OBJ    := $(addprefix $(BUILD)/app/,main.o fault.o log.o board.o usb.o flash.o mem.o settings_station.o \
                 ble.o $(BLE_ROLE_OBJ) adc.o sense.o i2c.o charge.o heat.o oled.o fonts.o home_station.o \
-                ui_station.o dock_station.o startup.o)
+                ui_station.o dock_station.o pd.o pd_msg.o startup.o)
 
 APP_HEX    := $(BUILD)/app/ts1c_app.hex
 INSTALL_HEX := $(BUILD)/ts1c_install.hex
@@ -58,15 +63,17 @@ check_sections = $(OBJDUMP) -h $(1) | awk '/^ *[0-9]+ / { name = $$2; getline; \
 
 .DEFAULT_GOAL := help
 
-.PHONY: help loader app fonts screens flash info heat input log log-follow btlog fault dump screen station-env clean FORCE
+.PHONY: help loader app fonts screens pdtest flash info heat input log log-follow btlog fault dump screen station-env clean FORCE
 
 help:
 	@echo "BOARD=station (default) or BOARD=iron selects the board for every target below, e.g. make loader BOARD=iron"
 	@echo "BTLOG=1 with make app or make flash builds the debug application into build/<board>-btlog/: its Bluetooth only broadcasts the log, no link (make btlog)"
+	@echo "PDTEST=1 with make app or make flash (station) builds the PD test application into build/station[-btlog]-pdtest/: with the iron out of the dock the wanted voltage alternates every 5 s between the rule's and 5 V"
 	@echo "make loader   build $(INSTALL_HEX): loader and app for the one-time install through the Miniware USB disk"
 	@echo "make app      build $(APP_HEX)"
 	@echo "make fonts    regenerate fw/app/fonts.c and fonts.h from vendor/fonts/ and fw/app/dial_ring.h"
 	@echo "make screens  draw the station's home screens in every test state and the menu with the firmware's code on this computer (host cc, Pillow) into build/screens/"
+	@echo "make pdtest   build and run the host test of fw/app/pd_msg.c (the station's PD messages, PDO choice, CRC-32) on this computer"
 	@echo "make flash    build the app and flash it over USB through $(STATION_HOST) (STATION_HOST=user@host to change)"
 	@echo "make info     print what the board reports over USB (loader or app, image id, reset reason)"
 	@echo "make heat     iron only: MODE=off (default), rtip, otg, pulse or reg switches the heating (tip resistance, SC8815 reverse 12 V, one 100 ms heater pulse in otg, hold TEMP=1..400 deg C in reg)"
@@ -102,6 +109,16 @@ $(SCREENS_HARNESS): tools/screens/harness.c fw/app/ui_station.c fw/app/settings_
 
 screens: $(SCREENS_HARNESS)
 	python3 tools/screens.py $< build/screens
+
+# The station's PD messages built for this computer (tools/pdtest/pd_msg_test.c and fw/app/pd_msg.c), run at once.
+PDTEST_BIN := build/pdtest/pd_msg_test
+
+$(PDTEST_BIN): tools/pdtest/pd_msg_test.c fw/app/pd_msg.c fw/app/pd_msg.h
+	mkdir -p $(@D)
+	cc -O1 -Wall -Wextra -DBOARD_STATION -Ifw/app tools/pdtest/pd_msg_test.c fw/app/pd_msg.c -o $@
+
+pdtest: $(PDTEST_BIN)
+	$<
 
 # objcopy writes segment records; tools/mkhex.py rewrites them as linear ones, like the stock hex.
 $(APP_HEX): $(BUILD)/app/objcopy.hex tools/mkhex.py
