@@ -25,9 +25,9 @@ Layout (flash and RAM constants are in `fw/common/ts1c.h`):
 |---|---|
 | 0x0000-0x3FFF | Miniware bootloader, never touched |
 | 0x4000-0x5FFF | loader (`fw/loader/`): vectors at 0x4000, the string at 0x4300 that makes the Miniware bootloader start it (`TS1C Pedestal APP` on the station, `TS1C Controler APP` on the iron), at most 8 KB |
-| 0x6000-0xF9FF | application (`fw/app/`, the Bluetooth demo below): image id at 0x601C; the code and data of this repository |
+| 0x6000-0xF9FF | application (`fw/app/`, the Bluetooth demo below): image id at 0x601C; the code and data of this repository, except the station's font data, which sit after the BLE library |
 | 0xFA00-0xFBFF | left out of the image: the bench iron does not program this page (below) |
-| 0xFC00-0x3E7FF | application: the WCH BLE library (`.blelib`) |
+| 0xFC00-0x3E7FF | application: the WCH BLE library (`.blelib`), then on the station the read-only data of the fonts (`.image_hi`) |
 | 0x3E800-0x3EFFF | DataFlash; the loader may write [0x6000, 0x3F000); the station application keeps its menu settings in the page 0x3E800 |
 | RAM 0x20000100-0x20006FFF | data and bss of both images; 0x20000000-0x200000FF belongs to the Miniware bootloader's vector table |
 | RAM 0x20007000-0x200077FF | NOINIT area (`struct noinit`), survives every reset except power-on; the stack is below 0x20008000 |
@@ -203,14 +203,16 @@ PineSAM and PineTool clients use, so that a phone can stand in for the station l
   fast turn loses no steps while a frame is drawn.
   A short press of A (released before 525 ms) turns the heat off (writes 0) or on (writes the target), or, if the iron
   sleeps, writes the target to wake it; taking the iron out of the dock turns the heat on with the target if it is off.
+  Neither turns the heat on while the USB-C source offers no PD above 5 V and the No-PD Heat item is Off: the home screen
+  shows `NO PD` for 2 s where it shows `OFF`.
   B opens the menu with the stock station's items (V1.60) without Language and the disconnect, with Boost Temp,
-  Response and Screen items: Work Temp, Boost Temp, Response (Fast, Precise), Preheat Temp, Sleep Temp, Sleep Time (30-900 s), Idle Time (30-1800 s), Temp Unit, Temp Step (1-25), Back Light
-  (1-10), Screen (Classic, Budget, Power flow, Dial, Graph, Sources, Trend), Versions (the Miniware loader's version and the station's build id,
+  Response, Screen, No-PD Heat and PD items: Work Temp, Boost Temp, Response (Fast, Precise), Preheat Temp, Sleep Temp, Sleep Time (30-900 s), Idle Time (30-1800 s), Temp Unit, Temp Step (1-25), Back Light
+  (1-10), Screen (Classic, Budget, Power flow, Dial, Graph, Sources, Trend), No-PD Heat (Off, On; Off by default), PD (the state of the USB-C power source: its PD state, the CC and its Type-C current, the contract and the dock's budget, the source's PDOs, the 5 V-only block, the longest service of the PD interrupt; redrawn every 250 ms while open), Versions (the Miniware loader's version and the station's build id,
   `S: 1.8 <id>`, and the iron's, `P: <id>`, while linked). It is a list of four rows with their values: a caret on the
   selected item, a scroll bar, the value of the item being edited between turn marks, the times as m:ss; `saved` once a change is saved, and
   `max = Work Temp` or `max = Preheat Temp` in place of the next row when a temperature stops at the one above it.
   In the list the encoder moves the selection, A edits the selected item and B goes home; while editing the encoder
-  changes the value at once and A or B go back to the list; on Versions A shows its page; 10 s without input go home. Preheat is at most Work and Sleep at most Preheat. The settings are kept in the DataFlash
+  changes the value at once and A or B go back to the list; on Versions and PD A shows their page; 10 s without input go home. Preheat is at most Work and Sleep at most Preheat. The settings are kept in the DataFlash
   (`fw/app/settings_station.c`, saved 3 s after the last change) and written to the iron over Bluetooth at every link
   and 0.5 s after a change in the menu.
 - The station powers the dock contacts while the iron sits in it (`fw/app/dock_station.c`, as the stock does): the iron is in
@@ -329,7 +331,7 @@ Build plumbing:
   `build/blelib/libch57xble.a`; the code and relocations stay as they were.
 - armcc names its sections `i.<function>` and `.constdata`; `fw/app/link.ld` puts them into `.blelib`
   from 0xFC00. After every link `make` fails if the image has an allocatable section other than
-  `.image`, `.blelib`, `.data`, `.bss` or `.noinit`, since objcopy would leave it out of the hex
+  `.image`, `.blelib`, `.image_hi`, `.data`, `.bss` or `.noinit`, since objcopy would leave it out of the hex
   without a word.
 - Every IRQ vector in `fw/common/startup.S` has a name; an image that does not define a handler gets
   `Default_Handler` there through `PROVIDE` in `fw/common/image.ld` (the loader builds unchanged).
@@ -338,4 +340,4 @@ The flash row 0xFA00-0xFAFF of the bench iron does not program: written word by 
 64 words take, at other places on every try, while the row 0xFB00-0xFBFF takes all 64 and erasing
 works. So the application leaves the page 0xFA00-0xFBFF out on both boards (`fw/app/link.ld`): its
 own code and data go below 0xFA00 (about 39 KB, the link fails when they outgrow it), the library
-from 0xFC00.
+from 0xFC00. The station's font data (`fonts.o` read-only data, `.image_hi`) sits after the library to leave room below.

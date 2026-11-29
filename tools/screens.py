@@ -5,7 +5,7 @@
 
 HARNESS is tools/screens/harness.c built for the host: it draws the frames on its stdin with ui_station.c,
 home_station.c, oled.c and fonts.c and writes the framebuffer. Every home screen (Classic, Budget, Power flow, Dial,
-Graph, Sources, Trend) is drawn in every state below, and the menu, in the list and in edit mode; each picture goes to
+Graph, Sources, Trend) is drawn in every state below, and the menu, in the list and in edit mode, with the PD page; each picture goes to
 OUT_DIR/<screen>_<state>.png in the panel's colours (rows 0..15 yellow, 16..63 cyan), 4 times the size, and all of
 them to OUT_DIR/sheet.png.
 
@@ -30,9 +30,9 @@ IRONOS_H = os.path.join(ROOT, 'fw', 'app', 'ironos.h')
 SCREENS = ['classic', 'budget', 'flow', 'dial', 'graph', 'sources', 'trend']     # enum screen in home_station.h
 STATES = ['heat', 'hold', 'dock', 'sleep', 'idle', 'off', 'nolink']
 # name, item, edit, saved, limit
-MENU = [('menu_list', 0, 0, 0, -1), ('menu_list_end', 11, 0, 0, -1), ('menu_work', 0, 1, 0, -1),
+MENU = [('menu_list', 0, 0, 0, -1), ('menu_list_end', 13, 0, 0, -1), ('menu_work', 0, 1, 0, -1),
         ('menu_limit', 4, 1, 0, 1), ('menu_saved', 0, 1, 1, -1), ('menu_time', 5, 1, 0, -1),
-        ('menu_response', 2, 1, 0, -1)]
+        ('menu_response', 2, 1, 0, -1), ('menu_nopd', 11, 1, 0, -1), ('menu_pd', 12, 1, 0, -1)]
 WORK_C = 300                                            # Work Temp of the firmware's default settings
 HEATER_OHM = 4.19
 HIST_LEN = 128
@@ -184,7 +184,8 @@ def sheet(pics, path):
     """All the pictures at half their size: a row per state, a column per screen, the menu in the last row."""
     w, h, gap, left, top = 64 * SCALE, 32 * SCALE, 8, 56, 18
     rows = STATES + ['menu']
-    im = Image.new('RGB', (left + len(SCREENS) * (w + gap), top + len(rows) * (h + gap)), (48, 48, 48))
+    columns = max(len(SCREENS), len(MENU))
+    im = Image.new('RGB', (left + columns * (w + gap), top + len(rows) * (h + gap)), (48, 48, 48))
     d = ImageDraw.Draw(im)
     for j, name in enumerate(SCREENS):
         d.text((left + j * (w + gap) + w // 2 - 3 * len(name), 3), name, fill=(230, 230, 230))

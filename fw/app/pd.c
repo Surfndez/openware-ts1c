@@ -175,6 +175,10 @@ static volatile uint8_t state = S_OFF;
 static volatile bool transition;        /* a voltage change cut the dock's power: until PS_RDY */
 static volatile uint32_t contract_mv, contract_ma, budget_ma;
 static volatile uint8_t hv_off;         /* HV_OFF_* */
+static bool no_rp;                      /* S_NO_PD because neither CC had an Rp */
+static uint8_t cc_taken, cc_taken_bc;   /* the CC taken, 0 none yet, and its BC_LVL */
+static uint8_t caps_rev;                /* the major PD revision of the caps kept, 0 none */
+static uint32_t longest_all_us;         /* the longest service since the start; longest_us restarts at each contract */
 static volatile uint32_t now_ms;        /* the interrupt's clock */
 
 /* The interrupt's own. */
@@ -193,6 +197,7 @@ static struct {
     uint32_t at;                        /* failed if no outcome by then */
     uint32_t seq;                       /* counts the messages, to tell a collision of this one from one of the last */
 } tx;
+/* The interrupt's; the main loop copies them with interrupts off (pd_status_get(), pd_source_hv()). */
 static uint32_t caps[PD_MAX_PDO];
 static unsigned caps_count;
 static uint32_t caps_ms;
@@ -284,10 +289,13 @@ static void tx_send(uint8_t kind, unsigned type, unsigned ndo, const uint32_t *o
     tx_write();
 }
 
-/* No PD from now on, the contract not known; code says why. */
+/* No PD from now on, the contract and the caps not known; code says why. */
 static void no_pd(uint8_t code)
 {
     state = S_NO_PD;
+    no_rp = code == EV_NO_RP;
+    caps_count = 0;
+    caps_rev = 0;
     timer_on = false;
     transition = false;                 /* no PS_RDY is coming: the dock may power again (the iron sees no word) */
     contract_pos = 0;
@@ -324,12 +332,16 @@ static void tx_over(bool sent, bool counted)
     }
 }
 
-/* The rule (pd_choose()) on the caps kept, with the voltages above 5 V barred while hv_off or after two failures. */
+/* The voltages above 5 V are barred while hv_off is set and after two failed transitions. */
+static bool hv_barred(void)
+{
+    return hv_off != 0 || hv_fails >= HV_FAILS_MAX;
+}
+
+/* The rule (pd_choose()) on the caps kept, with the voltages above 5 V barred as hv_barred() says. */
 static void choose(struct pd_choice *c)
 {
-    bool hv = hv_off == 0 && hv_fails < HV_FAILS_MAX;
-
-    pd_choose(caps, caps_count, hv ? PD_HV_MAX_MV : PD_SAFE_MV, rejected, c);
+    pd_choose(caps, caps_count, hv_barred() ? PD_SAFE_MV : PD_HV_MAX_MV, rejected, c);
 }
 
 /* Asks for c: the dock's power cut first if the voltage changes under it. */
@@ -416,6 +428,7 @@ static void rx_data(uint16_t header, unsigned type, unsigned ndo, const uint32_t
             caps[i] = obj[i];
         }
         caps_count = ndo;
+        caps_rev = (uint8_t)(pd_hdr_rev(header) + 1u);
         caps_ms = now_ms;
         rejected = 0;
         soft_reset_done = false;
@@ -594,6 +607,8 @@ static void cc_step_run(void)
         return;
     }
     cc = bc2 > cc_bc1 ? 2u : 1u;
+    cc_taken = (uint8_t)cc;
+    cc_taken_bc = (uint8_t)(cc == 1u ? cc_bc1 : bc2);
     (void)wr(REG_SWITCHES0, cc == 1u ? SWITCHES0_CC1 : SWITCHES0_CC2);
     (void)wr(REG_CONTROL0, CONTROL0_TX_FLUSH);
     (void)wr(REG_CONTROL1, CONTROL1_RX_FLUSH);
@@ -701,6 +716,9 @@ void TMR3_IRQHandler(void)
         us = (start >= end ? start - end : start + SYST_RVR + 1u - end) / (F_SYS_HZ / 1000000u);
         if (us > longest_us) {
             longest_us = us;
+        }
+        if (us > longest_all_us) {
+            longest_all_us = us;
         }
     }
 }
@@ -930,6 +948,65 @@ uint32_t pd_contract_ma(void)
 uint32_t pd_budget_ma(void)
 {
     return budget_ma;
+}
+
+void pd_status_get(struct pd_status *out)
+{
+    uint32_t primask = irq_save();
+    uint8_t s = state;
+
+    switch (s) {
+    case S_OFF:
+        out->state = PD_ST_NO_CHIP;
+        break;
+    case S_CC:
+    case S_WAIT_CAPS:
+        out->state = PD_ST_WAIT_CAPS;
+        break;
+    case S_NO_PD:
+        out->state = no_rp ? PD_ST_NO_SOURCE : PD_ST_NO_PD;
+        break;
+    case S_READY:
+        out->state = PD_ST_READY;
+        break;
+    default:
+        out->state = PD_ST_NEGOTIATING;
+        break;
+    }
+    out->cc = cc_taken;
+    out->bc_lvl = cc_taken_bc;
+    out->rev = caps_rev;
+    out->pdo_count = (uint8_t)caps_count;
+    for (unsigned i = 0; i < PD_MAX_PDO; i++) {
+        out->pdo[i] = caps[i];
+    }
+    out->req_pos = (uint8_t)req.pos;
+    out->req_mv = req.mv;
+    out->req_ma = req.ma;
+    out->contract_mv = contract_mv;
+    out->contract_ma = contract_ma;
+    out->budget_ma = budget_ma;
+    out->hv_block = hv_barred();
+    out->transition = contract_pos != 0 && req.mv != contract_mv
+                      && (s == S_REQUEST || s == S_WAIT_ACCEPT || s == S_WAIT_PS_RDY);
+    out->longest_us = longest_all_us;
+    irq_restore(primask);
+}
+
+bool pd_source_hv(void)
+{
+    uint32_t pdo[PD_MAX_PDO];
+    unsigned count;
+    bool latched;
+    uint32_t primask = irq_save();
+
+    count = caps_count;
+    for (unsigned i = 0; i < PD_MAX_PDO; i++) {
+        pdo[i] = caps[i];
+    }
+    latched = hv_fails >= HV_FAILS_MAX;
+    irq_restore(primask);
+    return !latched && pd_caps_hv(pdo, count);
 }
 
 void pd_hv_block(bool on)

@@ -243,6 +243,7 @@ struct st {
     bool sleep;
     bool sc_ok;                         /* the SC8815's words are current */
     bool show_work;                     /* heat off: Work Temp shown in place of OFF */
+    bool no_pd;                         /* heat off: NO PD shown in place of OFF, the heat was refused without PD */
     int tip_dc;
     int sp_user;                        /* deg C: Work Temp, 0 while the heat is off */
     int sp_shown;                       /* Work Temp as shown */
@@ -290,7 +291,8 @@ static enum phase phase(const struct st *st)
     return PH_READY;
 }
 
-static void state(struct st *st, const struct station_link *link, bool heat_on, int work_shown, bool show_work)
+static void state(struct st *st, const struct station_link *link, bool heat_on, int work_shown, bool show_work,
+                  bool no_pd)
 {
     const int32_t *tel = link->tel;      /* meaningful while linked; the screens do not read it without a link */
 
@@ -300,6 +302,7 @@ static void state(struct st *st, const struct station_link *link, bool heat_on, 
     st->sp_user = link->linked && !heat_on ? 0 : station_settings.work_c;
     st->sp_shown = work_shown;
     st->show_work = show_work;
+    st->no_pd = no_pd;
     st->tip_dc = tel[TS1C_TEL_TIP_DC];
     /* reg has not started yet (about 1 s after the heat went on): it is about to work to the user's setpoint */
     st->sp_force = tel[TS1C_TEL_REG_SP_C] != 0 ? (int)tel[TS1C_TEL_REG_SP_C] : st->sp_user;
@@ -344,6 +347,22 @@ static bool off_or_nolink(const struct st *st)
 static bool shows_off(const struct st *st)
 {
     return st->ph == PH_OFF && !st->show_work;
+}
+
+/*
+ * The word that stands there: OFF in font f, or NO PD for 2 s after the heat was refused for want of PD, which is longer
+ * and so one size smaller than MID: it must not run into what is beside it.
+ */
+static void off_text(const struct st *st, const struct font *f, int x, int y, enum oled_align align)
+{
+    if (st->no_pd) {
+        const struct font *small = f == MID ? SMALL : f;
+
+        oled_text_clear_around(small, x, y, "NO PD", align, OLED_TOP_CAP);     /* off the dial's ring and the like */
+        oled_text(small, x, y, "NO PD", align, OLED_TOP_CAP);
+    } else {
+        oled_text(f, x, y, "OFF", align, OLED_TOP_CAP);
+    }
 }
 
 /* The supercapacitor's level in 0..n steps, by energy (V^2), not by voltage; 0 while its voltage is not known. */
@@ -594,7 +613,7 @@ static void home_classic(const struct st *st)
     oled_text(MID, 79, y, unit(st), OLED_LEFT, OLED_TOP_CAP);
     /* right column: the user's setpoint (what the encoder moves) and the power */
     if (shows_off(st)) {
-        oled_text(MID, 127, y, "OFF", OLED_RIGHT, OLED_TOP_CAP);
+        off_text(st, MID, 127, y, OLED_RIGHT);
     } else {
         oled_bitmap(95, y + 2, &icon_arrow_r, OLED_FILL);
         put_int(s, st->sp_shown);
@@ -916,7 +935,7 @@ static void home_flow(const struct st *st, unsigned phase)
     oled_text(TINY, 50, 9, s, OLED_LEFT, OLED_TOP_CAP);
     bt(122, 1, linked);
     if (shows_off(st)) {
-        oled_text(MID, 117, 1, "OFF", OLED_RIGHT, OLED_TOP_CAP);
+        off_text(st, MID, 117, 1, OLED_RIGHT);
     } else {
         put_int(s, st->sp_shown);
         oled_text(MID, 117, 1, s, OLED_RIGHT, OLED_TOP_DIGIT);
@@ -1142,7 +1161,7 @@ static void graph_band(const struct st *st, int y, const struct font *f, bool so
         oled_bitmap(x, y, &icon_deg4, OLED_FILL);
         x += 7;
         if (shows_off(st)) {
-            oled_text(f, x + 3, y, "OFF", OLED_LEFT, OLED_TOP_CAP);
+            off_text(st, f, x + 3, y, OLED_LEFT);
         } else {
             oled_bitmap(x + 2, arrow_y, &icon_arrow_r, OLED_FILL);
             put_int(s, st->sp_shown);
@@ -1307,7 +1326,7 @@ static void home_trend(const struct st *st)
     oled_bitmap(59, y, &icon_deg4, OLED_FILL);
     oled_text(SMALL, 64, y, unit(st), OLED_LEFT, OLED_TOP_CAP);
     if (shows_off(st)) {
-        oled_text(MID, 127, y, "OFF", OLED_RIGHT, OLED_TOP_CAP);
+        off_text(st, MID, 127, y, OLED_RIGHT);
     } else {
         oled_bitmap(89, y + 2, &icon_arrow_r, OLED_FILL);
         put_int(s, st->sp_shown);
@@ -1401,7 +1420,7 @@ static void home_dial(const struct st *st)
         oled_text(SMALL, 0, 56, s, OLED_LEFT, OLED_TOP_CAP);
     }
     if (shows_off(st)) {
-        oled_text(SMALL, 127, 56, "OFF", OLED_RIGHT, OLED_TOP_CAP);
+        off_text(st, SMALL, 127, 56, OLED_RIGHT);
     } else {
         put_int(s, st->sp_shown);
         oled_text(SMALL, 127, 56, s, OLED_RIGHT, OLED_TOP_CAP);
@@ -1416,11 +1435,12 @@ bool home_station_animated(const struct station_link *link)
     return link->linked && station_settings.screen == SCREEN_FLOW;
 }
 
-void home_station_draw(const struct station_link *link, bool heat_on, int work_shown, bool show_work, unsigned anim)
+void home_station_draw(const struct station_link *link, bool heat_on, int work_shown, bool show_work, bool no_pd,
+                       unsigned anim)
 {
     struct st st;
 
-    state(&st, link, heat_on, work_shown, show_work);
+    state(&st, link, heat_on, work_shown, show_work, no_pd);
     switch (station_settings.screen) {
     case SCREEN_CLASSIC:
         home_classic(&st);

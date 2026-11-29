@@ -6,16 +6,18 @@
  * of the settings) by Temp Step a step, in the unit of Temp Unit; 0.5 s after the last step, if the iron is heating,
  * the target is written to it over Bluetooth; with the heat off the home screen shows the target for 2 s where it shows
  * OFF. A short press of button A turns the heat off (writes 0) or on (writes the target); with the iron asleep it writes
- * the target, which wakes it. Taking the iron out of the dock turns the heat on with the target if it is off.
+ * the target, which wakes it. Taking the iron out of the dock turns the heat on with the target if it is off. Neither
+ * turns it on while the USB-C source offers no PD above 5 V (pd_source_hv()) and No-PD Heat is Off: the home screen
+ * shows NO PD for 2 s where it shows OFF.
  *
  * The encoder is decoded in the TMR2 interrupt, 1 kHz, so that no step is lost while the main loop draws a frame; the
  * main loop takes the steps it has counted. The buttons are polled from the main loop.
  *
  * Button B opens the menu: the stock station's items (docs/station.md 1.7) without Language and the disconnect, with
- * the Boost Temp, Response and Screen items added; the navigation is not the stock's. The menu has two modes. In the list the encoder moves the
+ * the Boost Temp, Response, Screen, No-PD Heat and PD items added; the navigation is not the stock's. The menu has two modes. In the list the encoder moves the
  * selection, one item a click, stopping at the first and the last; A starts editing the selected item, B goes home.
  * While editing, the encoder changes the value of the item at once, and A or B go back to the list with the same item
- * selected; Versions has no value, A shows its page instead. 10 s without input go home from either mode. Every change
+ * selected; Versions and PD have no value, A shows their page instead. 10 s without input go home from either mode. Every change
  * is saved (settings_station.c); a change of the iron's settings (the temperatures and times) is also sent to the iron
  * 0.5 s after the last one (ble_station_send_settings()). The temperatures are kept in deg C; in deg F the encoder steps
  * a deg F copy of each, so that a step of 1 deg F is not lost in the rounding. The menu is a list of four rows with
@@ -23,7 +25,7 @@
  * and a dotted underline; "saved" in the band once a change is saved, and the ceiling named in place of the next row
  * when raising a temperature stops at the one above it, both until the next input. The Versions page shows the
  * hardware and firmware: the Miniware loader's version and this build's id on the station, the iron's build id while
- * linked.
+ * linked. The PD page shows the state of the USB-C power source (pd_status_get()) and redraws every 250 ms while open.
  */
 
 #if defined(BOARD_STATION)
@@ -41,6 +43,7 @@
 #include "home_station.h"
 #include "icons.h"
 #include "oled.h"
+#include "pd.h"
 #include "settings_station.h"
 #include "ui_station.h"
 
@@ -77,6 +80,8 @@ static bool iron_docked;                /* dock_station_iron_in() at the last po
 static unsigned anim;                   /* the chevrons' phase of the home screen */
 static bool show_target;                /* heat off: the home screen shows Work Temp until show_until */
 static uint32_t show_until;
+static bool show_nopd;                  /* heat off: the home screen shows NO PD until nopd_until */
+static uint32_t nopd_until;
 static uint32_t anim_at;                /* the next redraw tick */
 
 /* The first TEMP_CHAIN temperatures, in this order, are each at most the one before; Boost stands apart from them. */
@@ -86,18 +91,19 @@ enum temp { TEMP_WORK, TEMP_PREHEAT, TEMP_SLEEP, TEMP_BOOST, TEMP_COUNT };
 enum item {
     ITEM_HOME = -1,
     ITEM_WORK, ITEM_BOOST, ITEM_RESPONSE, ITEM_PREHEAT, ITEM_SLEEP, ITEM_SLEEP_TIME, ITEM_IDLE_TIME, ITEM_UNIT, ITEM_STEP,
-    ITEM_LIGHT, ITEM_SCREEN, ITEM_VERSIONS, ITEM_COUNT
+    ITEM_LIGHT, ITEM_SCREEN, ITEM_NOPD, ITEM_PD, ITEM_VERSIONS, ITEM_COUNT
 };
 
 static const char *const item_label[ITEM_COUNT] = {
     [ITEM_WORK] = "Work Temp", [ITEM_BOOST] = "Boost Temp", [ITEM_RESPONSE] = "Response", [ITEM_PREHEAT] = "Preheat Temp",
     [ITEM_SLEEP] = "Sleep Temp",
     [ITEM_SLEEP_TIME] = "Sleep Time", [ITEM_IDLE_TIME] = "Idle Time", [ITEM_UNIT] = "Temp Unit",
-    [ITEM_STEP] = "Temp Step", [ITEM_LIGHT] = "Back Light", [ITEM_SCREEN] = "Screen", [ITEM_VERSIONS] = "Versions",
+    [ITEM_STEP] = "Temp Step", [ITEM_LIGHT] = "Back Light", [ITEM_SCREEN] = "Screen",
+    [ITEM_NOPD] = "No-PD Heat", [ITEM_PD] = "PD", [ITEM_VERSIONS] = "Versions",
 };
 
 static int menu_item = ITEM_HOME;       /* the selected item, ITEM_HOME outside the menu */
-static bool menu_edit;                  /* the selected item is being edited, on Versions its page shown; never at home */
+static bool menu_edit;                  /* the selected item is being edited, on Versions and PD its page shown; never at home */
 static uint32_t menu_until;             /* home at this time */
 static bool menu_saved;                 /* the last change has been saved, no input since */
 static int menu_limit = -1;             /* the last step stopped at this temperature (enum temp), no input since */
@@ -212,6 +218,22 @@ static bool heat_on(const struct station_link *link)
     return link->linked && (link->write_busy ? link->write_c != 0 : link->tel[TS1C_TEL_SETPOINT_C] != 0);
 }
 
+/*
+ * The heat may be turned on: the USB-C source offers PD above 5 V, or No-PD Heat is On. If not, the home screen shows NO PD
+ * for 2 s where it shows OFF.
+ */
+static bool heat_may_start(uint32_t now)
+{
+    if (station_settings.nopd_heat || pd_source_hv()) {
+        return true;
+    }
+    show_target = false;
+    show_nopd = true;
+    nopd_until = now + SHOW_TICKS;
+    redraw = true;
+    return false;
+}
+
 static char *put_str(char *s, const char *t)
 {
     while (*t != '\0') {
@@ -284,6 +306,9 @@ static enum value_kind item_value(int item, char *text)
     case ITEM_SCREEN:
         put_str(text, home_station_names[set->screen]);
         return VALUE_PLAIN;
+    case ITEM_NOPD:
+        put_str(text, set->nopd_heat ? "On" : "Off");
+        return VALUE_PLAIN;
     default:
         *text = '\0';
         return VALUE_NONE;
@@ -324,16 +349,142 @@ static void draw_versions(const struct station_link *link)
     oled_text(small, 6, MENU_Y + 3 * MENU_ROW_H + 2, text, OLED_LEFT, OLED_TOP_CAP);
 }
 
+/* v, in thousandths, with at most two decimals and without trailing zeros: 3000 is "3", 3250 "3.25", 1500 "1.5". */
+static char *put_milli(char *s, uint32_t v)
+{
+    unsigned hundredths = v % 1000u / 10u;
+
+    s = put_uint(s, v / 1000u);
+    if (hundredths != 0) {
+        *s++ = '.';
+        *s++ = (char)('0' + hundredths / 10u);
+        if (hundredths % 10u != 0) {
+            *s++ = (char)('0' + hundredths % 10u);
+        }
+        *s = '\0';
+    }
+    return s;
+}
+
+/* A source PDO as text: a fixed one "9V 3A", a PPS one "PPS 3.3-21V 3A", the other kinds by name. */
+static char *put_pdo(char *s, uint32_t pdo)
+{
+    switch (pd_pdo_kind(pdo)) {
+    case PD_PDO_FIXED:
+        s = put_milli(s, pd_pdo_mv(pdo));
+        s = put_str(s, "V ");
+        s = put_milli(s, pd_pdo_ma(pdo));
+        return put_str(s, "A");
+    case PD_PDO_AUGMENTED:
+        if (((pdo >> 28) & 3u) != 0) {
+            return put_str(s, "AVS");
+        }
+        s = put_str(s, "PPS ");
+        s = put_milli(s, (pdo >> 8 & 0xFFu) * 100u);
+        *s++ = '-';
+        s = put_milli(s, (pdo >> 17 & 0xFFu) * 100u);
+        s = put_str(s, "V ");
+        s = put_milli(s, (pdo & 0x7Fu) * 50u);
+        return put_str(s, "A");
+    case PD_PDO_BATTERY:
+        return put_str(s, "BAT");
+    default:
+        return put_str(s, "VAR");
+    }
+}
+
+#define PD_ROWS             6           /* rows of the PD page: 8 pixels of the 5x7 font from MENU_Y */
+#define PD_PDO_ROWS         3           /* of them the source's PDOs may take, from the third row */
+#define PD_ROW_CHARS        25          /* 5 pixels each: a row ends before the scroll bar */
+
+static const char *const pd_state_word[] = {
+    [PD_ST_NO_CHIP] = "NO CHIP", [PD_ST_NO_SOURCE] = "NO SOURCE", [PD_ST_NO_PD] = "NO PD", [PD_ST_WAIT_CAPS] = "WAIT CAPS",
+    [PD_ST_NEGOTIATING] = "NEGOTIATING", [PD_ST_READY] = "READY",
+};
+
+/* One row of the PD page, left text at x 0, right text ending at x 122. */
+static void pd_row(unsigned row, const char *left, const char *right)
+{
+    int y = MENU_Y + (int)row * 8 + 1;
+
+    oled_text(&font_x5x7, 0, y, left, OLED_LEFT, OLED_TOP_CAP);
+    oled_text(&font_x5x7, 122, y, right, OLED_RIGHT, OLED_TOP_CAP);
+}
+
+/*
+ * PD: the state of the USB-C power source: its state (while a voltage change runs, that) and the PD revision of the caps
+ * with the CC taken and its Type-C current, the contract and the dock's budget (or the request on its way), the source's
+ * PDOs packed into rows (those that do not fit three rows are not shown: the last shown item becomes +N, N the number
+ * not shown), the 5 V-only block and the longest service of the PD interrupt.
+ */
+static void draw_pd(void)
+{
+    struct pd_status st;
+    char left[PD_ROW_CHARS + 1], right[24], pdo_row[PD_PDO_ROWS][PD_ROW_CHARS + 1];
+    unsigned rows = 0, used = 0, item_at = 0;
+    char *end;
+
+    pd_status_get(&st);
+    for (unsigned r = 0; r < PD_PDO_ROWS; r++) {
+        pdo_row[r][0] = '\0';
+    }
+    end = right;
+    *end = '\0';
+    if (st.rev != 0) {
+        end = put_str(put_uint(put_str(end, "PD"), st.rev), " ");
+    }
+    if (st.cc != 0) {
+        end = put_str(put_uint(put_str(end, "CC"), st.cc), " ");
+        put_str(end, st.bc_lvl == 1 ? "USB" : st.bc_lvl == 2 ? "1.5A" : "3A");
+    }
+    pd_row(0, st.transition ? "V CHANGE" : pd_state_word[st.state], right);
+    if (st.contract_mv != 0) {
+        end = put_str(put_milli(put_str(put_milli(left, st.contract_mv), "V "), st.contract_ma), "A");
+        if (st.budget_ma != 0) {
+            put_str(put_milli(put_str(end, " dock "), st.budget_ma), "A");
+        }
+    } else if (st.state == PD_ST_NEGOTIATING && st.req_mv != 0) {
+        put_str(put_milli(put_str(put_milli(put_str(left, "req "), st.req_mv), "V "), st.req_ma), "A");
+    } else {
+        put_str(left, "---");
+    }
+    pd_row(1, left, "");
+    for (unsigned i = 0; i < st.pdo_count && i < PD_MAX_PDO; i++) {
+        char pdo[24];
+        unsigned len = (unsigned)(put_pdo(pdo, st.pdo[i]) - pdo);
+
+        if (used != 0 && used + 1u + len > PD_ROW_CHARS) {
+            if (++rows == PD_PDO_ROWS) {
+                put_uint(put_str(&pdo_row[PD_PDO_ROWS - 1u][item_at], "+"), st.pdo_count - (i - 1u));
+                break;
+            }
+            used = 0;
+        }
+        if (used != 0) {
+            pdo_row[rows][used++] = ' ';
+        }
+        item_at = used;
+        put_str(&pdo_row[rows][used], pdo);
+        used += len;
+    }
+    for (unsigned r = 0; r < PD_PDO_ROWS; r++) {
+        pd_row(2u + r, pdo_row[r], "");
+    }
+    end = put_uint(put_str(right, "svc max "), st.longest_us);
+    put_str(end, "us");
+    pd_row(PD_ROWS - 1u, st.hv_block ? "5V ONLY" : "", right);
+}
+
 /*
  * The menu: four rows, a caret on the selected one, a scroll bar. The selected row being edited also has its value
- * between turn marks and a dotted underline; Versions being edited is its page instead of the rows.
+ * between turn marks and a dotted underline; Versions or PD being edited is its page instead of the rows.
  */
 static void draw_menu(const struct station_link *link)
 {
     const struct font *small = &font_ter12b;
     int idx = menu_item;
     int first = idx - 1 < ITEM_COUNT - MENU_ROWS ? idx - 1 : ITEM_COUNT - MENU_ROWS;
-    bool page = menu_edit && idx == ITEM_VERSIONS;
+    bool page = menu_edit && (idx == ITEM_VERSIONS || idx == ITEM_PD);
     char text[24];
 
     first = first < 0 ? 0 : first;
@@ -389,7 +540,9 @@ static void draw_menu(const struct station_link *link)
             oled_dots_h(6, 121, y + 11, 2);         /* the row being edited: a dotted underline */
         }
     }
-    if (page) {
+    if (page && idx == ITEM_PD) {
+        draw_pd();
+    } else if (page) {
         draw_versions(link);
     }
     /* the scroll bar */
@@ -414,7 +567,7 @@ static void draw(const struct station_link *link)
 {
     oled_clear();
     if (menu_item == ITEM_HOME) {
-        home_station_draw(link, heat_on(link), temp_shown(TEMP_WORK), show_target, anim);
+        home_station_draw(link, heat_on(link), temp_shown(TEMP_WORK), show_target, show_nopd, anim);
     } else {
         draw_menu(link);
     }
@@ -493,6 +646,10 @@ static void menu_encoder_step(int dir, uint32_t now)
         set->screen = (uint8_t)clamp_int(set->screen + dir, 0, SET_SCREEN_COUNT - 1);
         iron = false;
         break;
+    case ITEM_NOPD:
+        set->nopd_heat = dir > 0;
+        iron = false;
+        break;
     default:
         return;
     }
@@ -526,6 +683,7 @@ static void encoder_step(int dir, uint32_t now)
     temp_step(TEMP_WORK, dir);
     show_target = true;
     show_until = now + SHOW_TICKS;
+    show_nopd = false;
     work_changed(now);
 }
 
@@ -533,6 +691,7 @@ static void encoder_step(int dir, uint32_t now)
 static void heat_write(uint16_t c)
 {
     show_target = false;
+    show_nopd = false;
     write_armed = false;
     ble_station_set_temperature(c);
     redraw = true;
@@ -567,7 +726,11 @@ static void key_pressed(unsigned key, uint32_t now)
     if (!link->linked) {
         return;
     }
-    heat_write(heat_on(link) && link->tel[TS1C_TEL_SLEEP] == 0 ? 0u : station_settings.work_c);
+    if (heat_on(link)) {
+        heat_write(link->tel[TS1C_TEL_SLEEP] == 0 ? 0u : station_settings.work_c);
+    } else if (heat_may_start(now)) {
+        heat_write(station_settings.work_c);
+    }
 }
 
 /*
@@ -670,7 +833,7 @@ void ui_station_poll(void)
         ble_station_send_dock();                    /* the iron decides where to heat from by this word */
         redraw = true;                              /* the home screens show the sensor, also without a link */
     }
-    if (iron_docked && !dock_station_iron_in() && link->linked && !heat_on(link)) {
+    if (iron_docked && !dock_station_iron_in() && link->linked && !heat_on(link) && heat_may_start(now)) {
         heat_write(station_settings.work_c);        /* taken out of the dock: soldering starts, the heat comes on */
     }
     iron_docked = dock_station_iron_in();
@@ -693,6 +856,10 @@ void ui_station_poll(void)
         show_target = false;
         redraw = true;
     }
+    if (show_nopd && reached(now, nopd_until)) {
+        show_nopd = false;
+        redraw = true;
+    }
     if (settings_station_poll(now) && menu_item != ITEM_HOME) {
         menu_saved = true;
         redraw = true;
@@ -705,7 +872,7 @@ void ui_station_poll(void)
             home_station_clear();                   /* the link is gone */
         }
     }
-    if (menu_item == ITEM_HOME && home_station_animated(link) && reached(now, anim_at)) {
+    if ((menu_item == ITEM_HOME ? home_station_animated(link) : menu_edit && menu_item == ITEM_PD) && reached(now, anim_at)) {
         anim_at = now + ANIM_TICKS;
         anim++;
         redraw = true;

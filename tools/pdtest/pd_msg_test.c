@@ -1,6 +1,6 @@
 /*
  * Host test of fw/app/pd_msg.c (make pdtest): the header built and taken apart, the source PDOs read, the choice of
- * the station's sink on the source lists below, the request object and its bytes in the transmit FIFO, the
+ * the station's sink on the source lists below, whether the caps allow more than 5 V, the request object and its bytes in the transmit FIFO, the
  * Sink_Capabilities objects, the CRC-32. The expected CRCs are zlib.crc32() of the same bytes, the GoodCRC one also
  * the example of USB PD 3.0 V2.0 Appendix A (packet data 0x0101, CRC 2FC51328h). Prints every failed check, exits 1 if
  * any failed.
@@ -160,6 +160,24 @@ static void test_choice(void)
     CHOICE(full, COUNT(full), PD_SAFE_MV, 1, 0, 0, 0);
 }
 
+static void test_caps_hv(void)
+{
+    const uint32_t v5[] = { SRC_5V_FLAGS | FIXED(5000, 3000) };
+    const uint32_t v9_2a[] = { SRC_5V_FLAGS | FIXED(5000, 3000), FIXED(9000, 2000) };
+    const uint32_t v9[] = { SRC_5V_FLAGS | FIXED(5000, 3000), FIXED(9000, 3000) };
+    const uint32_t v15_20[] = { SRC_5V_FLAGS | FIXED(5000, 3000), FIXED(15000, 3000), FIXED(20000, 3000) };
+    const uint32_t pps[] = { SRC_5V_FLAGS | FIXED(5000, 3000), PPS_3V3_21V_3A };
+    const uint32_t v12[] = { SRC_5V_FLAGS | FIXED(5000, 3000), FIXED(9000, 3000), FIXED(12000, 3000) };
+
+    CHECK(!pd_caps_hv(v5, 0));
+    CHECK(!pd_caps_hv(v5, COUNT(v5)));
+    CHECK(!pd_caps_hv(v9_2a, COUNT(v9_2a)));
+    CHECK(pd_caps_hv(v9, COUNT(v9)));
+    CHECK(!pd_caps_hv(v15_20, COUNT(v15_20)));
+    CHECK(!pd_caps_hv(pps, COUNT(pps)));
+    CHECK(pd_caps_hv(v12, COUNT(v12)));
+}
+
 static void test_rdo(void)
 {
     const uint8_t request[] = { 0x12, 0x12, 0x12, 0x13, 0x86, 0x42, 0x10, 0x2C, 0xB1, 0x04, 0x23,
@@ -231,6 +249,7 @@ int main(void)
     test_header();
     test_pdo();
     test_choice();
+    test_caps_hv();
     test_rdo();
     test_sink_caps();
     test_crc();

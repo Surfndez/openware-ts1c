@@ -109,6 +109,9 @@ struct pd_choice {
  */
 void pd_choose(const uint32_t *pdo, unsigned count, uint32_t max_mv, unsigned skip, struct pd_choice *out);
 
+/* The rule with PD_HV_MAX_MV would take a fixed PDO above PD_SAFE_MV from these caps. */
+bool pd_caps_hv(const uint32_t *pdo, unsigned count);
+
 /*
  * A fixed request (Table 6-18): object position pos, operating and maximum current both ma, no GiveBack, no capability
  * mismatch, USB communications capable and no USB suspend (as the stock station asks), chunked.

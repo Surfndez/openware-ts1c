@@ -55,10 +55,10 @@ BLE_LIB_SRC := vendor/wch/ble/CH57xBLE.lib
 BLE_LIB     := build/blelib/libch57xble.a
 
 # Every allocatable section of an image must be one that objcopy copies into the hex (.image, .blelib,
-# .data) or one that takes no flash (.bss, .noinit): a section the link scripts do not name, like
+# .image_hi, .data) or one that takes no flash (.bss, .noinit): a section the link scripts do not name, like
 # armcc's i.* before they were listed, links without complaint and is missing from the hex.
 check_sections = $(OBJDUMP) -h $(1) | awk '/^ *[0-9]+ / { name = $$2; getline; \
-    if (/ALLOC/ && name !~ /^\.(image|blelib|data|bss|noinit)$$/) { print "$(1): stray allocatable section " name; bad = 1 } } \
+    if (/ALLOC/ && name !~ /^\.(image|blelib|image_hi|data|bss|noinit)$$/) { print "$(1): stray allocatable section " name; bad = 1 } } \
     END { exit bad }' || { rm -f $(1); exit 1; }
 
 .DEFAULT_GOAL := help
@@ -155,7 +155,7 @@ $(BUILD)/$(1)/%.o: fw/common/%.c | $(BUILD)/$(1)
 $(BUILD)/$(1)/%.o: fw/common/%.S | $(BUILD)/$(1)
 	$$(CC) $$(CFLAGS) -c $$< -o $$@
 $(BUILD)/$(1)/objcopy.hex: $(BUILD)/$(1)/ts1c_$(1).elf
-	$$(OBJCOPY) -O ihex -j .image -j .blelib -j .data $$< $$@
+	$$(OBJCOPY) -O ihex -j .image -j .blelib -j .image_hi -j .data $$< $$@
 $(BUILD)/$(1):
 	mkdir -p $$@
 endef

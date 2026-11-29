@@ -65,6 +65,14 @@ void pd_choose(const uint32_t *pdo, unsigned count, uint32_t max_mv, unsigned sk
     out->ma = ma < PD_REQUEST_MAX_MA ? ma : PD_REQUEST_MAX_MA;
 }
 
+bool pd_caps_hv(const uint32_t *pdo, unsigned count)
+{
+    struct pd_choice c;
+
+    pd_choose(pdo, count, PD_HV_MAX_MV, 0, &c);
+    return c.pos != 0 && c.mv > PD_SAFE_MV;
+}
+
 uint32_t pd_rdo(unsigned pos, uint32_t ma)
 {
     uint32_t units = ma / 10u;

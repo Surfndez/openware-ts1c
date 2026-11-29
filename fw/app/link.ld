@@ -4,7 +4,7 @@
  * The flash row 0xFA00-0xFAFF of the bench iron does not program: word by word, 2 to 4 of its 64
  * words take, at other places on every try, while the row 0xFB00-0xFBFF takes all 64. The image
  * leaves the page 0xFA00-0xFBFF out on both boards: the code and data of this repository go below
- * it, the WCH BLE library above it.
+ * it, the WCH BLE library above it, and after the library the station's font data (.image_hi).
  */
 
 FLASH_ORIGIN = 0x00006000;
@@ -23,6 +23,13 @@ SECTIONS
     {
         *(i.*)                                              /* armcc code sections of the library */
         *(.constdata)                                       /* armcc read-only data of the library */
+        . = ALIGN(4);
+    } > FLASH_LIB =0xFF
+
+    /* The station's fonts, which no longer fit below 0xFA00; empty on the iron (fonts.c compiles to nothing there). */
+    .image_hi :
+    {
+        *fonts.o(.rodata*)
         . = ALIGN(4);
     } > FLASH_LIB =0xFF
 }
