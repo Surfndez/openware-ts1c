@@ -23,8 +23,8 @@ endif
 BTLOG ?=
 BLE_ROLE_OBJ := $(if $(filter 1,$(BTLOG)),ble_log.o,ble_iron.o ble_station.o)
 
-# PDTEST=1: the station's PD test build (pd.c), whose wanted voltage alternates every 5 s while the iron is out of the
-# dock; its own output directory too, for the same reason.
+# PDTEST=1: the PD test build (pd.c): the station's wanted voltage alternates every 5 s while the iron is out of the dock,
+# the iron's steps 9, 12 and 5 V with no charge while a source is on USB-C; its own output directory too, for the same reason.
 PDTEST ?=
 
 BUILD := build/$(BOARD)$(if $(filter 1,$(BTLOG)),-btlog)$(if $(filter 1,$(PDTEST)),-pdtest)
@@ -68,7 +68,7 @@ check_sections = $(OBJDUMP) -h $(1) | awk '/^ *[0-9]+ / { name = $$2; getline; \
 help:
 	@echo "BOARD=station (default) or BOARD=iron selects the board for every target below, e.g. make loader BOARD=iron"
 	@echo "BTLOG=1 with make app or make flash builds the debug application into build/<board>-btlog/: its Bluetooth only broadcasts the log, no link (make btlog)"
-	@echo "PDTEST=1 with make app or make flash (station) builds the PD test application into build/station[-btlog]-pdtest/: with the iron out of the dock the wanted voltage alternates every 5 s between the rule's and 5 V"
+	@echo "PDTEST=1 with make app or make flash builds the PD test application into build/<board>[-btlog]-pdtest/: the station's wanted voltage alternates every 5 s between the rule's and 5 V with the iron out of the dock, the iron's steps 9, 12 and 5 V with no charge while a source is on USB-C"
 	@echo "make loader   build $(INSTALL_HEX): loader and app for the one-time install through the Miniware USB disk"
 	@echo "make app      build $(APP_HEX)"
 	@echo "make fonts    regenerate fw/app/fonts.c and fonts.h from vendor/fonts/ and fw/app/dial_ring.h"

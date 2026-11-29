@@ -239,8 +239,9 @@ PineSAM and PineTool clients use, so that a phone can stand in for the station l
   the chip (FUSB302B registers) on a software I2C bus, served by a 1 kHz timer interrupt at the lowest priority (the
   station's TMR3, the iron's TMR2). The station asks for the highest fixed PDO up to 12 V with 3 A or more, else for 5 V,
   and powers the dock with it; the iron asks for 5 V at min(the PDO's current, 3 A) only, searches for the CC for as long
-  as there is no source, and starts over when USB-C VBUS reads below 3.5 V or, without PD, the taken CC's BC_LVL reads 0. Neither sends Hard Reset. `PDTEST=1` (station)
-  builds the variant whose wanted voltage alternates every 5 s.
+  as there is no source, and starts over when USB-C VBUS reads below 3.5 V or, without PD, the taken CC's BC_LVL reads 0. Neither sends Hard Reset. `PDTEST=1` builds the variant
+  whose wanted voltage changes every 5 s: on the station the rule's and 5 V, on the iron 9, 12 and 5 V with no charge at all
+  while a source is on USB-C (neither PB4 nor the dock switch).
 - The iron charges the supercap from the USB-C input (`fw/app/charge.c`): with PSTOP = 1 it writes
   the SC8815 charging setup of the stock (VCELL 4.1 V, IBAT_LIM 3.05 A, charging mode) and an
   IBUS_LIM of the PD contract's current less 200 mA, without a contract from the source's BC_LVL (2, 1.5 or 3 A: default

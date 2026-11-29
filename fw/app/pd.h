@@ -59,7 +59,9 @@ struct pd_status {
     uint8_t rev;            /* the major PD revision of the caps, 0 none */
     uint8_t pdo_count;      /* the caps' PDO count, 0 none */
     uint8_t req_pos;        /* the last Request: position (0 none), voltage, current */
-    bool hv_block;          /* only 5 V is asked for now (the dock over-current, two failed transitions, PDTEST; the iron: only the latch) */
+    bool hv_block;          /* only 5 V is asked for now (the dock over-current, two failed transitions, PDTEST; the iron:
+                               only the latch, but in its PDTEST it flips with every step of the test, the trigger of the
+                               new choice, and means nothing there) */
     bool transition;        /* a change from the contract to another voltage runs, the Request up to PS_RDY */
     uint32_t pdo[PD_MAX_PDO];
     uint32_t req_mv, req_ma;

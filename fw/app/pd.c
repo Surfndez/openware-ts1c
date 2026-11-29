@@ -146,10 +146,10 @@
 #define BUDGET_RESERVE_MA   200u
 #define TICK_CLK            (F_SYS_HZ / 1000u)
 
-#if defined(BOARD_STATION)
 #define PDTEST_PERIOD_MS    5000u
+#define HV_OFF_TEST         0x02u       /* PDTEST: on the station the 5 V half of the cycle, on the iron a step of the test */
+#if defined(BOARD_STATION)
 #define HV_OFF_DOCK         0x01u       /* pd_hv_block() */
-#define HV_OFF_TEST         0x02u       /* PDTEST: the 5 V half of the cycle */
 #endif
 
 enum state {
@@ -209,7 +209,10 @@ static volatile uint8_t state = S_OFF;
 static volatile bool transition;        /* a voltage change cut the dock's power: until PS_RDY */
 #endif
 static volatile uint32_t contract_mv, contract_ma, budget_ma;
-static volatile uint8_t hv_off;         /* HV_OFF_*; stays 0 on the iron */
+static volatile uint8_t hv_off;         /* HV_OFF_*; stays 0 on the iron but in PDTEST */
+#if !defined(BOARD_STATION) && defined(PDTEST)
+static volatile uint32_t test_mv = PD_SAFE_MV;  /* PDTEST: the ceiling of the iron's choice, stepped by pd_poll() */
+#endif
 static bool no_rp;                      /* neither CC had an Rp: S_NO_PD on the station, S_CC on the iron */
 static uint8_t cc_taken, cc_taken_bc;   /* the CC taken, 0 none yet, and its BC_LVL */
 static uint8_t caps_rev;                /* the major PD revision of the caps kept, 0 none */
@@ -383,12 +386,16 @@ static bool hv_barred(void)
 
 /*
  * The station: the rule (pd_choose()) on the caps kept, with the voltages above 5 V barred as hv_barred() says. The iron:
- * PDO 1, the first step takes no more than 5 V.
+ * PDO 1, the first step takes no more than 5 V; in its PDTEST build the rule under the test's step (test_mv), 5 V for the
+ * first contract after a (re)connection and after two failed transitions.
  */
 static void choose(struct pd_choice *c)
 {
 #if defined(BOARD_STATION)
     pd_choose(caps, caps_count, hv_barred() ? PD_SAFE_MV : PD_HV_MAX_MV, rejected, c);
+#elif defined(PDTEST)
+    /* the first contract after a (re)connection at 5 V: charge.c drops the dock only within ~1.3 s of the CC */
+    pd_choose(caps, caps_count, hv_fails >= HV_FAILS_MAX || contract_pos == 0 ? PD_SAFE_MV : test_mv, rejected, c);
 #else
     pd_choose(caps, caps_count, PD_SAFE_MV, rejected, c);
 #endif
@@ -1045,6 +1052,22 @@ void pd_poll(void)
         }
     }
 #endif
+#elif defined(PDTEST)
+    {
+        /* The iron's test: in Ready the ceiling of the choice (the station's rule) steps 9 V, 12 V, 5 V every period. */
+        static const uint16_t steps[] = { 9000u, 12000u, PD_SAFE_MV };
+        static uint32_t test_at;
+        static unsigned step;
+
+        if (state != S_READY) {
+            test_at = now_ms + PDTEST_PERIOD_MS;
+        } else if ((int32_t)(now_ms - test_at) >= 0) {
+            test_mv = steps[step];
+            step = (step + 1u) % (sizeof(steps) / sizeof(steps[0]));
+            hv_off = (uint8_t)(hv_off ^ HV_OFF_TEST);   /* the interrupt's ready_check() chooses again */
+            test_at = now_ms + PDTEST_PERIOD_MS;
+        }
+    }
 #endif
 }
 

@@ -209,6 +209,20 @@ static bool dock_present(const struct sense *s)
     return s->dock_mv >= TS1C_DOCK_MIN_MV;
 }
 
+/*
+ * The PD test build (PDTEST): with a source on USB-C no charge at all, so neither PB4 nor the dock switch is on while
+ * the source steps 9, 12 and 5 V (USB-C first, as ever: through the dock switch its node would reach the contacts).
+ */
+static bool pdtest_hold(const struct sense *s)
+{
+#if defined(PDTEST)
+    return s->bc_lvl != 0;
+#else
+    (void)s;
+    return false;
+#endif
+}
+
 /* The PD sink is looking for the source's caps or negotiating: USB-C's limit is not known yet. */
 static bool pd_waiting(const struct pd_status *pd)
 {
@@ -581,11 +595,15 @@ void charge_tick(uint32_t ticks)
             log_printf("charge: node down to %ldmV %lus after otg, may charge\n", s->sc_vbus_mv,
                        (ticks - otg_stop_ticks) / 10u);
         }
-        if ((s->bc_lvl != 0 || dock_present(s)) && !usb_pd_wait && ntc_ok(s)) {
+        if ((s->bc_lvl != 0 || dock_present(s)) && !usb_pd_wait && ntc_ok(s) && !pdtest_hold(s)) {
             start(s, &pd, s_now);
         }
         break;
     case ON:
+        if (pdtest_hold(s)) {
+            stop(OFF, "PD test: source on CC", s_now, s);
+            break;
+        }
         /* a change of input: the other one started in the same tick, so that heat.c never sees the input off */
         if (input == IN_DOCK && s->bc_lvl != 0 && !usb_pd_wait) {
             stop(OFF, "source on CC, start again from USB-C", s_now, s);
@@ -677,7 +695,7 @@ bool charge_input_can_start(void)
     if (back == HOT && s->ntc2_dc < NTC_RESUME_DC) {
         back = OFF;
     }
-    return back == OFF && (s->bc_lvl != 0 || dock_present(s)) && ntc_ok(s);
+    return back == OFF && (s->bc_lvl != 0 || dock_present(s)) && ntc_ok(s) && !pdtest_hold(s);
 }
 
 void charge_dock_word_set(bool in, uint16_t mv, uint16_t budget_ma)

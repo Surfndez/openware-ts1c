@@ -127,8 +127,9 @@
   `pd_source_power_hv()` — то же по правилу по мощности (`pd_caps_power_hv()`): слово `TS1C_TEL_PD_HV` телеметрии. Строки лога
   `pd: chip id`, `pd: nvic ipr ...` (раз после `ble_init`), `pd: cc1 bc_lvl ...`, `pd: caps rev ...`, `pd: request ...`,
   `pd: accept`, `pd: contract ... longest service ...us`, `pd: no caps in 620 ms, soft reset`, `pd: soft reset failed, no PD`
-  и др. Сборка `PDTEST=1` (станция; `make app|flash PDTEST=1`, свой каталог `build/station[-btlog]-pdtest/`): пока паяльника нет в доке
-  и PD в Ready, желаемое напряжение раз в 5 с чередуется — правило, затем 5 V
+  и др. Сборка `PDTEST=1` (`make app|flash PDTEST=1`, свой каталог `build/<board>[-btlog]-pdtest/`): у станции, пока паяльника нет в доке
+  и PD в Ready, желаемое напряжение раз в 5 с чередуется — правило, затем 5 V; у паяльника в Ready потолок выбора (правило станции) раз в 5 с
+  идёт 9 V, 12 V, 5 V, а при источнике на USB-C заряда нет вовсе, ни от USB-C, ни от дока (`pdtest_hold()` в `charge.c`) — замер узла SC8815 при 9–12 V на USB-C
 - `fw/app/pd_msg.c`, `pd_msg.h` (обе платы, без железа) — сообщения PD: заголовок, разбор PDO, выбор PDO по правилу станции (`pd_choose()`: самый
   высокий напряжением) и по мощности (`pd_choose_power()`: среди фиксированных PDO ≤ потолка наибольшее V × I с током min(PDO, 3 A), при равенстве —
   меньшее напряжение; паяльник пока ей не пользуется), RDO, `pd_caps_hv()` и `pd_caps_power_hv()` (есть ли в caps фиксированный PDO выше 5 V по
@@ -344,8 +345,8 @@
   `make fault` (запись падения), `make dump` (только станция),
   `make screen` (только станция: кадр экрана в `build/station/screen.png`, на плате должна быть последняя сборка),
   `make fonts` (перегенерировать `fw/app/fonts.c`, `fonts.h` и `dial_ring.h`), `make screens` (экраны станции на компьютере в
-  `build/screens/`, без платы), `make pdtest` (хостовый тест `pd_msg.c`, без платы), `make clean`; `PDTEST=1` с `make app` или `make flash` (станция) — сборка с
-  чередованием напряжения PD, свой каталог `build/station[-btlog]-pdtest/`; `BTLOG=1` с `make app` или `make flash` — отладочная сборка с `ble_log.c`
+  `build/screens/`, без платы), `make pdtest` (хостовый тест `pd_msg.c`, без платы), `make clean`; `PDTEST=1` с `make app` или `make flash` — сборка с
+  чередованием напряжения PD, свой каталог `build/<board>[-btlog]-pdtest/`; `BTLOG=1` с `make app` или `make flash` — отладочная сборка с `ble_log.c`
   в `build/<board>-btlog/` (свой каталог: make 3.81 сравнивает время с точностью до секунды и в общем каталоге после смены
   флага мог не перекомпоновать образ);
   тулчейн — `arm-none-eabi-gcc` из `/opt/homebrew/bin`; хост станции — `STATION_HOST`; после каждой
