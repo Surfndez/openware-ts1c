@@ -1,7 +1,7 @@
 /*
  * The iron charges its supercapacitor from the USB-C input or the dock (charge.c), with the SC8815 set up as the
  * stock firmware sets it up for charging (sc_Init 0xEC98, sc_SetMode 0xED0C: 1S at 4.1 V, IBAT_LIM
- * 3.05 A) except VCELL 4.2 V until the cell itself reads 4.1 V (charge.c, cell_mv()), CTRL1, the end of charge judged by IBUS, and VINREG at 40x (100x from a 12 V dock), kept 0.3 V above the
+ * 3.05 A) except CTRL1, the end of charge judged by IBUS, and VINREG at 40x (100x from a 12 V dock), kept 0.3 V above the
  * supercapacitor within 3.72-4.48 V (charge.c). From any
  * 5 V source: the input current limit is the PD contract's current less 200 mA (pd.c), without a contract what the
  * source advertises on CC (BC_LVL 1, 2, 3 -> 2, 1.5, 3 A); when that changes the charge stops and starts again with the
