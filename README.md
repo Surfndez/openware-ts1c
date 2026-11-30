@@ -47,24 +47,24 @@ while the supercapacitor charges, its voltage and level, and the Bluetooth sign,
 
 | Phase | |
 |---|---|
-| ![](docs/screens/classic_nolink.png) | No link: the station searches for the iron |
-| ![](docs/screens/classic_off.png) | Heat off; `A: on` — button A turns it on |
-| ![](docs/screens/classic_dock.png) | In the dock: holding 150 °C, charging |
-| ![](docs/screens/classic_idle.png) | The rest at 150 °C on a 5 V charger |
-| ![](docs/screens/classic_heat.png) | Heating to 300 °C |
-| ![](docs/screens/classic_hold.png) | At the setpoint |
+| <img src="docs/screens/classic_nolink.png" width="256"> | No link: the station searches for the iron |
+| <img src="docs/screens/classic_off.png" width="256"> | Heat off; `A: on` — button A turns it on |
+| <img src="docs/screens/classic_dock.png" width="256"> | In the dock: holding 150 °C, charging |
+| <img src="docs/screens/classic_idle.png" width="256"> | The rest at 150 °C on a 5 V charger |
+| <img src="docs/screens/classic_heat.png" width="256"> | Heating to 300 °C |
+| <img src="docs/screens/classic_hold.png" width="256"> | At the setpoint |
 
 The seven home screens:
 
 **Classic** — the tip temperature in large digits, the setpoint after ▸, the heater's power, a power bar below.
 
-![](docs/screens/classic_heat.png)
+<img src="docs/screens/classic_heat.png" width="256">
 
 **Budget** — Classic with a budget bar in place of the power bar: what the input in use can give (`USB 9.9W`,
 `DOCK 4.6W`, `CAP ONLY` when the iron runs from its supercapacitor) against what the tip and the supercapacitor take;
 on the right the supercapacitor's charge (+) or draw (−) and the time left on it.
 
-![](docs/screens/budget_hold.png)
+<img src="docs/screens/budget_hold.png" width="256">
 
 **Power flow** — the iron's power path. The USB-C input on the left (what it can give is written along it) and the
 dock below reach the node through their switches; from the node the heater switch leads to the tip on the right; the
@@ -72,32 +72,32 @@ SC8815 converter and the supercapacitor hang on a branch. Chevrons move along th
 supercapacitor: its mode (`CHG`, `FULL`, `HEAT`, `OFF`, `ERR`) and power; bottom right the tip's power and the time
 `LEFT` on the supercapacitor or to `FULL`.
 
-![](docs/screens/flow_hold.png) ![](docs/screens/flow_dock.png)
+<img src="docs/screens/flow_hold.png" width="256"> <img src="docs/screens/flow_dock.png" width="256">
 
 **Dial** — a 0-450 °C scale lit up to the tip temperature, a triangle at the setpoint, the tip temperature inside,
 the power on the left, the setpoint on the right.
 
-![](docs/screens/dial_heat.png)
+<img src="docs/screens/dial_heat.png" width="256">
 
 **Graph** — the tip temperature, the setpoint (dotted) and the heater's power (columns below) over the last 64
 readings, one a second; the numbers are in the band.
 
-![](docs/screens/graph_heat.png)
+<img src="docs/screens/graph_heat.png" width="256">
 
 **Sources** — Graph with the input and the supercapacitor's power in the band, and the power columns split by source.
 
-![](docs/screens/sources_idle.png)
+<img src="docs/screens/sources_idle.png" width="256">
 
 **Trend** — the tip temperature in large digits over a strip of the last 128 readings: the temperature, the setpoint
 dashed, the power below.
 
-![](docs/screens/trend_heat.png)
+<img src="docs/screens/trend_heat.png" width="256">
 
 The menu: four rows with their values, a scroll bar, `N/11` in the band; the item being edited has its value between
 ◂ ▸. The PD page shows the PD state, the CC line and its Type-C current, the contract and the dock's budget, the
 source's PDOs and the longest service of the PD interrupt.
 
-![](docs/screens/menu_list.png) ![](docs/screens/menu_work.png) ![](docs/screens/menu_pd.png)
+<img src="docs/screens/menu_list.png" width="256"> <img src="docs/screens/menu_work.png" width="256"> <img src="docs/screens/menu_pd.png" width="256">
 
 ## Install
 

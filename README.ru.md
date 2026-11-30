@@ -46,24 +46,24 @@
 
 | Фаза | |
 |---|---|
-| ![](docs/screens/classic_nolink.png) | Нет связи: станция ищет паяльник |
-| ![](docs/screens/classic_off.png) | Нагрев выключен; `A: on` — кнопка A включает |
-| ![](docs/screens/classic_dock.png) | В доке: держит 150 °C, заряжается |
-| ![](docs/screens/classic_idle.png) | Покой на 150 °C на зарядке 5 V |
-| ![](docs/screens/classic_heat.png) | Разогрев до 300 °C |
-| ![](docs/screens/classic_hold.png) | На уставке |
+| <img src="docs/screens/classic_nolink.png" width="256"> | Нет связи: станция ищет паяльник |
+| <img src="docs/screens/classic_off.png" width="256"> | Нагрев выключен; `A: on` — кнопка A включает |
+| <img src="docs/screens/classic_dock.png" width="256"> | В доке: держит 150 °C, заряжается |
+| <img src="docs/screens/classic_idle.png" width="256"> | Покой на 150 °C на зарядке 5 V |
+| <img src="docs/screens/classic_heat.png" width="256"> | Разогрев до 300 °C |
+| <img src="docs/screens/classic_hold.png" width="256"> | На уставке |
 
 Семь главных экранов:
 
 **Classic** — температура жала крупно, уставка после ▸, мощность нагревателя, внизу полоса мощности.
 
-![](docs/screens/classic_heat.png)
+<img src="docs/screens/classic_heat.png" width="256">
 
 **Budget** — Classic, где вместо полосы мощности полоса бюджета: сколько может дать вход, от которого идёт питание
 (`USB 9.9W`, `DOCK 4.6W`, `CAP ONLY`, когда паяльник живёт от ионистора), против того, что берут жало и ионистор;
 справа — заряд (+) или расход (−) ионистора и сколько времени его хватит.
 
-![](docs/screens/budget_hold.png)
+<img src="docs/screens/budget_hold.png" width="256">
 
 **Power flow** — путь питания паяльника. Вход USB-C слева (вдоль него — сколько он может дать) и док снизу приходят
 через свои ключи в общий узел; из узла через ключ нагрева — к жалу справа; преобразователь SC8815 с ионистором — на
@@ -71,32 +71,32 @@
 `ERR`) и мощность; справа внизу — мощность жала и время: `LEFT` — сколько хватит ионистора, `FULL` — до полного
 заряда.
 
-![](docs/screens/flow_hold.png) ![](docs/screens/flow_dock.png)
+<img src="docs/screens/flow_hold.png" width="256"> <img src="docs/screens/flow_dock.png" width="256">
 
 **Dial** — шкала 0–450 °C, залитая до температуры жала, треугольник на уставке, температура внутри, мощность слева,
 уставка справа.
 
-![](docs/screens/dial_heat.png)
+<img src="docs/screens/dial_heat.png" width="256">
 
 **Graph** — температура жала, уставка (точками) и мощность нагревателя (столбики снизу) за последние 64 показания,
 по одному в секунду; числа — в полосе сверху.
 
-![](docs/screens/graph_heat.png)
+<img src="docs/screens/graph_heat.png" width="256">
 
 **Sources** — Graph, где в полосе ещё вход и мощность ионистора, а столбики мощности разделены по источнику.
 
-![](docs/screens/sources_idle.png)
+<img src="docs/screens/sources_idle.png" width="256">
 
 **Trend** — температура жала крупно над полосой из последних 128 показаний: температура, уставка штрихом, мощность
 снизу.
 
-![](docs/screens/trend_heat.png)
+<img src="docs/screens/trend_heat.png" width="256">
 
 Меню: четыре строки со значениями, полоса прокрутки, `N/11` в полосе сверху; у пункта в правке значение между ◂ ▸.
 Страница PD показывает состояние PD, линию CC и её ток Type-C, договор и бюджет дока, PDO источника и самое долгое
 обслуживание прерывания PD.
 
-![](docs/screens/menu_list.png) ![](docs/screens/menu_work.png) ![](docs/screens/menu_pd.png)
+<img src="docs/screens/menu_list.png" width="256"> <img src="docs/screens/menu_work.png" width="256"> <img src="docs/screens/menu_pd.png" width="256">
 
 ## Установка
 
