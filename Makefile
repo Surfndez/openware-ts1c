@@ -92,7 +92,7 @@ check_sections = $(OBJDUMP) -h $(1) | awk '/^ *[0-9]+ / { name = $$2; getline; \
 
 .DEFAULT_GOAL := help
 
-.PHONY: help loader app dist fonts screens pdtest flash info heat input log log-follow btlog fault dump screen station-env clean FORCE
+.PHONY: help loader app dist fonts screens pdtest web flash info heat input log log-follow btlog fault dump screen station-env clean FORCE
 
 help:
 	@echo "BOARD=station (default) or BOARD=iron selects the board for every target below, e.g. make loader BOARD=iron"
@@ -103,6 +103,7 @@ help:
 	@echo "make fonts    regenerate fw/app/fonts.c and fonts.h from vendor/fonts/, fw/app/dial_ring.h and fw/app/logo.c"
 	@echo "make screens  draw the station's home screens in every test state, the menu and the start screen with the firmware's code on this computer (host cc, Pillow) into build/screens/"
 	@echo "make pdtest   build and run the host test of fw/app/pd_msg.c (the PD messages, the choice of a PDO by either rule, CRC-32) on this computer"
+	@echo "make web      serve the Web Bluetooth app (web/) at http://localhost:8000 on this computer (Ctrl-C to stop)"
 	@echo "make dist     build both boards and write dist/STATION.HEX, IRON.HEX (for the Miniware updater), openware-ts1c-<version>-<board>-app.hex and SHA256SUMS"
 	@echo "STATION_HOST=user@host runs the USB targets below (flash, info, heat, input, log, log-follow, btlog, fault, dump, screen) on that host over ssh; empty (default): on this computer. Put it in local.mk"
 	@echo "make flash    build the app and flash it over USB"
@@ -150,6 +151,10 @@ PDTEST_BIN := build/pdtest/pd_msg_test
 $(PDTEST_BIN): tools/pdtest/pd_msg_test.c fw/app/pd_msg.c fw/app/pd_msg.h
 	mkdir -p $(@D)
 	cc -O1 -Wall -Wextra -Ifw/app tools/pdtest/pd_msg_test.c fw/app/pd_msg.c -o $@
+
+# The Web Bluetooth app: static files, no build; Web Bluetooth wants a secure context, which localhost is.
+web:
+	python3 -m http.server -d web 8000 --bind 127.0.0.1
 
 pdtest: $(PDTEST_BIN)
 	$<

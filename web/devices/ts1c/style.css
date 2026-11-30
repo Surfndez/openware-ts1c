@@ -1,0 +1,131 @@
+/* The TS1C module's own look (index.js links it while the module is mounted); the colours are the shell's (style.css). */
+
+/* ---- the home page */
+
+.panel {
+    display: block;
+    width: 100%;
+    height: auto;
+    border-radius: 6px;
+    touch-action: pan-y;
+    user-select: none;
+    -webkit-user-select: none;
+}
+
+.panel text {
+    font-family: ui-monospace, "Roboto Mono", "DejaVu Sans Mono", "Droid Sans Mono", Menlo, Consolas, monospace;
+    font-weight: 700;
+}
+
+/* text over a drawing: a dark edge around the letters */
+.panel text.clear {
+    paint-order: stroke;
+    stroke: var(--dark);
+    stroke-width: 6px;
+    stroke-linejoin: round;
+}
+
+.screens {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    margin: 12px 0 6px;
+}
+
+.screens .dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: #3a3a3a;
+}
+
+.screens .dot.on {
+    background: var(--cyan);
+}
+
+.screens .name {
+    margin-left: 8px;
+    font-size: 14px;
+    color: var(--cyan);
+}
+
+.setpoint {
+    display: grid;
+    grid-template-columns: 76px 1fr 76px;
+    align-items: center;
+    gap: 10px;
+    margin: 12px 0;
+}
+
+.setpoint .step {
+    height: 64px;
+    font-size: 34px;
+    line-height: 1;
+}
+
+.sp {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+}
+
+.sp-label {
+    font-size: 13px;
+    color: var(--muted);
+}
+
+.sp-value {
+    font-size: 30px;
+    font-weight: 700;
+    color: var(--cyan);
+    font-variant-numeric: tabular-nums;
+}
+
+button.heat {
+    width: 100%;
+    height: 72px;
+    font-size: 24px;
+    font-weight: 800;
+    letter-spacing: 1px;
+    color: var(--yellow);
+    background: transparent;
+    border: 2px solid var(--yellow);
+    border-radius: 14px;
+}
+
+button.heat.on {
+    color: var(--dark);
+    background: var(--yellow);
+}
+
+/* ---- the PD page */
+
+.facts .value {
+    text-align: right;
+}
+
+.pdos {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 6px;
+    padding: 8px 0;
+}
+
+.pdo {
+    padding: 4px 8px;
+    font-family: ui-monospace, "Roboto Mono", Menlo, monospace;
+    font-size: 14px;
+    color: var(--cyan);
+    border: 1px solid var(--cyan);
+    border-radius: 6px;
+}
+
+.pd .empty {
+    margin: 40px 0;
+    text-align: center;
+    font-size: 22px;
+    font-weight: 700;
+    color: var(--cyan);
+}

@@ -1,0 +1,53 @@
+/* The TS1C soldering iron on our own firmware (openware-ts1c): the app in place of its station. */
+
+import { localStore, memoryStore } from '../../src/shell/storage.js';
+import { createFakeTransport } from './fake.js';
+import { BULK_SERVICE, SETTINGS_SERVICE } from './protocol.js';
+import { mountApp } from './ui/app.js';
+
+const STYLE_URL = new URL('./style.css', import.meta.url).href;
+
+let unmountApp = null;
+let style = null;
+
+/* The module's stylesheet, linked while it is mounted. */
+function linkStyle() {
+    style = document.createElement('link');
+    style.rel = 'stylesheet';
+    style.href = STYLE_URL;
+    document.head.append(style);
+}
+
+export default {
+    id: 'ts1c',
+    name: 'TS1C soldering iron',
+    services: [BULK_SERVICE],
+    optionalServices: [SETTINGS_SERVICE],
+
+    mount(container, transport) {
+        linkStyle();
+        unmountApp = mountApp(container, transport, localStore);
+    },
+
+    unmount() {
+        unmountApp?.();
+        unmountApp = null;
+        style?.remove();
+        style = null;
+    },
+
+    /* ?demo=<state> (fake.js), with &screen=<0..6> for the home screen and &page=settings|pd|versions for a page. */
+    demo(container, params) {
+        const transport = createFakeTransport(params.get('demo'));
+
+        if (transport === null) {
+            return false;
+        }
+        linkStyle();
+        unmountApp = mountApp(container, transport, memoryStore(), {
+            screen: params.has('screen') ? Number(params.get('screen')) : null,
+            page: params.get('page'),
+        });
+        return true;
+    },
+};
