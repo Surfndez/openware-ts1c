@@ -359,6 +359,16 @@
 - `fw/app/led_iron.c` (только паяльник) — светодиод в хвосте PB12 (1 — горит, выход 20 мА, как у стока): период 500 мс
   (`TMOS_GetSystemClock()`), горит долю периода по заряду ионистора по энергии (V²) между 2.6 и 4.1 V — на пустом весь
   период, на полном 25 мс; SC8815 не отвечает — горит постоянно; запись порта B под `irq_save` (порт B пишут прерывания TMR1 и PD)
+- `web/` — приложение для телефона на Web Bluetooth вместо станции (README «Phone app», решения — `docs/SPEC.md` §1): статические
+  ES-модули без сборки и зависимостей; `web/src/shell/` — общее для всех устройств Miniware (транспорт `webble.js`, страницы, свайп,
+  wake lock, хранение), `web/devices/index.js` — реестр модулей устройств (сервисы для окна выбора браузера, mount/unmount),
+  `web/devices/ts1c/` — паяльник: `protocol.js` — зеркало `ironos.h` (менять вместе), `link.js` — опрос и записи, как `ble_station.c`,
+  `station.js` — логика `home_station.c` и `ui_station.c` без рисования, `settings.js` — настройки в localStorage (без Preheat, Back
+  Light, No-PD Heat, дока и PD станции), `ui/` — экраны в SVG, `fake.js` — поддельный паяльник `?demo=heat|off|hold|boost|idle|dock|charge|nolink`.
+  `make web` — http://localhost:8000; на GitHub Pages его выкладывает `.github/workflows/pages.yml` при пуше в main. Проверка на живом
+  паяльнике — Pixel 3 из Netmap (adb 10.31.41.11:5555): `adb reverse tcp:8000 tcp:8000`, Chrome на телефоне по http://localhost:8000,
+  станцию на время — в загрузчик (`ts1c.py --board station reset --loader` на ВМ стенда, обратно — `reset`): пока станция на связи,
+  паяльник в эфире не виден (донгл ВМ за 8 с его не услышал, со станцией в загрузчике — услышал)
 - `tools/ts1c.py [--board station|iron]` — `info`, `read`, `reset`, `heat`, `input` (в том числе `dock-out|dock-in|dock-auto`, подмена датчика дока станции; у паяльника `button-down|button-up|tap|tapN` — кнопка на ручке), `flash FILE.hex`, `log [-f]`, `fault [--clear]`,
   `screen ADDR OUT.png` (кадр экрана станции в PNG) по USB; `tools/dump.py` — снимает флеш; `tools/mkhex.py` — переписывает hex от objcopy в форму
   родного файла (и склеивает несколько); `tools/mkfont.py`, `tools/mkdial.py`, `tools/mklogo.py` — генераторы `fonts.c`, `dial_ring.h` и `logo.c` (`make fonts`); `tools/screens.py` и
@@ -394,7 +404,7 @@
   `make fault` (запись падения), `make dump` (только станция),
   `make screen` (только станция: кадр экрана в `build/station/screen.png`, на плате должна быть последняя сборка),
   `make fonts` (перегенерировать `fw/app/fonts.c`, `fonts.h`, `dial_ring.h` и `logo.c`), `make screens` (экраны станции на компьютере в
-  `build/screens/`, без платы), `make pdtest` (хостовый тест `pd_msg.c`, без платы), `make dist` (релизные файлы обеих плат), `make clean` (и `dist/`); `PDTEST=1` с `make app` или `make flash` — сборка с
+  `build/screens/`, без платы), `make pdtest` (хостовый тест `pd_msg.c`, без платы), `make web` (приложение для телефона на http://localhost:8000), `make dist` (релизные файлы обеих плат), `make clean` (и `dist/`); `PDTEST=1` с `make app` или `make flash` — сборка с
   чередованием напряжения PD, свой каталог `build/<board>[-btlog]-pdtest/`; `BTLOG=1` с `make app` или `make flash` — отладочная сборка с `ble_log.c`
   в `build/<board>-btlog/` (свой каталог: make 3.81 сравнивает время с точностью до секунды и в общем каталоге после смены
   флага мог не перекомпоновать образ);

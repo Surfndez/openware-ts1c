@@ -150,8 +150,8 @@ Where no USB data lines reach the board (on a USB PD charger, say), the log can 
 
 ## Bluetooth demo
 
-The application runs the WCH BLE library and speaks the IronOS Bluetooth protocol, the one the
-PineSAM and PineTool clients use, so that a phone can stand in for the station later.
+The application runs the WCH BLE library and speaks the IronOS Bluetooth protocol with characteristics of its own; the
+station and the phone app (`web/`, below) are its clients.
 
 - The iron is a peripheral. It advertises as `Pinecil-XXXXXXXX` (the low and high 32 bits of the
   device id XORed, as IronOS; the device id is the MAC) with the IronOS Bulk service UUID
@@ -231,6 +231,16 @@ PineSAM and PineTool clients use, so that a phone can stand in for the station l
   for more 2 s later with the power left on, as the stock's ladder does: 12 V switched onto them at once tripped the
   over-current. The sensor can be forced for a lift emulator: `make input KEY=dock-out`,
   `dock-in` or `dock-auto` (the real one); the dock power, the word sent to the iron and the heat-on at a lift follow it.
+- The phone app (`web/`, README "Phone app") stands in for the station: static ES modules, no build, no dependencies.
+  `web/src/shell/` is the same for every Miniware device (the Web Bluetooth transport `webble.js`, the pages, the swipe,
+  the screen wake lock, the storage); `web/devices/index.js` lists the device modules, each with its services for the
+  browser's chooser and its mount/unmount; TS1C is the only one, `web/devices/ts1c/`: `protocol.js` mirrors
+  `fw/app/ironos.h` (change them together), `link.js` reads and writes as `ble_station.c` does (the telemetry 0.25 s
+  after each read, the PD snapshot once a second, SetTemperature and the settings queued, a reconnect after a
+  disconnect), `station.js` is the logic of `home_station.c` and `ui_station.c` without the drawing, `settings.js` the
+  settings in localStorage, `ui/` the screens as SVG, `fake.js` the fake iron of `?demo=`. `make web` serves it at
+  http://localhost:8000; `.github/workflows/pages.yml` publishes `web/` on GitHub Pages on a push to main. The iron holds
+  one link: while the station is linked, the iron does not advertise and the phone does not find it.
 - `make log` and `make log BOARD=iron` show both ends: `ble: found ...`, `ble: DeviceID ...`,
   `ble: BulkData ...`, `ble: telemetry ...` on the station, `ble: advertising as ...`, `ble: connected to ...` on the iron.
 - The iron measures without heating (`fw/app/sense.c`, software I2C in `fw/app/i2c.c`): every 100 ms the USB-C input
@@ -329,7 +339,7 @@ PineSAM and PineTool clients use, so that a phone can stand in for the station l
   `otg` is stopped by `charge.c` when the iron comes into the dock (its request waits for the iron to leave).
   `off` stops TMR0, TMR1, the reverse mode (PSTOP = 1) and the current source (PB0 = 0) in the USB
   request handler itself.
-  Over Bluetooth (PineTool, PineSAM) SetTemperature 1..400 starts `reg` at that setpoint or changes it
+  Over Bluetooth (the station, the phone app) SetTemperature 1..400 starts `reg` at that setpoint or changes it
   in place, 0 is `off`, a larger value is refused with an ATT error; when the link is lost the heat
   stops if its last command (a start or a setpoint) came over Bluetooth, not after a USB command.
   Reading SetTemperature gives the setpoint held now, 0 unless `reg` runs.

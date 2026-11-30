@@ -21,7 +21,7 @@ The iron:
 | 5 V charger without PD | Does not charge: the charger stays off without a PD contract of 30 W or more | Charges at the current the charger advertises on CC (2 A through a USB-A cable) or its PD contract's less 0.2 A: from 2.6 to 4.1 V in about 8 minutes at 5 V 1.9 A. Then heats from the supercapacitor at full power |
 | USB PD | Takes the highest fixed PDO | Takes up to 12 V, the PDO with the most power, so 9 V 2 A and 12 V 1.5 A count too. At 9-12 V it heats straight from the cable and charges between the pulses |
 | Low charge | Below 30 % the boost is off until a charge from PD or the dock | Heating from the supercapacitor below 2.98 V (the stock's 30 %), the boost is off and the iron holds the working temperature. Any charge, 5 V too, lifts it until the supercapacitor reads below 2.98 V again. Heating stops at 2.6 V |
-| Phone | Talks only to its station, over Miniware's own radio protocol | Speaks the IronOS Bluetooth protocol: [PineSAM](https://github.com/builder555/PineSAM) on a phone sets the temperature without the station, and the heat goes off when the phone disconnects. All telemetry goes out over Bluetooth |
+| Phone | Talks only to its station, over Miniware's own radio protocol | The [phone app](#phone-app) takes the station's place: the same screens and settings, the heat goes off when the phone disconnects. All telemetry goes out over Bluetooth |
 | Rest | Sleep temperature and sleep time, set on the station | No sleep: the accelerometer does not answer on the author's iron. On a 5 V charger out of the dock, with the station not linked, a short press of the button switches between the working temperature and a rest at 150 °C, in which it charges. The heat goes off after Idle Time (40 min by default) from the start or the last press |
 | Button | Held out of the dock: 400 °C. Three short presses: off | Held for longer than 0.5 s out of the dock: Boost Temp (400 °C by default). Three short presses: off. One press: on at the last temperature. While the station is linked, one press and three presses do nothing: the heat is the station's |
 | LED | Lit while it works; blinks 100 ms on, 100 ms off at a low charge, 1 s on, 1 s off in the dock or on a PD charge | Shows the supercapacitor's charge every 0.5 s: lit all the time on an empty one, the fuller, the shorter the flash |
@@ -112,6 +112,26 @@ and the iron's.
 <img src="docs/screens/menu_work.png" width="256">
 
 <img src="docs/screens/menu_pd.png" width="256">
+
+## Phone app
+
+A web page that takes the station's place: <https://vvzvlad.github.io/openware-ts1c/>. Open it in a browser with Web
+Bluetooth — Chrome on Android or on a computer, [Bluefy](https://apps.apple.com/app/bluefy-web-ble-browser/id1492822055)
+on an iPhone (Safari has no Web Bluetooth) — and press Connect; the browser lists the iron as `Pinecil-XXXXXXXX`. The
+iron holds one link at a time, so switch the station off first: while it runs, it holds the iron and the phone does not
+see it.
+
+It does what the station does: the seven home screens laid out for a phone (swipe across the screen for the next one),
+− and + for the working temperature, a button to turn the heat on and off, and the settings Work Temp, Boost Temp, Idle
+Time, Temp Unit, Temp Step and Screen, the iron's PD page and its version. The settings are kept in the browser and
+written to the iron at every link. What belongs to the station's own hardware is not there: the dock, Preheat Temp,
+Back Light, the station's PD. There is no No-PD Heat either: with a phone the iron heats from any 5 V. On a 5 V
+charger out of the dock the heat button starts the rest at 150 °C; a press of the handle's button switches to the
+working temperature and back. While the app is linked the phone's screen stays on: the iron turns off a heat started
+over Bluetooth when the link is lost.
+
+`make web` serves it at <http://localhost:8000> on a computer; `?demo=heat` (also `off`, `hold`, `boost`, `idle`,
+`dock`, `charge`, `nolink`) runs it on a fake iron.
 
 ## Install
 
