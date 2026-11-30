@@ -71,7 +71,9 @@
 `ERR`) и мощность; справа внизу — мощность жала и время: `LEFT` — сколько хватит ионистора, `FULL` — до полного
 заряда.
 
-<img src="docs/screens/flow_hold.png" width="256"> <img src="docs/screens/flow_dock.png" width="256">
+<img src="docs/screens/flow_hold.png" width="256">
+
+<img src="docs/screens/flow_dock.png" width="256">
 
 **Dial** — шкала 0–450 °C, залитая до температуры жала, треугольник на уставке, температура внутри, мощность слева,
 уставка справа.
@@ -96,7 +98,11 @@
 Страница PD показывает состояние PD, линию CC и её ток Type-C, договор и бюджет дока, PDO источника и самое долгое
 обслуживание прерывания PD.
 
-<img src="docs/screens/menu_list.png" width="256"> <img src="docs/screens/menu_work.png" width="256"> <img src="docs/screens/menu_pd.png" width="256">
+<img src="docs/screens/menu_list.png" width="256">
+
+<img src="docs/screens/menu_work.png" width="256">
+
+<img src="docs/screens/menu_pd.png" width="256">
 
 ## Установка
 

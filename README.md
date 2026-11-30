@@ -72,7 +72,9 @@ SC8815 converter and the supercapacitor hang on a branch. Chevrons move along th
 supercapacitor: its mode (`CHG`, `FULL`, `HEAT`, `OFF`, `ERR`) and power; bottom right the tip's power and the time
 `LEFT` on the supercapacitor or to `FULL`.
 
-<img src="docs/screens/flow_hold.png" width="256"> <img src="docs/screens/flow_dock.png" width="256">
+<img src="docs/screens/flow_hold.png" width="256">
+
+<img src="docs/screens/flow_dock.png" width="256">
 
 **Dial** — a 0-450 °C scale lit up to the tip temperature, a triangle at the setpoint, the tip temperature inside,
 the power on the left, the setpoint on the right.
@@ -97,7 +99,11 @@ The menu: four rows with their values, a scroll bar, `N/11` in the band; the ite
 ◂ ▸. The PD page shows the PD state, the CC line and its Type-C current, the contract and the dock's budget, the
 source's PDOs and the longest service of the PD interrupt.
 
-<img src="docs/screens/menu_list.png" width="256"> <img src="docs/screens/menu_work.png" width="256"> <img src="docs/screens/menu_pd.png" width="256">
+<img src="docs/screens/menu_list.png" width="256">
+
+<img src="docs/screens/menu_work.png" width="256">
+
+<img src="docs/screens/menu_pd.png" width="256">
 
 ## Install
 
