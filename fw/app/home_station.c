@@ -34,8 +34,9 @@ _Static_assert(SCREEN_COUNT == SET_SCREEN_COUNT, "the Screen item picks one of t
 #define BUDGET_FULL_DW  360             /* the right end of the budget bar, a square root scale */
 #define HIST_LEN        128             /* readings kept: Trend shows 128 of them, Graph 64 */
 #define READY_BELOW_DC  50              /* the tip at most 5 C under the setpoint counts as at it (READY) */
-#define VBAT_AVG_K      4               /* the shown supercap voltage: each history reading moves it by 1/4 of the way */
+#define CAP_AVG_K       4               /* the shown supercap voltage and current: each history reading moves them by 1/4 */
 #define CAP_HYST_MV     50              /* a battery cell goes on or off only this far past its boundary */
+#define CAP_FLOW_ON_DW  2               /* Power flow: the charge shows flowing from 0.2 W, and stops at 0 */
 #define BAND_H          16              /* rows 0..15 glow yellow, 16..63 cyan */
 #define PLOT_Y0         18              /* the top of the graphs of Graph and Sources */
 
@@ -74,20 +75,32 @@ static unsigned hist_next;              /* where the next reading goes */
 static unsigned hist_count;
 static bool cap_warm;                   /* the current run on the supercapacitor is past its heat-up */
 /*
- * The supercapacitor's voltage the screens show, x VBAT_AVG_K: an exponential average of the history's readings (a time
- * constant of about 4 s), since a single reading lands in or between the heater's pulses and sags or not with them.
+ * The supercapacitor's voltage and current the screens show, x CAP_AVG_K: exponential averages of the history's readings
+ * (a time constant of about 4 s), since a single reading lands in or between the heater's pulses and sags or not with
+ * them, and near the end of a charge its current reads now about 0, now about 50 mA. The current's average holds the
+ * readings of the current charge only: under the heat from the supercapacitor it reads the pulses' discharge, up to 8 A.
  */
-static int32_t vbat_avg;
+static int32_t vbat_avg, ibat_avg;
+static bool ibat_charge;                /* ibat_avg holds the readings of a charge that goes on */
 static int8_t cap_shown[6] = { -1, -1, -1, -1, -1, -1 };     /* the battery level shown, per number of cells; -1 none */
+static bool cap_flowing;                /* Power flow shows the charge of the supercapacitor flowing */
+
+/* One step of such an average: v moves acc by 1/CAP_AVG_K of the way; the first reading is taken whole. */
+static int32_t avg_step(int32_t acc, int32_t v, bool first)
+{
+    return first ? v * CAP_AVG_K : acc + v - acc / CAP_AVG_K;
+}
 
 void home_station_sample(const struct station_link *link)
 {
     const int32_t *tel = link->tel;
     struct sample *s = &hist[hist_next];
     int32_t tip = tel[TS1C_TEL_TIP_DC];
-    int32_t vbat = tel[TS1C_TEL_VBAT_MV];
+    bool charge_on = tel[TS1C_TEL_CHARGE_STATE] == TS1C_TEL_CHARGE_ON;
 
-    vbat_avg = hist_count == 0 ? vbat * VBAT_AVG_K : vbat_avg + vbat - vbat_avg / VBAT_AVG_K;
+    vbat_avg = avg_step(vbat_avg, tel[TS1C_TEL_VBAT_MV], hist_count == 0);
+    ibat_avg = charge_on ? avg_step(ibat_avg, tel[TS1C_TEL_IBAT_MA], !ibat_charge) : 0;
+    ibat_charge = charge_on;
 
     s->tip_dc = (int16_t)(tip < -32768 ? -32768 : tip > 32767 ? 32767 : tip);
     s->power_dw = (uint16_t)tel[TS1C_TEL_POWER_DW];
@@ -112,6 +125,8 @@ void home_station_clear(void)
     for (unsigned i = 0; i < sizeof cap_shown; i++) {
         cap_shown[i] = -1;
     }
+    ibat_charge = false;
+    cap_flowing = false;
 }
 
 /* How many of the last n readings there are. */
@@ -321,9 +336,9 @@ static void state(struct st *st, const struct station_link *link, bool heat_on, 
     st->sc_ok = tel[TS1C_TEL_SC_OK] != 0;
     st->power_dw = tel[TS1C_TEL_POWER_DW];
     st->duty = tel[TS1C_TEL_DUTY_PERMILLE];
-    st->vbat_mv = hist_count != 0 ? div_round(vbat_avg, VBAT_AVG_K) : (int)tel[TS1C_TEL_VBAT_MV];
+    st->vbat_mv = hist_count != 0 ? div_round(vbat_avg, CAP_AVG_K) : (int)tel[TS1C_TEL_VBAT_MV];
     st->vbus_mv = tel[TS1C_TEL_VBUS_MV];
-    st->ibat_ma = tel[TS1C_TEL_IBAT_MA];
+    st->ibat_ma = ibat_charge ? div_round(ibat_avg, CAP_AVG_K) : (int)tel[TS1C_TEL_IBAT_MA];
     st->ibus_ma = tel[TS1C_TEL_IBUS_MA];
     st->vin_mv = tel[TS1C_TEL_VIN_MV];
     st->dock_mv = tel[TS1C_TEL_DOCK_MV];
@@ -1038,7 +1053,9 @@ static void home_flow(const struct st *st, unsigned phase)
     }
     /* the SC8815 and the supercap towards the rear: charging moves the energy left, the boost right */
     int d = m.sc == SC_CHARGE ? -1 : m.sc == SC_BOOST ? 1 : 0;
-    bool cap_flow = d != 0 && (m.sc != SC_CHARGE || m.p_cap > 0);
+
+    cap_flowing = m.sc == SC_CHARGE && (m.p_cap >= CAP_FLOW_ON_DW || (cap_flowing && m.p_cap > 0));
+    bool cap_flow = d != 0 && (m.sc != SC_CHARGE || cap_flowing);
 
     lane_h(SC_X + 13, NODE_X - 2, AXIS_Y, cap_flow ? LANE_FLOW : node, d, phase, 4);
     oled_dotted = m.sc == SC_STOP || m.sc == SC_UNKNOWN;
