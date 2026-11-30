@@ -1,0 +1,76 @@
+name: build
+
+on:
+  push:
+    branches: ['**']
+    tags: ['v[0-9]*']
+  pull_request:
+
+env:
+  # The WCH CH579 SDK is not in the repository; the Makefile needs three files of it.
+  WCH_SDK_URL: https://file.wch.cn/download/file?id=280
+  WCH_SDK_SHA256: 4a55b3c1dd036b00f8960ea331def97f13a31ad9217bbfa84ef45676a383889c
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0              # the version comes from git describe: all history and tags
+
+      - name: Install the toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-arm-none-eabi unzip zip
+
+      - name: Cache the WCH SDK
+        id: sdk-cache
+        uses: actions/cache@v4
+        with:
+          path: CH579EVT.ZIP
+          key: wch-sdk-${{ env.WCH_SDK_SHA256 }}
+
+      - name: Download the WCH SDK
+        if: steps.sdk-cache.outputs.cache-hit != 'true'
+        run: curl -fL --retry 3 -o CH579EVT.ZIP "$WCH_SDK_URL"
+
+      - name: Unpack the WCH SDK
+        run: |
+          echo "$WCH_SDK_SHA256  CH579EVT.ZIP" | sha256sum -c -
+          mkdir -p vendor/wch/ble
+          unzip -j CH579EVT.ZIP EVT/EXAM/BLE/LIB/CH57xBLE.lib EVT/EXAM/BLE/LIB/CH57xBLE_LIB.H -d vendor/wch/ble
+          unzip -j CH579EVT.ZIP EVT/EXAM/SRC/StdPeriphDriver/inc/CH579SFR.h -d vendor/wch
+
+      - name: Host tests
+        run: make pdtest
+
+      - name: Build both boards
+        run: make dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test -f "dist/openware-ts1c-$GITHUB_REF_NAME-station.zip"   # the version in the files is the tag
+          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --title "$GITHUB_REF_NAME" \
+            --notes-file .github/release-notes.md --generate-notes
