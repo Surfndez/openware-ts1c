@@ -124,11 +124,12 @@ Station:
 
 Iron:
 
-1. Unplug the iron and wait a few seconds for it to switch off. Holding the handle's button, plug its USB-C into a
-   computer: a disk `TS1C_xxxx` appears.
-2. Copy `IRON1.HEX`, then `IRON2.HEX`. The iron's disk does not come back after a copy by itself: unplug and replug
-   it with the button held, and if no file reads `.RDY`, copy the file once more under a new name.
-3. Unplug the iron and plug it in again.
+1. Take the iron out of the dock, unplug it and wait a few seconds for it to switch off. Holding the handle's button,
+   plug its USB-C into a computer: a disk `TS1C_xxxx` appears.
+2. Copy `IRON1.HEX` onto it. The disk comes back with `IRON1.ERR`.
+3. Copy `IRON2.HEX`. It becomes `IRON2.RDY`. If the disk does not come back after a copy, unplug and replug the iron
+   with the button held, and if no file reads `.RDY`, copy the file once more under a new name.
+4. Unplug the iron and plug it in again.
 
 Copying:
 
