@@ -19,7 +19,7 @@
  * from the contract).
  *
  * The iron also measures (sense.c), logs its values once a minute instead of "alive" and charges its
- * supercapacitor from USB-C or the dock (charge.c). A vendor request (heat.c) measures the tip resistance, runs the
+ * supercapacitor from USB-C or the dock (charge.c); its tail LED shows the supercapacitor's level (led_iron.c). A vendor request (heat.c) measures the tip resistance, runs the
  * SC8815 in reverse mode at 12 V and, in that mode, fires one 100 ms heater pulse or holds the tip at a setpoint.
  */
 
@@ -32,6 +32,7 @@
 #include "dock_station.h"
 #include "heat.h"
 #include "ironos.h"
+#include "led_iron.h"
 #include "pd.h"
 #include "sense.h"
 #include "ui_station.h"
@@ -110,6 +111,7 @@ int main(void)
     sense_init();
     charge_init();
     heat_init();
+    led_init();
 #else
     dock_station_init();
     ui_station_init();
@@ -144,6 +146,7 @@ int main(void)
         }
 #if defined(BOARD_IRON)
         heat_poll();
+        led_poll();
         pd_poll();
         power_hold_poll(ticks * (1000u / TICK_HZ));
 #else

@@ -19,6 +19,7 @@ The iron:
 | Phone | Talks only to its station, over Miniware's own radio protocol | Speaks the IronOS Bluetooth protocol: [PineSAM](https://github.com/builder555/PineSAM) on a phone sets the temperature without the station, and the heat goes off when the phone disconnects. All telemetry goes out over Bluetooth |
 | Rest | Sleep temperature and sleep time, set on the station | No sleep: the accelerometer does not answer on the author's iron. On a 5 V charger out of the dock, with the station not linked, a short press of the button switches between the working temperature and a rest at 150 °C, in which it charges. The heat goes off after Idle Time (40 min by default) from the start or the last press |
 | Button | Held out of the dock: 400 °C. Three short presses: off | Held for longer than 0.5 s out of the dock: Boost Temp (400 °C by default). Three short presses: off. One press: on at the last temperature. While the station is linked, one press and three presses do nothing: the heat is the station's |
+| LED | Lit while it works; blinks 100 ms on, 100 ms off at a low charge, 1 s on, 1 s off in the dock or on a PD charge | Shows the supercapacitor's charge every 0.5 s: lit all the time on an empty one, the fuller, the shorter the flash |
 | Supercapacitor overheat | Its protection never fires: the second pair of thresholds overwrites the flag | The charge stops above 50 °C on the supercapacitor and when its sensor is open |
 
 The station:

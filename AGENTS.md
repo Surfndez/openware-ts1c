@@ -329,6 +329,9 @@
   До первой команды rtip,
   otg или reg выводы нагрева не тронуты, после неё PA3, PA6, PB1, PB0 — выходы в 0. Включать rtip, otg,
   pulse и reg на паяльнике — только по слову владельца
+- `fw/app/led_iron.c` (только паяльник) — светодиод в хвосте PB12 (1 — горит, выход 20 мА, как у стока): период 500 мс
+  (`TMOS_GetSystemClock()`), горит долю периода по заряду ионистора по энергии (V²) между 2.6 и 4.1 V — на пустом весь
+  период, на полном 25 мс; SC8815 не отвечает — горит постоянно; запись порта B под `irq_save` (порт B пишут прерывания TMR1 и PD)
 - `tools/ts1c.py [--board station|iron]` — `info`, `read`, `reset`, `heat`, `input` (в том числе `dock-out|dock-in|dock-auto`, подмена датчика дока станции), `flash FILE.hex`, `log [-f]`, `fault [--clear]`,
   `screen ADDR OUT.png` (кадр экрана станции в PNG) по USB; `tools/dump.py` — снимает флеш; `tools/mkhex.py` — переписывает hex от objcopy в форму
   родного файла (и склеивает несколько); `tools/mkfont.py`, `tools/mkdial.py` — генераторы `fonts.c` и `dial_ring.h` (`make fonts`); `tools/screens.py` и

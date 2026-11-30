@@ -334,7 +334,9 @@ PineSAM and PineTool clients use, so that a phone can stand in for the station l
   press of the button with no station linked (it starts `reg` at the last setpoint, in work), SetTemperature or the
   station's lift. While the station is linked a single press and the three-press series do nothing (`heat: button, the
   station is linked: nothing` for the single one): the station controls the heat; the hold for the boost and the
-  restart of the shutdown time stay. In the dock
+  restart of the shutdown time stay. The tail LED (PB12, `led_iron.c`) shows the supercap's level: every 500 ms it is
+  lit for a share that shrinks with the energy between 2.6 and 4.1 V, the whole period on an empty one, 25 ms on a full
+  one, all the time while the SC8815 does not answer. In the dock
   the setpoint is at most the preheat setting (250 °C at the factory, and at most 150 °C on USB). The settings are in the
   iron's RAM and are factory values after a reset: the station writes them at every link; a phone can change the
   shutdown time (0..60 min, 0 never) with the standard IronOS setting until the next reset or station link; values out
