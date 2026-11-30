@@ -1,6 +1,9 @@
 # TS1C firmware (station or iron): the resident loader, the application, and flashing over USB.
 
-CROSS   := /opt/homebrew/bin/arm-none-eabi-
+# Settings of this checkout, not committed (STATION_HOST, CROSS, ...).
+-include local.mk
+
+CROSS   ?= arm-none-eabi-
 CC      := $(CROSS)gcc
 AR      := $(CROSS)ar
 OBJCOPY := $(CROSS)objcopy
@@ -8,10 +11,15 @@ OBJDUMP := $(CROSS)objdump
 NM      := $(CROSS)nm
 SIZE    := $(CROSS)size
 
-# The board (BOARD=station or BOARD=iron) sits on USB of this host; tools/ts1c.py runs there.
-STATION_HOST ?= root@10.31.41.232
+# The board (BOARD=station or BOARD=iron) sits on USB of this computer, where tools/ts1c.py runs; with STATION_HOST=user@host
+# it sits on that host instead, and the tools are copied there and run over ssh.
+STATION_HOST ?=
 SSH          := /usr/bin/ssh -o BatchMode=yes
 REMOTE_DIR   := ts1c_fw
+
+# $(call on_board,FILES,SCRIPT AND ARGUMENTS[,SSH OPTIONS[,REMOTE INTERPRETER]]): runs a script of tools/ on the board's host.
+on_board = $(if $(STATION_HOST),rsync -aR -e '$(SSH)' $(1) $(STATION_HOST):$(REMOTE_DIR)/ && \
+    $(SSH) $(3) $(STATION_HOST) "cd $(REMOTE_DIR) && $(or $(4),.venv/bin/python) $(2)",python3 $(2))
 
 BOARD ?= station
 ifeq ($(filter $(BOARD),station iron),)
@@ -34,6 +42,27 @@ PDTEST_DEF := $(if $(filter 1,$(PDTEST)),-DPDTEST)
 # Identifies one build of the application: the loader reports it back after a flash.
 IMAGE_ID := $(shell date +%s)
 
+# The version of the application: git describe of the nearest tag vX.Y.Z (v0.1.0, v0.1.0-3-gabc1234-dirty, a bare hash
+# before the first tag; unknown outside a git checkout). The image carries it as a string, whose address is in vector slot 8 (startup.S, version.c).
+VERSION ?= $(or $(shell git describe --tags --always --dirty --match 'v[0-9]*' 2>/dev/null),unknown)
+
+# The WCH SDK files the firmware and the screens harness are built with; they are not in the repository.
+WCH_FILES := vendor/wch/CH579SFR.h vendor/wch/ble/CH57xBLE.lib vendor/wch/ble/CH57xBLE_LIB.H
+
+define WCH_MISSING
+the WCH CH579 SDK is not part of the repository; download CH579EVT.ZIP (version 2.8) from https://www.wch.cn/downloads/CH579EVT_ZIP.html (direct: https://file.wch.cn/download/file?id=280) and unpack it with
+mkdir -p vendor/wch/ble
+unzip -j CH579EVT.ZIP EVT/EXAM/BLE/LIB/CH57xBLE.lib EVT/EXAM/BLE/LIB/CH57xBLE_LIB.H -d vendor/wch/ble
+unzip -j CH579EVT.ZIP EVT/EXAM/SRC/StdPeriphDriver/inc/CH579SFR.h -d vendor/wch
+missing: $(filter-out $(wildcard $(WCH_FILES)),$(WCH_FILES))
+endef
+
+ifneq ($(filter app loader flash dist screens,$(MAKECMDGOALS)),)
+ifneq ($(words $(wildcard $(WCH_FILES))),$(words $(WCH_FILES)))
+$(error $(WCH_MISSING))
+endif
+endif
+
 # __PACKED: the WCH header defaults it to the Keil keyword __packed; nothing here uses the packed structs.
 CFLAGS  := -mcpu=cortex-m0 -mthumb -Os -Wall -Wextra -ffreestanding -MMD -MP \
            -fno-unwind-tables -fno-asynchronous-unwind-tables \
@@ -45,7 +74,7 @@ LOADER_OBJ := $(addprefix $(BUILD)/loader/,main.o flash.o board.o usb.o startup.
 # dock_station.c compile to nothing on the other board (BOARD_IRON, BOARD_STATION); i2c.c, pd.c and pd_msg.c are both's.
 APP_OBJ    := $(addprefix $(BUILD)/app/,main.o fault.o log.o board.o usb.o flash.o mem.o settings_station.o \
                 ble.o $(BLE_ROLE_OBJ) adc.o sense.o i2c.o charge.o heat.o oled.o fonts.o home_station.o \
-                ui_station.o dock_station.o pd.o pd_msg.o startup.o)
+                ui_station.o dock_station.o pd.o pd_msg.o version.o startup.o)
 
 APP_HEX    := $(BUILD)/app/ts1c_app.hex
 INSTALL_HEX := $(BUILD)/ts1c_install.hex
@@ -63,7 +92,7 @@ check_sections = $(OBJDUMP) -h $(1) | awk '/^ *[0-9]+ / { name = $$2; getline; \
 
 .DEFAULT_GOAL := help
 
-.PHONY: help loader app fonts screens pdtest flash info heat input log log-follow btlog fault dump screen station-env clean FORCE
+.PHONY: help loader app dist fonts screens pdtest flash info heat input log log-follow btlog fault dump screen station-env clean FORCE
 
 help:
 	@echo "BOARD=station (default) or BOARD=iron selects the board for every target below, e.g. make loader BOARD=iron"
@@ -74,17 +103,19 @@ help:
 	@echo "make fonts    regenerate fw/app/fonts.c and fonts.h from vendor/fonts/ and fw/app/dial_ring.h"
 	@echo "make screens  draw the station's home screens in every test state and the menu with the firmware's code on this computer (host cc, Pillow) into build/screens/"
 	@echo "make pdtest   build and run the host test of fw/app/pd_msg.c (the PD messages, the choice of a PDO by either rule, CRC-32) on this computer"
-	@echo "make flash    build the app and flash it over USB through $(STATION_HOST) (STATION_HOST=user@host to change)"
+	@echo "make dist     build both boards and write dist/openware-ts1c-<version>-station.zip, -iron.zip (the install hex as two files, the app hex) and dist/SHA256SUMS"
+	@echo "STATION_HOST=user@host runs the USB targets below (flash, info, heat, input, log, log-follow, btlog, fault, dump, screen) on that host over ssh; empty (default): on this computer. Put it in local.mk"
+	@echo "make flash    build the app and flash it over USB"
 	@echo "make info     print what the board reports over USB (loader or app, image id, reset reason)"
 	@echo "make heat     iron only: MODE=off (default), rtip, otg, pulse or reg switches the heating (tip resistance, SC8815 reverse 12 V, one 100 ms heater pulse in otg, hold TEMP=1..400 deg C in reg)"
 	@echo "make input    station only: KEY=enc+N or enc-N (N encoder steps), a or b (a short press) feeds the user interface; dock-out, dock-in, dock-auto forces the dock sensor"
 	@echo "make log      print the application log kept in the board RAM"
 	@echo "make log-follow  follow the application log over USB (Ctrl-C to stop)"
-	@echo "make btlog    follow the log a BTLOG=1 build broadcasts, with the Bluetooth adapter of $(STATION_HOST) (Ctrl-C to stop)"
+	@echo "make btlog    follow the log a BTLOG=1 build broadcasts, with the Bluetooth adapter of this computer or STATION_HOST (Ctrl-C to stop)"
 	@echo "make fault    print the recorded fault of the application, if any"
 	@echo "make screen   station only: read the display framebuffer (oled_fb, found in the last built ELF) over USB into $(BUILD)/screen.png"
 	@echo "make dump     read the station flash over USB (BOARD=station only) into vendor/miniware/dump/"
-	@echo "make clean    remove build output"
+	@echo "make clean    remove build output and dist/"
 
 loader: $(INSTALL_HEX)
 	@$(SIZE) $(BUILD)/loader/ts1c_loader.elf $(BUILD)/app/ts1c_app.elf
@@ -102,10 +133,10 @@ fonts:
 SCREENS_HARNESS := build/screens/harness
 
 $(SCREENS_HARNESS): tools/screens/harness.c fw/app/ui_station.c fw/app/settings_station.c fw/app/home_station.c \
-                    fw/app/oled.c fw/app/fonts.c $(wildcard fw/app/*.h fw/common/*.h)
+                    fw/app/oled.c fw/app/fonts.c fw/app/version.c $(wildcard fw/app/*.h fw/common/*.h)
 	mkdir -p $(@D)
 	cc -O1 -Wall -Wextra -Wno-asm-operand-widths -DBOARD_STATION -D__PACKED= -Ifw/app -Ivendor/wch -Ivendor/wch/ble \
-	    tools/screens/harness.c fw/app/home_station.c fw/app/oled.c fw/app/fonts.c -o $@
+	    tools/screens/harness.c fw/app/home_station.c fw/app/oled.c fw/app/fonts.c fw/app/version.c -o $@
 
 screens: $(SCREENS_HARNESS)
 	python3 tools/screens.py $< build/screens
@@ -164,83 +195,92 @@ $(foreach image,loader app,$(eval $(call image_rules,$(image))))
 # The application includes the BLE library header.
 $(BUILD)/app/%.o: CFLAGS += -Ivendor/wch/ble
 
-# The image id is assembled into the vector table: rebuild it on every make.
-$(BUILD)/app/startup.o: CFLAGS += -DIMAGE_ID=$(IMAGE_ID)
+# The image id and the version string are assembled into the image: rebuild it on every make.
+$(BUILD)/app/startup.o: CFLAGS += -DIMAGE_ID=$(IMAGE_ID) '-DVERSION_STR="$(VERSION)"'
 $(BUILD)/app/startup.o: FORCE
 
 FORCE:
 
 -include $(wildcard $(BUILD)/*/*.d)
 
-# ---- Station host ---------------------------------------------------------------
+# ---- The board's host -----------------------------------------------------------
 
-# Create the venv with pyusb on the host once.
+# Create the venv with pyusb on STATION_HOST once; nothing to do on this computer.
 station-env:
-	$(SSH) $(STATION_HOST) 'mkdir -p $(REMOTE_DIR) && cd $(REMOTE_DIR) && \
+	$(if $(STATION_HOST),$(SSH) $(STATION_HOST) 'mkdir -p $(REMOTE_DIR) && cd $(REMOTE_DIR) && \
 	    { test -x .venv/bin/python || python3 -m venv .venv; } && \
-	    { .venv/bin/python -c "import usb.core" 2>/dev/null || .venv/bin/pip install pyusb; }'
+	    { .venv/bin/python -c "import usb.core" 2>/dev/null || .venv/bin/pip install pyusb; }')
 
 # rsync -R keeps the repository layout under $(REMOTE_DIR)/.
 flash: $(APP_HEX) station-env
-	rsync -aR -e '$(SSH)' tools/ts1c.py $(APP_HEX) $(STATION_HOST):$(REMOTE_DIR)/
-	$(SSH) $(STATION_HOST) 'cd $(REMOTE_DIR) && .venv/bin/python tools/ts1c.py --board $(BOARD) flash $(APP_HEX)'
+	$(call on_board,tools/ts1c.py $(APP_HEX),tools/ts1c.py --board $(BOARD) flash $(APP_HEX))
 
 info: station-env
-	rsync -aR -e '$(SSH)' tools/ts1c.py $(STATION_HOST):$(REMOTE_DIR)/
-	$(SSH) $(STATION_HOST) 'cd $(REMOTE_DIR) && .venv/bin/python tools/ts1c.py --board $(BOARD) info'
+	$(call on_board,tools/ts1c.py,tools/ts1c.py --board $(BOARD) info)
 
 MODE ?= off
 TEMP ?=
 KEY ?=
 
 heat: station-env
-	rsync -aR -e '$(SSH)' tools/ts1c.py $(STATION_HOST):$(REMOTE_DIR)/
-	$(SSH) $(STATION_HOST) 'cd $(REMOTE_DIR) && .venv/bin/python tools/ts1c.py --board $(BOARD) heat $(MODE) $(TEMP)'
+	$(call on_board,tools/ts1c.py,tools/ts1c.py --board $(BOARD) heat $(MODE) $(TEMP))
 
 input: station-env
-	rsync -aR -e '$(SSH)' tools/ts1c.py $(STATION_HOST):$(REMOTE_DIR)/
-	$(SSH) $(STATION_HOST) 'cd $(REMOTE_DIR) && .venv/bin/python tools/ts1c.py --board $(BOARD) input $(KEY)'
+	$(call on_board,tools/ts1c.py,tools/ts1c.py --board $(BOARD) input $(KEY))
 
 log: station-env
-	rsync -aR -e '$(SSH)' tools/ts1c.py $(STATION_HOST):$(REMOTE_DIR)/
-	$(SSH) $(STATION_HOST) 'cd $(REMOTE_DIR) && .venv/bin/python tools/ts1c.py --board $(BOARD) log'
+	$(call on_board,tools/ts1c.py,tools/ts1c.py --board $(BOARD) log)
 
 # ssh -tt: a pty on the host even without a local terminal, so Ctrl-C or a dropped connection ends
 # ts1c.py there instead of leaving it polling the board.
 log-follow: station-env
-	rsync -aR -e '$(SSH)' tools/ts1c.py $(STATION_HOST):$(REMOTE_DIR)/
-	$(SSH) -tt $(STATION_HOST) 'cd $(REMOTE_DIR) && .venv/bin/python tools/ts1c.py --board $(BOARD) log -f'
+	$(call on_board,tools/ts1c.py,tools/ts1c.py --board $(BOARD) log -f,-tt)
 
 # The host's python3: tools/btlog.py needs no packages, only root for the raw HCI socket.
 btlog:
-	rsync -aR -e '$(SSH)' tools/btlog.py $(STATION_HOST):$(REMOTE_DIR)/
-	$(SSH) -tt $(STATION_HOST) 'cd $(REMOTE_DIR) && python3 tools/btlog.py --board $(BOARD)'
+	$(call on_board,tools/btlog.py,tools/btlog.py --board $(BOARD),-tt,python3)
 
 fault: station-env
-	rsync -aR -e '$(SSH)' tools/ts1c.py $(STATION_HOST):$(REMOTE_DIR)/
-	$(SSH) $(STATION_HOST) 'cd $(REMOTE_DIR) && .venv/bin/python tools/ts1c.py --board $(BOARD) fault'
+	$(call on_board,tools/ts1c.py,tools/ts1c.py --board $(BOARD) fault)
 
 dump: $(if $(filter iron,$(BOARD)),,station-env)
 ifeq ($(BOARD),iron)
 	@echo "make dump works for the station only: the iron's bootloader is not dumped" >&2; exit 1
 else
-	rsync -aR -e '$(SSH)' tools/ts1c.py tools/dump.py $(STATION_HOST):$(REMOTE_DIR)/
-	$(SSH) $(STATION_HOST) 'cd $(REMOTE_DIR) && .venv/bin/python tools/dump.py'
-	mkdir -p vendor/miniware/dump
-	rsync -a -e '$(SSH)' $(STATION_HOST):$(REMOTE_DIR)/vendor/miniware/dump/ vendor/miniware/dump/
+	$(call on_board,tools/ts1c.py tools/dump.py,tools/dump.py)
+	$(if $(STATION_HOST),mkdir -p vendor/miniware/dump && \
+	    rsync -a -e '$(SSH)' $(STATION_HOST):$(REMOTE_DIR)/vendor/miniware/dump/ vendor/miniware/dump/)
 endif
 
 # The address of oled_fb comes from the ELF built last: it is the running image's if that is what was flashed.
+SCREEN_OUT := $(if $(STATION_HOST),screen.png,$(BUILD)/screen.png)
+
 screen: $(if $(filter iron,$(BOARD)),,station-env)
 ifeq ($(BOARD),iron)
 	@echo "make screen works for the station only: the iron has no display" >&2; exit 1
 else
 	addr=$$($(NM) $(BUILD)/app/ts1c_app.elf | awk '$$3 == "oled_fb" { print "0x" $$1 }'); \
 	test -n "$$addr" || { echo "oled_fb is not in $(BUILD)/app/ts1c_app.elf: run make app first" >&2; exit 1; }; \
-	rsync -aR -e '$(SSH)' tools/ts1c.py $(STATION_HOST):$(REMOTE_DIR)/ && \
-	$(SSH) $(STATION_HOST) "cd $(REMOTE_DIR) && .venv/bin/python tools/ts1c.py --board $(BOARD) screen $$addr screen.png" && \
-	rsync -a -e '$(SSH)' $(STATION_HOST):$(REMOTE_DIR)/screen.png $(BUILD)/screen.png
+	$(call on_board,tools/ts1c.py,tools/ts1c.py --board $(BOARD) screen $$addr $(SCREEN_OUT)) \
+	$(if $(STATION_HOST),&& rsync -a -e '$(SSH)' $(STATION_HOST):$(REMOTE_DIR)/screen.png $(BUILD)/screen.png)
 endif
 
+# Both boards: the install hex of the loader and the app as two files (the Miniware updater rejects the first file copied
+# after plugging in, so the second copy is the one that installs) and the app hex for tools/ts1c.py flash, in one zip each.
+dist:
+	rm -rf dist build/dist
+	mkdir -p dist
+	for b in station iron; do \
+	    $(MAKE) BOARD=$$b VERSION='$(VERSION)' loader app || exit 1; \
+	    up=$$(echo $$b | tr a-z A-Z); \
+	    mkdir -p build/dist/$$b; \
+	    cp build/$$b/ts1c_install.hex build/dist/$$b/$${up}1.HEX; \
+	    cp build/$$b/ts1c_install.hex build/dist/$$b/$${up}2.HEX; \
+	    cp build/$$b/app/ts1c_app.hex build/dist/$$b/$$b-app.hex; \
+	    cp LICENSE vendor/fonts/Terminus-OFL.TXT vendor/fonts/misc-misc-COPYING build/dist/$$b/; \
+	    (cd build/dist/$$b && zip -q -X $(CURDIR)/dist/openware-ts1c-$(VERSION)-$$b.zip *) || exit 1; \
+	done
+	cd dist && shasum -a 256 openware-ts1c-*.zip > SHA256SUMS
+
 clean:
-	rm -rf build
+	rm -rf build dist

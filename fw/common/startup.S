@@ -29,7 +29,12 @@
     .word   Default_Handler     /* HardFault */
     .word   0, 0, 0             /* reserved */
     .word   IMAGE_ID            /* reserved slot 7: the image id read by REQ_INFO and tools/ts1c.py */
+#ifdef VERSION_STR
+    .word   version_str         /* reserved slot 8: the address of the version string, read by tools/ts1c.py and version.c */
+    .rept   7                   /* reserved, reserved, SVCall, reserved, reserved, PendSV, SysTick */
+#else
     .rept   8                   /* reserved, SVCall, reserved, PendSV, SysTick */
+#endif
     .word   Default_Handler
     .endr
     .word   TMR0_IRQHandler     /* IRQ 0 */
@@ -89,3 +94,9 @@ Reset_Handler:
     .weak   Default_Handler
 Default_Handler:
     b       .
+
+#ifdef VERSION_STR
+    .section .rodata.version, "a", %progbits
+version_str:
+    .asciz  VERSION_STR
+#endif

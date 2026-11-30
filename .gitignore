@@ -5,3 +5,8 @@ re/*/ref/
 .venv/
 build/
 __pycache__/
+dist/
+local.mk
+# Not part of the repository: Miniware's firmware, and the WCH SDK files the build needs (README, «Build»)
+vendor/miniware/
+vendor/wch/

@@ -25,7 +25,7 @@ DIGITS = '0123456789'
 STRINGS = {
     'big': [DIGITS, '-'],                                       # the tip temperature, '---' with no link
     'ter16b': [DIGITS, '-.W', 'OFF', 'CF'],                     # temperatures, watts, OFF, the unit letter
-    'ter12b': [DIGITS, ':/W', 'CF',
+    'ter12b': [DIGITS, ':/W', 'CF', 'v+',                       # the Versions rows' "vX.Y.Z" and the mark of a dev build
                'NO LINK', 'OFF  HOT', 'DOCK ', 'IDLE ', 'HEATING', 'COOLING', 'READY', 'waiting for data',
                'SETTINGS', 'Work Temp', 'Boost Temp', 'Preheat Temp',
                'Idle Time', 'Temp Unit', 'Temp Step', 'Back Light', 'Screen', 'No-PD Heat', 'PD', 'Versions',

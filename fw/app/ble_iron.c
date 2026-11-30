@@ -30,6 +30,7 @@
 #include "ironos.h"
 #include "pd.h"
 #include "sense.h"
+#include "version.h"
 #include "../common/log.h"
 #include "../common/ts1c.h"
 
@@ -91,7 +92,7 @@ static uint8_t props_setting = GATT_PROP_READ | GATT_PROP_WRITE | GATT_PROP_WRIT
 /* Values. BulkData and Telemetry are refreshed by a read at offset 0, so a long read sees one snapshot. */
 static uint8_t bulk_data[IRONOS_BULK_SIZE];
 static uint8_t telemetry[TS1C_TEL_SIZE];
-static uint8_t build[16];                   /* "v0.0." and the image id in decimal, at most 15 bytes and a NUL */
+static uint8_t build[16];                   /* "vX.Y.Z", at most 14 bytes and a NUL */
 static uint16_t build_len;
 static uint8_t device_id[8];                /* the MAC as u64 LE, as IronOS */
 static uint8_t set_temperature[2];          /* u16 LE, filled from heat_setpoint_c() on every read */
@@ -233,6 +234,7 @@ static void telemetry_fill(void)
     put_tel(TS1C_TEL_IMAGE_ID, *(const volatile uint32_t *)APP_IMAGE_ID_ADDR);
     put_tel(TS1C_TEL_SWITCHES, charge_switches() | (h.heater_on ? TS1C_SW_HEATER : 0u));
     put_tel(TS1C_TEL_PD_HV, pd_source_power_hv());
+    put_tel(TS1C_TEL_VERSION, version_word());
 }
 
 /* The PD characteristic: every word of enum ts1c_pdw from one pd_status_get(). */
@@ -469,22 +471,6 @@ static void put_hex32(char *out, uint32_t value)
     }
 }
 
-static uint16_t put_dec(uint8_t *out, uint32_t value)
-{
-    char digits[10];
-    uint16_t n = 0;
-    uint16_t len = 0;
-
-    do {
-        digits[n++] = (char)('0' + value % 10u);
-        value /= 10u;
-    } while (value != 0);
-    while (n != 0) {
-        out[len++] = (uint8_t)digits[--n];
-    }
-    return len;
-}
-
 void ble_role_init(void)
 {
     const volatile uint8_t *rom_mac = (const volatile uint8_t *)ROM_MAC_ADDR;
@@ -503,9 +489,8 @@ void ble_role_init(void)
     put_hex32(&name[sizeof(NAME_PREFIX) - 1u], name_id);
     tmos_memcpy(&adv_data[5], name, NAME_LEN);
     tmos_memcpy(&scan_rsp_data[2], bulk_service_uuid, ATT_UUID_SIZE);
-    /* Dotted numbers like IronOS's "v2.24": PineSAM compares the build with int() on each part. */
-    tmos_memcpy(build, "v0.0.", 5);
-    build_len = 5u + put_dec(&build[5], *(const volatile uint32_t *)APP_IMAGE_ID_ADDR);
+    /* Dotted numbers like IronOS's "v2.24": PineSAM compares the build with int() on each part, so no suffix. */
+    build_len = (uint16_t)(version_put((char *)build, version_word() & ~TS1C_VERSION_DEV) - (char *)build);
 
     GAPRole_PeripheralInit();
     iron_task = TMOS_ProcessEventRegister(iron_process_event);

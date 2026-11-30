@@ -35,6 +35,7 @@
 #include "pd.h"
 #include "sense.h"
 #include "ui_station.h"
+#include "version.h"
 
 #define TICK_HZ             10u
 #define ALIVE_PERIOD_S      5u
@@ -104,7 +105,7 @@ int main(void)
     usb_config.extra_out = ui_station_usb_out;
 #endif
     usb_init(&usb_config);
-    log_printf("app start: image %lu, reset flag %u\n", usb_config.image_id, (unsigned)reset_flag());
+    log_printf("app start: %s, image %lu, reset flag %u\n", version_string(), usb_config.image_id, (unsigned)reset_flag());
 #if defined(BOARD_IRON)
     sense_init();
     charge_init();

@@ -94,6 +94,9 @@ enum ts1c_tel {
     /* 1 if the iron's USB-C source can give more than 5 V (its caps hold a fixed PDO that pd_caps_power_hv() takes above
      * 5 V) and the latch of two failed transitions above 5 V is not set, else 0; the station allows the heat by it */
     TS1C_TEL_PD_HV,
+    /* the iron's firmware version: major << 16 | minor << 8 | patch, bit 31 set for a build that is not exactly a tagged
+     * release (version_word(), version.h) */
+    TS1C_TEL_VERSION,
     TS1C_TEL_COUNT
 };
 

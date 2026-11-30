@@ -18,6 +18,7 @@
 #define LOADER_SIZE         0x2000u         /* 8 KB, up to APP_BASE */
 #define APP_BASE            0x00006000u
 #define APP_IMAGE_ID_ADDR   (APP_BASE + 0x1Cu)  /* reserved vector slot 7 */
+#define APP_VERSION_PTR_ADDR (APP_BASE + 0x20u) /* reserved vector slot 8: the address of the version string (the application only) */
 #define APP_END             0x0003E800u     /* the application must end below DataFlash */
 #define FLASH_WRITE_END     0x0003F000u     /* the loader writes [APP_BASE, FLASH_WRITE_END) */
 #define FLASH_PAGE_SIZE     0x200u

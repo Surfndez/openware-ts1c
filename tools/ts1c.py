@@ -3,7 +3,7 @@
 
   ts1c.py [--board {station,iron}] COMMAND   the board defaults to the station
 
-  ts1c.py info                       what the board reports
+  ts1c.py info                       what the board reports, for the app also its version string
   ts1c.py read ADDR LEN [-o FILE]    read memory (hex dump, or a file)
   ts1c.py reset [--loader]           reset; --loader stays in the loader
   ts1c.py screen ADDR OUT.png        station app: read the 1024-byte display framebuffer at ADDR (oled_fb) into a 128x64 PNG
@@ -64,6 +64,7 @@ OLED_FB_SIZE = OLED_WIDTH * OLED_HEIGHT // 8       # oled_fb in fw/app/oled.h
 
 APP_BASE = 0x6000
 IMAGE_ID_ADDR = APP_BASE + 0x1C
+VERSION_PTR_ADDR = APP_BASE + 0x20            # reserved vector slot 8: the address of the version string
 WRITE_END = 0x3F000
 PAGE = 0x200
 
@@ -300,8 +301,29 @@ def require_device():
     return dev
 
 
+def read_version(dev):
+    """The version string of the app, read through the pointer at VERSION_PTR_ADDR."""
+    pointer = struct.unpack("<I", read_memory(dev, VERSION_PTR_ADDR, 4))[0]
+    if not APP_BASE <= pointer < WRITE_END:
+        return "none"                       # an app built before the version string: slot 8 holds a handler
+    text = bytearray()
+    while len(text) < 64:
+        chunk = read_memory(dev, pointer + len(text), 16)
+        end = chunk.find(b"\0")
+        text += chunk if end < 0 else chunk[:end]
+        if end >= 0:
+            break
+    if not text or any(c < 0x20 or c > 0x7E for c in text):
+        return "none"
+    return text.decode("ascii")
+
+
 def cmd_info(_args):
-    print(describe(get_info(require_device())))
+    dev = require_device()
+    info = get_info(dev)
+    print(describe(info))
+    if info["mode"] == MODE_APP:
+        print(f"version {read_version(dev)}")
 
 
 def cmd_read(args):

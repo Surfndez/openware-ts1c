@@ -48,6 +48,7 @@
 #include "pd.h"
 #include "settings_station.h"
 #include "ui_station.h"
+#include "version.h"
 
 #define PIN_KEY_A           (1u << 0)   /* the buttons and the encoder phases: inputs with pull-ups, pressed = 0 */
 #define PIN_KEY_B           (1u << 1)
@@ -319,6 +320,17 @@ static void saved_mark(int x_right, int y)
     oled_bitmap(x_right - oled_text_width(&font_x5x7, "saved") - 9, y, &icon_check, OLED_FILL);
 }
 
+/* "vX.Y.Z" of a version_word() at s, a "+" after it for a build that is not exactly a tagged release; ends the string. */
+static char *put_version(char *s, uint32_t word)
+{
+    s = version_put(s, word);
+    if ((word & TS1C_VERSION_DEV) != 0) {
+        *s++ = '+';
+        *s = '\0';
+    }
+    return s;
+}
+
 /* Versions: its row on top, under it the hardware and firmware: the Miniware loader and this build, the iron's build. */
 static void draw_versions(const struct station_link *link)
 {
@@ -335,11 +347,11 @@ static void draw_versions(const struct station_link *link)
         *end++ = loader[i];
     }
     *end++ = ' ';
-    put_uint(end, *(const volatile uint32_t *)APP_IMAGE_ID_ADDR);
+    put_version(end, version_word());
     oled_text(small, 6, MENU_Y + 2 * MENU_ROW_H + 2, text, OLED_LEFT, OLED_TOP_CAP);
     end = put_str(text, "P: ");
     if (link->linked) {
-        put_uint(end, (uint32_t)link->tel[TS1C_TEL_IMAGE_ID]);
+        put_version(end, (uint32_t)link->tel[TS1C_TEL_VERSION]);
     } else {
         put_str(end, "--");
     }
