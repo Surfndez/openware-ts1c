@@ -27,10 +27,13 @@ enum screen {
 /* The name of each, as the menu shows it. */
 extern const char *const home_station_names[];
 
-/* One telemetry reading of link (linked), one a second (ui_station.c): appended to the history of the graphs and of LEFT. */
+/*
+ * One telemetry reading of link (linked), one a second (ui_station.c): appended to the history of the graphs and of LEFT,
+ * and moves the average of the supercapacitor's voltage the screens show.
+ */
 void home_station_sample(const struct station_link *link);
 
-/* The link is gone: the history is emptied. */
+/* The link is gone: the history and that average are emptied, the battery level shown is forgotten. */
 void home_station_clear(void);
 
 /* The home screen changes by itself: Power flow with a link (the chevrons move). */

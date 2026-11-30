@@ -34,6 +34,8 @@ _Static_assert(SCREEN_COUNT == SET_SCREEN_COUNT, "the Screen item picks one of t
 #define BUDGET_FULL_DW  360             /* the right end of the budget bar, a square root scale */
 #define HIST_LEN        128             /* readings kept: Trend shows 128 of them, Graph 64 */
 #define READY_BELOW_DC  50              /* the tip at most 5 C under the setpoint counts as at it (READY) */
+#define VBAT_AVG_K      4               /* the shown supercap voltage: each history reading moves it by 1/4 of the way */
+#define CAP_HYST_MV     50              /* a battery cell goes on or off only this far past its boundary */
 #define BAND_H          16              /* rows 0..15 glow yellow, 16..63 cyan */
 #define PLOT_Y0         18              /* the top of the graphs of Graph and Sources */
 
@@ -71,12 +73,21 @@ static struct sample hist[HIST_LEN];
 static unsigned hist_next;              /* where the next reading goes */
 static unsigned hist_count;
 static bool cap_warm;                   /* the current run on the supercapacitor is past its heat-up */
+/*
+ * The supercapacitor's voltage the screens show, x VBAT_AVG_K: an exponential average of the history's readings (a time
+ * constant of about 4 s), since a single reading lands in or between the heater's pulses and sags or not with them.
+ */
+static int32_t vbat_avg;
+static int8_t cap_shown[6] = { -1, -1, -1, -1, -1, -1 };     /* the battery level shown, per number of cells; -1 none */
 
 void home_station_sample(const struct station_link *link)
 {
     const int32_t *tel = link->tel;
     struct sample *s = &hist[hist_next];
     int32_t tip = tel[TS1C_TEL_TIP_DC];
+    int32_t vbat = tel[TS1C_TEL_VBAT_MV];
+
+    vbat_avg = hist_count == 0 ? vbat * VBAT_AVG_K : vbat_avg + vbat - vbat_avg / VBAT_AVG_K;
 
     s->tip_dc = (int16_t)(tip < -32768 ? -32768 : tip > 32767 ? 32767 : tip);
     s->power_dw = (uint16_t)tel[TS1C_TEL_POWER_DW];
@@ -98,6 +109,9 @@ void home_station_clear(void)
 {
     hist_count = 0;
     cap_warm = false;
+    for (unsigned i = 0; i < sizeof cap_shown; i++) {
+        cap_shown[i] = -1;
+    }
 }
 
 /* How many of the last n readings there are. */
@@ -307,7 +321,7 @@ static void state(struct st *st, const struct station_link *link, bool heat_on, 
     st->sc_ok = tel[TS1C_TEL_SC_OK] != 0;
     st->power_dw = tel[TS1C_TEL_POWER_DW];
     st->duty = tel[TS1C_TEL_DUTY_PERMILLE];
-    st->vbat_mv = tel[TS1C_TEL_VBAT_MV];
+    st->vbat_mv = hist_count != 0 ? div_round(vbat_avg, VBAT_AVG_K) : (int)tel[TS1C_TEL_VBAT_MV];
     st->vbus_mv = tel[TS1C_TEL_VBUS_MV];
     st->ibat_ma = tel[TS1C_TEL_IBAT_MA];
     st->ibus_ma = tel[TS1C_TEL_IBUS_MA];
@@ -371,15 +385,36 @@ static void off_text(const struct st *st, const struct font *f, int x, int y, en
     }
 }
 
-/* The supercapacitor's level in 0..n steps, by energy (V^2), not by voltage; 0 while its voltage is not known. */
-static int cap_level(const struct st *st, int n)
+/* The level of a supercapacitor voltage in 0..n steps, by energy (V^2), not by voltage. */
+static int cap_steps(int mv, int n)
 {
     const int full = VBAT_FULL_MV * VBAT_FULL_MV - VBAT_EMPTY_MV * VBAT_EMPTY_MV;
 
+    return clamp(div_round((mv * mv - VBAT_EMPTY_MV * VBAT_EMPTY_MV) * n, full), 0, n);
+}
+
+/*
+ * The supercapacitor's level shown in n cells (n < 6): it moves only once the voltage is CAP_HYST_MV past the boundary,
+ * so a voltage that sits on one does not blink a cell; 0 while the voltage is not known.
+ */
+static int cap_level(const struct st *st, int n)
+{
+    int8_t *shown = &cap_shown[n];
+    int up = cap_steps(st->vbat_mv - CAP_HYST_MV, n);
+    int down = cap_steps(st->vbat_mv + CAP_HYST_MV, n);
+
     if (!st->sc_ok) {
+        *shown = -1;
         return 0;
     }
-    return clamp(div_round((st->vbat_mv * st->vbat_mv - VBAT_EMPTY_MV * VBAT_EMPTY_MV) * n, full), 0, n);
+    if (*shown < 0) {
+        *shown = (int8_t)cap_steps(st->vbat_mv, n);
+    } else if (up > *shown) {
+        *shown = (int8_t)up;
+    } else if (down < *shown) {
+        *shown = (int8_t)down;
+    }
+    return *shown;
 }
 
 static bool charging(const struct st *st)
