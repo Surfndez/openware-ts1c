@@ -48,7 +48,8 @@ function createTransport(device, services) {
                 }
                 got.push(uuid);
                 for (const c of await service.getCharacteristics()) {
-                    map.set(c.uuid, c);
+                    /* the spec's UUIDs are lower case; under Bluefy on iOS all were found and none matched ours */
+                    map.set(c.uuid.toLowerCase(), c);
                 }
             }
             chars = map;

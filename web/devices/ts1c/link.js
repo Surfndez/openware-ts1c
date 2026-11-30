@@ -260,7 +260,8 @@ export function createLink(transport, appSettings) {
         connected = true;
         has = new Set(found.characteristics);
         if (!has.has(TELEMETRY)) {
-            note('', `connect: ${found.services.length} services, ${found.characteristics.length} characteristics, no telemetry`);
+            note('', `connect: ${found.services.length} services, ${found.characteristics.length} characteristics, `
+                + `no telemetry (first: ${found.characteristics[0] ?? 'none'})`);
         }
         run(firstPass);
     }
