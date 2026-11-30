@@ -35,7 +35,7 @@ STRINGS = {
     'x5x7': [DIGITS, '.:+-mVW', '---',
              'A: on', 'search', 'searching', 'DOCK ', 'IDLE ', 'COOLING', 'COLD', 'HEATING', 'READY',
              'NO LINK',
-             'SC', 'CHG', 'FULL', 'HEAT', 'OFF', 'ERR', 'EMPTY', 'TIP ', 'LEFT ', 'FULL ', 'USB ', 'CAP ONLY',
+             'SC', 'CHG', 'FULL', 'HEAT', 'OFF', 'ERR', 'TIP ', 'LEFT ', 'FULL ', 'USB ', 'CAP ONLY',
              'NO INPUT', 'CAP FULL', 'CAP +', 'SET', 'saved', 'max = Work Temp',
              'NO CHIP', 'NO SOURCE', 'NO PD', 'WAIT CAPS', 'NEGOTIATING', 'CC1 USB', 'CC2 1.5A', '3A',  # the PD page
              ' dock ', 'PPS ', 'AVS', 'BAT', 'VAR', '5V ONLY', 'svc max ', 'us', 'PD3 ', 'V CHANGE', 'req ', '+'],

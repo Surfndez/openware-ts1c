@@ -436,7 +436,7 @@ static const struct oled_icon *phase_icon(enum phase ph)
 
 /* ---- the power path ----------------------------------------------------------------------------------------------- */
 
-enum input { IN_UNKNOWN, IN_UNKNOWN_IN, IN_ABSENT, IN_PRESENT, IN_ACTIVE };
+enum input { IN_UNKNOWN, IN_ABSENT, IN_PRESENT, IN_ACTIVE };
 enum sc { SC_UNKNOWN, SC_CHARGE, SC_FULL, SC_BOOST, SC_STOP, SC_FAULT };
 
 struct model {
@@ -456,6 +456,18 @@ static int dw_of(int mv, int ma)
     return div_round(mv * ma, 100000);
 }
 
+/*
+ * What the dock can give by the station's side alone, for when the iron's contacts say nothing (out of the dock, no
+ * link): the station's PD contract (5 V without one) times the dock's budget at 9 or 12 V, else the iron's 1 A of a 5 V
+ * dock, as the model takes the contacts' voltage.
+ */
+static int dock_can_dw(const struct st *st)
+{
+    int mv = st->pd_mv != 0 ? st->pd_mv : 5000;
+
+    return dw_of(mv, mv >= TS1C_DOCK_HV_MV ? st->pd_budget_ma : TS1C_DOCK_MA);
+}
+
 static void model(struct model *m, const struct st *st)
 {
     m->usb = m->dock = IN_UNKNOWN;
@@ -464,7 +476,6 @@ static void model(struct model *m, const struct st *st)
     m->sw_usb = m->sw_dock = m->sw_heat = m->live = -1;
     m->sc = SC_UNKNOWN;
     if (!st->linked) {
-        m->dock = st->docked ? IN_UNKNOWN_IN : IN_ABSENT;
         return;
     }
     unsigned sw = st->switches;
@@ -954,6 +965,9 @@ static void home_flow(const struct st *st, unsigned phase)
     }
     /* ---- the iron and its power path */
     iron_body(!linked);
+    /* the iron sits in the dock by the station's own sensor, with a link or without: its pads touch the dock's contacts
+     * even while the dock's power is held off (after the iron is put in, after an overcurrent) */
+    bool docked = st->docked;
     enum lane node = m.live < 0 ? LANE_NONE : m.live ? LANE_LIVE : LANE_DEAD;
     bool usb_there = m.usb == IN_ACTIVE || m.usb == IN_PRESENT;
     bool usb_flow = m.sw_usb > 0 && m.p_in > 0;
@@ -982,8 +996,11 @@ static void home_flow(const struct st *st, unsigned phase)
     lane_v(NODE_X, AXIS_Y + 2, DOCK_SW_Y, node, -1, 0, 4);
     switch_v(NODE_X, DOCK_SW_Y, m.sw_dock);
     oled_dot(NODE_X, BODY_Y1, OLED_FILL);
-    oled_rect(NODE_X - 2, BODY_Y1 + 1, NODE_X + 2, BODY_Y1 + 2, OLED_FILL);
-    oled_rect(NODE_X - 12, BODY_Y1 + 1, NODE_X - 8, BODY_Y1 + 2, OLED_FILL);
+    /* the pads, down to the dock's contacts (row BODY_Y1 + 3): only while docked, the connection */
+    if (docked) {
+        oled_rect(NODE_X - 2, BODY_Y1 + 1, NODE_X + 2, BODY_Y1 + 2, OLED_FILL);
+        oled_rect(NODE_X - 12, BODY_Y1 + 1, NODE_X - 8, BODY_Y1 + 2, OLED_FILL);
+    }
     /* the SC8815 and the supercap towards the rear: charging moves the energy left, the boost right */
     int d = m.sc == SC_CHARGE ? -1 : m.sc == SC_BOOST ? 1 : 0;
     bool cap_flow = d != 0 && (m.sc != SC_CHARGE || m.p_cap > 0);
@@ -1025,24 +1042,21 @@ static void home_flow(const struct st *st, unsigned phase)
     switch_h(HEAT_SW_X, AXIS_Y, m.sw_heat);
     lane_h(HEAT_SW_X + 11, 111, AXIS_Y, heat_flow ? LANE_FLOW : linked ? LANE_DEAD : LANE_NONE, 1, phase, 5);
     tip_metal(tip_dc);
-    /* ---- the dock (the station's own sensor: known without a link too), its contacts at the box's right end */
-    bool solid = m.dock == IN_ACTIVE || m.dock == IN_PRESENT || m.dock == IN_UNKNOWN_IN
-                 || (st->docked && m.dock != IN_ABSENT);
-
-    oled_dotted = !solid;
+    /* ---- the dock, its contacts at the box's right end while the iron is in it, and what it can give either way */
     oled_rect(14, BODY_Y1 + 4, NODE_X + 4, 63, OLED_STROKE);
-    oled_rect(NODE_X - 1, BODY_Y1 + 3, NODE_X + 1, BODY_Y1 + 3, OLED_FILL);
-    oled_rect(NODE_X - 11, BODY_Y1 + 3, NODE_X - 9, BODY_Y1 + 3, OLED_FILL);
-    oled_dotted = false;
+    if (docked) {
+        oled_rect(NODE_X - 1, BODY_Y1 + 3, NODE_X + 1, BODY_Y1 + 3, OLED_FILL);
+        oled_rect(NODE_X - 11, BODY_Y1 + 3, NODE_X - 9, BODY_Y1 + 3, OLED_FILL);
+    }
     bool dock_flow = m.sw_dock > 0 && m.p_in > 0;
 
-    lane_v(NODE_X, BODY_Y1 + 5, 62, dock_flow ? LANE_FLOW : m.dock == IN_ACTIVE || m.dock == IN_PRESENT ? LANE_LIVE
+    /* the wire follows the station's sensor too: the last reading may still have the lifted iron on the dock's power */
+    lane_v(NODE_X, BODY_Y1 + 5, 62, docked && dock_flow ? LANE_FLOW
+           : docked && (m.dock == IN_ACTIVE || m.dock == IN_PRESENT) ? LANE_LIVE
            : linked ? LANE_DEAD : LANE_NONE, -1, phase, 4);
-    oled_text(TINY, 17, 55, solid ? "DOCK" : "EMPTY", OLED_LEFT, OLED_TOP_CAP);
-    if (m.dock_w_ok) {
-        put_w(s, m.dock_w);
-        oled_text(TINY, NODE_X - 5, 55, s, OLED_RIGHT, OLED_TOP_CAP);
-    }
+    oled_text(TINY, 17, 55, "DOCK", OLED_LEFT, OLED_TOP_CAP);
+    put_w(s, m.dock_w_ok ? m.dock_w : dock_can_dw(st));
+    oled_text(TINY, NODE_X - 5, 55, s, OLED_RIGHT, OLED_TOP_CAP);
     /* ---- tip watts and time, bottom right */
     if (linked) {
         put_w(put_str(s, "TIP "), m.p_tip);

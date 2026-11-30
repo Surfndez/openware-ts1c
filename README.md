@@ -68,7 +68,8 @@ on the right the supercapacitor's charge (+) or draw (−) and the time left on 
 <img src="docs/screens/budget_hold.png" width="256">
 
 **Power flow** — the iron's power path. The USB-C input on the left (what it can give is written along it) and the
-dock below reach the node through their switches; from the node the heater switch leads to the tip on the right; the
+dock below (what it can give, the iron in it or not; its contacts are drawn only while the iron is in it) reach the node
+through their switches; from the node the heater switch leads to the tip on the right; the
 SC8815 converter and the supercapacitor hang on a branch. Chevrons move along the wires that carry power. Under the
 supercapacitor: its mode (`CHG`, `FULL`, `HEAT`, `OFF`, `ERR`) and power; bottom right the tip's power and the time
 `LEFT` on the supercapacitor or to `FULL`.
