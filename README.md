@@ -1,367 +1,183 @@
-# ts1c_fw
+# openware-ts1c
 
-Alternative firmware for the Miniware TS1C cordless soldering station (base and iron).
-The first step is a hardware specification reverse-engineered from the stock firmware:
-[docs/SPEC.md](docs/SPEC.md).
+Alternative firmware for the Miniware TS1C cordless soldering station, for both the base station and the iron.
+Written from scratch; how the stock firmware and the hardware work is in [docs/](docs/) (in Russian).
+Русская версия — [README.ru.md](README.ru.md).
 
-The stock Miniware firmware this work is based on is kept in `vendor/miniware/`;
-all rights to it belong to Miniware.
+**Status: early.** It runs on the author's station and iron. Use it at your own risk ([LICENSE](LICENSE)). The stock
+firmware can always be put back: the Miniware updater sits in a part of the flash this firmware never writes.
 
-## Station and iron loader
+## How it differs from the stock firmware
 
-The station (base) and the iron run their own resident loader instead of leaving the Miniware USB-disk updater
-as the only way in, so the firmware is flashed, reset and read over USB with nobody touching the
-device. Both sit on USB of acetone.lc, passed by physical port into VM 302, airzone-build
-(10.31.41.232): the iron in port 1-2 (`usb0` of the VM), the station in port 3-3 (`usb4`). `make`
-runs `tools/ts1c.py` there over ssh.
+The iron:
 
-One code base builds both boards: `make ... BOARD=station` (the default) or `make ... BOARD=iron`.
-The builds differ in the identification string at 0x4300, the USB PID and the board bring-up
-(`fw/common/board.c`); output goes to `build/<board>/`.
+| | Stock (iron V1.40) | This firmware |
+|---|---|---|
+| 5 V charger without PD | Does not charge: the charger stays off without a PD contract of 30 W or more | Charges at the current the charger advertises on CC (2 A through a USB-A cable) or its PD contract's less 0.2 A: from 2.6 to 4.1 V in about 8 minutes at 5 V 1.9 A. Then heats from the supercapacitor at full power |
+| USB PD | Takes the highest fixed PDO | Takes up to 12 V, the PDO with the most power, so 9 V 2 A and 12 V 1.5 A count too. At 9-12 V it heats straight from the cable and charges between the pulses |
+| Low charge | Below 30 % the boost is off until a charge from PD or the dock | The boost works until the supercapacitor is down to 2.6 V, where heating stops |
+| Phone | Talks only to its station, over Miniware's own radio protocol | Speaks the IronOS Bluetooth protocol: [PineSAM](https://github.com/builder555/PineSAM) on a phone sets the temperature without the station, and the heat goes off when the phone disconnects. All telemetry goes out over Bluetooth |
+| Rest | Sleep temperature and sleep time, set on the station | No sleep: the accelerometer does not answer on the author's iron. On a 5 V charger out of the dock a short press of the button switches between the working temperature and a rest at 150 °C, in which it charges. The heat goes off after Idle Time (40 min by default) from the start or the last press |
+| Button | Held out of the dock: 400 °C. Three short presses: off | Held for longer than 0.5 s out of the dock: Boost Temp (400 °C by default). Three short presses: off. One press: on at the last temperature |
+| Supercapacitor overheat | Its protection never fires: the second pair of thresholds overwrites the flag | The charge stops above 50 °C on the supercapacitor and when its sensor is open |
 
-Layout (flash and RAM constants are in `fw/common/ts1c.h`):
+The station:
 
-| Range | Content |
+| | Stock (station V1.60) | This firmware |
+|---|---|---|
+| Without USB PD | Shows `CONFIG` and only serves its settings disk over USB | Works on any USB-C source; without PD the dock gets 5 V. With No-PD Heat off it does not turn the heat on while neither the station's nor the iron's charger can give more than 5 V |
+| USB PD | Steps up to the highest fixed PDO (the manual asks for 20 V 45 W). A source with one or two PDOs makes it read past the end of the list, and PD can hang until a reboot | The highest fixed PDO up to 12 V with 3 A or more, else 5 V. The PD page of the menu shows the source's PDOs, the contract and what the dock may take |
+| Dock contacts | Keep the last PD voltage, up to 20 V, for up to 300 ms after the iron is lifted | Off within 100 ms. A docked iron gets 5 V first and the higher voltage 2 s later: 12 V switched on at once tripped the dock's over-current protection |
+| Finding the iron | Connects to the paired iron; its scan list takes the first 7 devices it hears, so in a busy room the iron may not get in | Connects to the first iron that advertises the IronOS service |
+| Menu | With Language, sleep temperature and time, "Long press B to disconnect" | Without them; with Boost Temp, Screen, No-PD Heat and PD. B opens the list, the encoder moves, A edits, A or B go back, B again goes home. Idle Time is the time to the heat off |
+| Settings | `config.TXT` on a USB disk; its defaults are written as macro names instead of numbers; Back Light above 10 overflows the contrast | Kept in the flash with a checksum; Back Light 1-10 |
+
+Both update over USB as well (`tools/ts1c.py flash`) and keep a log and a record of the last crash, readable over
+USB. The station and the iron must run the same release: the station does not accept the iron's telemetry from
+another one.
+
+## Station screens
+
+Seven home screens; the menu item Screen picks one, or hold B and turn the encoder.
+
+The yellow band on top names the phase: `NO LINK` (no iron found), `OFF` (with `HOT` while the tip is still hot),
+`DOCK 150` (in the dock, holding the preheat temperature), `IDLE 150` (the rest on a 5 V charger), `HEATING`,
+`COOLING`, `READY`; while the tip is at the setpoint the whole band turns solid yellow. On the right: a lightning sign
+while the supercapacitor charges, its voltage and level, and the Bluetooth sign, crossed out without a link.
+
+| Phase | |
 |---|---|
-| 0x0000-0x3FFF | Miniware bootloader, never touched |
-| 0x4000-0x5FFF | loader (`fw/loader/`): vectors at 0x4000, the string at 0x4300 that makes the Miniware bootloader start it (`TS1C Pedestal APP` on the station, `TS1C Controler APP` on the iron), at most 8 KB |
-| 0x6000-0xF9FF | application (`fw/app/`, the Bluetooth demo below): image id at 0x601C; the code and data of this repository, except the station's font data, which sit after the BLE library |
-| 0xFA00-0xFBFF | left out of the image: the bench iron does not program this page (below) |
-| 0xFC00-0x3E7FF | application: the WCH BLE library (`.blelib`), then on the station the read-only data of the fonts (`.image_hi`) |
-| 0x3E800-0x3EFFF | DataFlash; the loader may write [0x6000, 0x3F000); the station application keeps its menu settings in the page 0x3E800 |
-| RAM 0x20000100-0x20006FFF | data and bss of both images; 0x20000000-0x200000FF belongs to the Miniware bootloader's vector table |
-| RAM 0x20007000-0x200077FF | NOINIT area (`struct noinit`), survives every reset except power-on; the stack is below 0x20008000 |
+| ![](docs/screens/classic_nolink.png) | No link: the station searches for the iron |
+| ![](docs/screens/classic_off.png) | Heat off; `A: on` — button A turns it on |
+| ![](docs/screens/classic_dock.png) | In the dock: holding 150 °C, charging |
+| ![](docs/screens/classic_idle.png) | The rest at 150 °C on a 5 V charger |
+| ![](docs/screens/classic_heat.png) | Heating to 300 °C |
+| ![](docs/screens/classic_hold.png) | At the setpoint |
 
-`fw/common/` holds what both images share: the polled USB device with the vendor protocol, the
-board bring-up (station: dock power off first; iron: power hold PA9 first; then the clock), startup code and the linker sections.
+The seven home screens:
 
-The loader serves USB (VID:PID 1209:0001 on the station, 1209:0002 on the iron) and starts the application at once after a reset. It
-stays in the loader when the application asked for it, when there is no valid application, or when
-the watchdog reset the chip and a vendor request arrives within 2 s. The loader arms the watchdog
-reset right before it jumps, so the application must feed it within about 1 s from its first
-instruction; after a watchdog reset the loader waits 2 s for a vendor request and then starts the
-application again.
+**Classic** — the tip temperature in large digits, the setpoint after ▸, the heater's power, a power bar below.
 
-On the iron the loader and the application hold the power (PA9). The loader releases it after USB
-has been suspended for 7 s (no host on the bus, or the host suspended the port); the application
-after 7 s with the USB-C input on PA5 and the dock contacts on PA12 below 3.5 V and no Bluetooth link (the stock's
-criteria), so that a charger with no USB host keeps the iron on
-while it charges, and an iron off USB keeps running (and heating) from its supercap while the station
-or a phone is connected; heating started over USB, a debugging aid, does not hold the power. With the
-link it still goes off 7 s after
-the supercap reads below 2.6 V, the level where `reg` stops too (the supercap's minimum is 2.5 V), or
-after the SC8815 has not answered for 7 s. Only the next reset sets the
-hold again. That
-PA9 alone keeps the iron on is the stock firmware's reading,
-not checked on the board. Back to the Miniware updater: unplug the iron, let it switch off, then
-hold BOOST and plug it in.
+![](docs/screens/classic_heat.png)
 
-### One-time install
+**Budget** — Classic with a budget bar in place of the power bar: what the input in use can give (`USB 9.9W`,
+`DOCK 4.6W`, `CAP ONLY` when the iron runs from its supercapacitor) against what the tip and the supercapacitor take;
+on the right the supercapacitor's charge (+) or draw (−) and the time left on it.
 
-Needs `arm-none-eabi-gcc` (`/opt/homebrew/bin`) and Python 3.
+![](docs/screens/budget_hold.png)
 
-1. Build: `make loader` produces `build/station/ts1c_install.hex` (loader and application together);
-   `make loader BOARD=iron` produces `build/iron/ts1c_install.hex`.
-2. Flash through the Miniware updater: hold button B on the station, plug the station into a
-   Linux computer, and copy the `.hex` onto the `TS1C_DFU` disk (USB 3344:3533) mounted as
-   `msdos`: `mount -t msdos /dev/sdX /mnt && cp ts1c_install.hex /mnt/LOADER1.HEX && sync && umount /mnt`.
-   The station reconnects and the extension changes to `.rdy` if the updater accepted the image
-   and to `.err` if it rejected it. The first file written after plugging in always ends as
-   `.err`; copy the same image again under another name (`LOADER2.HEX`) without deleting the
-   `.err` one, and the second copy ends as `.rdy`. Deleting the `.err` file before the second
-   copy makes that copy fail too. On macOS the station shows up as ten copies of the disk and a
-   second copy did not reach it.
-3. Unplug the station for a couple of seconds and plug it back without holding the button. It
-   enumerates as USB 1209:0001 "ts1c app". Back to the stock firmware: flash
-   `TS1C_APP_Ctrl_User_H180_V160.hex` from `vendor/miniware/TS1CAPPV160.zip` the same way, again twice.
+**Power flow** — the iron's power path. The USB-C input on the left (what it can give is written along it) and the
+dock below reach the node through their switches; from the node the heater switch leads to the tip on the right; the
+SC8815 converter and the supercapacitor hang on a branch. Chevrons move along the wires that carry power. Under the
+supercapacitor: its mode (`CHG`, `FULL`, `HEAT`, `OFF`, `ERR`) and power; bottom right the tip's power and the time
+`LEFT` on the supercapacitor or to `FULL`.
 
-   The iron: hold BOOST and plug the iron's USB-C into the Linux computer; the updater shows a USB
-   disk `TS1C_xxxx` (`TS1C_F650` on this iron). Copy `build/iron/ts1c_install.hex` onto it the same
-   way, twice: the first copy ends as `.err` and the second as `.rdy`, as on the station; the iron
-   does not reconnect after a copy. Unplug the iron, plug it back without BOOST, and it enumerates
-   as USB 1209:0002 "ts1c app". On macOS `cp` of the image onto the iron's updater disk (ten copies of it
-   mounted, or one) did not take in three tries: the iron stayed on the stock firmware; dragged in the Finder, the third copy
-   ended as `.rdy`, and the station took its image the same way.
+![](docs/screens/flow_hold.png) ![](docs/screens/flow_dock.png)
 
-### Every day
+**Dial** — a 0-450 °C scale lit up to the tip temperature, a triangle at the setpoint, the tip temperature inside,
+the power on the left, the setpoint on the right.
 
-- Every target below takes `BOARD=iron`; the default is the station.
-- `make flash` builds the application, copies `tools/ts1c.py` and the hex to `~/ts1c_fw/` on
-  `STATION_HOST` (default `root@10.31.41.232`, `make flash STATION_HOST=user@host` to change),
-  creates `~/ts1c_fw/.venv` with pyusb if it is missing, and flashes: reset into the loader,
-  erase, write, verify by reading back, write the first 64 bytes of the application (initial SP
-  and reset vector) last, reset, wait for the new
-  image id.
-- `make info` prints what the board reports: loader or app, image id, why it last reset.
-- `make dump` (station only: the iron's bootloader is not dumped) reads the whole flash (the Miniware bootloader included) into
-  `vendor/miniware/dump/`, and decodes the configuration word at 0x40010.
-- `make screen` (station only) reads the display's framebuffer over USB (`oled_fb`, its address taken
-  from the ELF just built, so the board must run that build) into `build/station/screen.png`,
-  128×64, lit pixels white.
-- `make fonts` regenerates the station's fonts (`fw/app/fonts.c`, `fonts.h`) and the dial table (`fw/app/dial_ring.h`)
-  from `vendor/fonts/` with `tools/mkfont.py` and `tools/mkdial.py`.
-- `make screens` draws the station's screens on this computer, no board needed: `tools/screens/harness.c` builds the
-  firmware's drawing code with the host `cc`, and `tools/screens.py` writes every home screen in every test state (the
-  iron's telemetry built from a bench run, `tools/screens/bench.log`) and the menu into `build/screens/`, in the
-  panel's colours and 4 times the size, with all of them on `sheet.png`.
-- `make pdtest` builds and runs the host test of `fw/app/pd_msg.c` (the PD messages, both rules for choosing a PDO, the
-  CRC-32), no board needed.
+![](docs/screens/dial_heat.png)
 
-`make screens` needs Python with Pillow, the other targets do not.
+**Graph** — the tip temperature, the setpoint (dotted) and the heater's power (columns below) over the last 64
+readings, one a second; the numbers are in the band.
 
-On the host `tools/ts1c.py` also does `read ADDR LEN [-o FILE]`, `reset [--loader]`,
-`screen ADDR OUT.png`, on the station `input enc+N|enc-N|a|b|dock-out|dock-in|dock-auto` (`make input KEY=...`: the encoder's steps or a
-short press of A or B, as if on the board) and, on the iron,
-`heat off|rtip|otg|pulse` and `heat reg TEMP` (heating steps 1 to 3 below).
+![](docs/screens/graph_heat.png)
 
-### Debugging
+**Sources** — Graph with the input and the supercapacitor's power in the band, and the power columns split by source.
 
-The application writes text to a log ring in the NOINIT area (`fw/common/log.c`, 1 KB, `log_printf`
-with `%s %c %d %u %x %X`, width and `0`) and, on HardFault, NMI or any exception it does not handle,
-saves the registers (`fw/app/fault.c`), logs a `fault:` line and resets into the loader.
+![](docs/screens/sources_idle.png)
 
-- `make log` prints the last 1 KB of the log and exits (`tools/ts1c.py log`).
-- `make log-follow` prints it and keeps following (`ts1c.py log -f`; Ctrl-C stops it). When the
-  board resets it waits for it to come back and goes on. It reads the application at once and the
-  loader only after 2.5 s on the bus, so that a read in the loader's window after a watchdog reset
-  does not keep the board in the loader.
-- `make fault` prints the recorded fault: exception, the image id of the build that faulted and
-  whether it is the one in flash now, SP, R0-R3, R12, LR, PC, xPSR. `ts1c.py fault --clear` forgets
-  it. Both work while the loader runs, which is where a fault leaves the board.
+**Trend** — the tip temperature in large digits over a strip of the last 128 readings: the temperature, the setpoint
+dashed, the power below.
 
-Everything survives a software, watchdog, pin and loader reset; a power cycle loses it. The log is
-emptied only when its magic is wrong, so the lines before a reset are still there after it.
+![](docs/screens/trend_heat.png)
 
-Where no USB data lines reach the board (on a USB PD charger, say), the log can come over Bluetooth instead:
+The menu: four rows with their values, a scroll bar, `N/11` in the band; the item being edited has its value between
+◂ ▸. The PD page shows the PD state, the CC line and its Type-C current, the contract and the dock's budget, the
+source's PDOs and the longest service of the PD interrupt.
 
-- `make BTLOG=1 flash` (and `make BTLOG=1 app`, either board) builds the debug application into `build/<board>-btlog/`.
-  Its Bluetooth is `fw/app/ble_log.c` in place of the iron's and the station's roles: no link, the log ring only, in
-  non-connectable advertising every 20 ms. Each packet is one manufacturer-specific field, company id 0xFFFF: a tag
-  (`I` or `S`, bit 7 set where the ring had overwritten bytes not sent yet), the low 24 bits of the ring's byte counter
-  at its first byte, a byte that is 1 when this start emptied the ring (a power-up) and 0 when it kept it (a reset),
-  and up to 22 bytes of the ring; each packet is sent in 3 advertising events. After a start the
-  whole ring goes out first. The iron of this build is never linked and takes the dock from its contacts, so it switches
-  itself off 7 s after external power goes; the station never finds the iron. A fault restarts the application instead
-  of staying in the loader, so the ring with the `fault:` line goes out again.
-- `make btlog` (with `BOARD=` of the board) prints the log as it comes, on the host's Bluetooth adapter (`hci0`):
-  `tools/btlog.py` scans passively through a raw HCI socket with the duplicate filter off, puts the bytes back in order
-  and marks `[lost N bytes]` (`: ring overflow` where the board skipped) and `[power-up]`, after which the new log is
-  printed from its start, unless more of it was missed than the whole previous log: then only `[lost N bytes]` shows;
-  after a reset the ring sent again is not printed twice. Ctrl-C stops it. It needs
-  root and no Python packages.
+![](docs/screens/menu_list.png) ![](docs/screens/menu_work.png) ![](docs/screens/menu_pd.png)
 
-## Bluetooth demo
+## Install
 
-The application runs the WCH BLE library and speaks the IronOS Bluetooth protocol, the one the
-PineSAM and PineTool clients use, so that a phone can stand in for the station later.
+Download `openware-ts1c-<version>-station.zip` and `openware-ts1c-<version>-iron.zip` from the
+[releases](https://github.com/vvzvlad/openware-ts1c/releases) and unpack them.
 
-- The iron is a peripheral. It advertises as `Pinecil-XXXXXXXX` (the low and high 32 bits of the
-  device id XORed, as IronOS; the device id is the MAC) with the IronOS Bulk service UUID
-  `9eae1000-9d0d-48c5-aa55-33e27f9bc533` in the scan response, and serves the Bulk service (BulkData,
-  56 bytes, read by offset: tip temperature, DC input (PA5), handle temperature (the cold
-  junction), the reg setpoint, the heater's PWM level 0..255 (the duty of the last second), power
-  source 0 (DC), tip resistance from the last `heat rtip`, maximum 400 °C, uptime, last movement, the
-  thermocouple amplifier output in µV, operating mode (0 off, 1 soldering on the supercap, 3 sleeping
-  (the rest or the dock on USB), 5 debug in `rtip` and `otg`), estimated heater power; the Hall sensor and the movement words are 0;
-  the TS1C telemetry `9eae1100-9d0d-48c5-aa55-33e27f9bc533`, ours, not IronOS: 28 words of 4 bytes
-  little-endian, read by offset — uptime, USB-C input, dock contacts, SC8815 node and supercap
-  voltages, IBUS and IBAT, whether the SC8815 answers, tip, handle, supercap and chip temperatures,
-  tip µV, BC_LVL, charge state, VINREG and IBUS limit, heat mode, `reg` source, the user's and the
-  working setpoints, last pulse, duty, estimated power, tip resistance, the build id, the power
-  switches as bits read from the pins and timers (USB-C input, dock switch, SC8815 enabled, reverse mode, a heater
-  pulse on: `TS1C_SW_*`), and whether the iron's USB-C source can give more than 5 V (`TS1C_TEL_PD_HV`); the layout
-  with units is `enum ts1c_tel` in `fw/app/ironos.h`; the TS1C settings `9eae1101-9d0d-48c5-aa55-33e27f9bc533`,
-  ours, read and write, three u16 (`enum ts1c_set`: the dock preheat setpoint in °C, the shutdown time in s, the boost
-  setpoint in °C), written whole; and the TS1C dock word `9eae1102-9d0d-48c5-aa55-33e27f9bc533`, ours, read and
-  write, one u16 (1 while the station's dock sensor sees the iron in the dock), written by the station at every link and
-  every change and forgotten at the disconnect; and the iron's USB PD snapshot `9eae1103-9d0d-48c5-aa55-33e27f9bc533`,
-  ours, read only, 17 words of 4 bytes little-endian, read by offset (`enum ts1c_pdw`: PD state, the CC taken and its
-  BC_LVL, the PD revision, the PDO count and the 7 raw source PDOs, the request and the contract in mV and mA, the longest
-  service of the PD interrupt in µs), for a phone application;
-  Build `v0.0.<image id>`,
-  dotted numbers like IronOS's `v2.24`, since PineSAM parses them; DeviceID) and the Settings service
-  `f6d80000-5a10-4eba-aa55-33e27f9bc533` (SetTemperature drives heating, see below; ShutdownTime
-  `f6d7000b` as in IronOS; save is
-  accepted and nothing is stored). No pairing, no bonds in flash. One link at a time.
-- The station is a central. It scans for the Bulk service UUID, connects, reads DeviceID, then
-  BulkData and the telemetry (each a long read by offset at the default MTU), logs them once per link
-  and keeps the link, reading the telemetry again 1 s after each read ends for its display; after a
-  disconnect it scans again.
-- The station's display (SSD1306 128×64 on SPI0, rows 0-15 yellow and 16-63 cyan; `fw/app/oled.c`, the pixel, line and
-  rectangle routines ported from GyverOLED, MIT) shows one of seven home screens (`fw/app/home_station.c`), picked by the
-  Screen item of the menu, Power flow by default: Classic, the tip temperature large with the setpoint and the power;
-  Budget, Classic with a power budget bar, what the active input can give against what the tip and the supercap take;
-  Power flow, the iron's power path: the USB-C and dock inputs through their switches to the node, from the node to the
-  tip only through the heater switch, the SC8815 and the supercap a branch off the node, the energy moving as chevrons;
-  Dial, a dial 0-450 °C; Graph, a graph of the tip temperature, the setpoint and the power over the last 64 readings;
-  Sources, Graph with the budget and the power split by source; Trend, the temperature large and a strip of the last 128
-  readings. The graphs take one reading a second (each new telemetry read) and start over at a disconnect. Every screen tells no link,
-  off, in the dock, the rest on USB out of the dock (IDLE), heating, cooling and ready apart; the
-  yellow band glows solid with dark letters while the tip is at the setpoint (ready). While the iron's SC8815 does not answer, the
-  supercap voltage shows as `---` and nothing is derived from the converter's stale readings. In °F only the tip and
-  setpoint numbers change; the graphs and the dial stay in °C. The fonts are
-  Terminus Bold (OFL; the two largest sizes are its 12×24 and 10×18 doubled pixel for pixel) and X11 misc-fixed 5×7
-  (public domain), kept with their licences in `vendor/fonts/`; `make fonts` regenerates `fw/app/fonts.c` from them, with only the glyphs the screens
-  use, and the dial's tables `fw/app/dial_ring.h`; both are committed.
-- The station's encoder and buttons (`fw/app/ui_station.c`): a turn changes the target temperature (Work Temp) by Temp
-  Step (1 °C or 1 °F by default; 100-400 °C, 300 at start); 0.5 s after the last step, if the iron heats, the station
-  writes the target to the iron's SetTemperature over Bluetooth (the iron's `reg`). With the heat off the home screens
-  show the new target for 2 s where they show `OFF`. The encoder is decoded in a 1 kHz timer interrupt (TMR2), so a
-  fast turn loses no steps while a frame is drawn.
-  A short press of A (released before 525 ms) turns the heat off (writes 0) or on (writes the target); taking the iron out of the dock turns the heat on with the target if it is off.
-  Neither turns the heat on while neither the station's USB-C source nor the iron's (its telemetry, while linked) can
-  give more than 5 V by PD and the No-PD Heat item is Off: the home screen shows `NO PD` for 2 s where it shows `OFF`.
-  At home, while B is held, the encoder goes round the home screens (saved as the Screen item is) and leaves the
-  target alone; that B's release opens no menu.
-  B opens the menu with the stock station's items (V1.60) without Language and the disconnect, with Boost Temp,
-  Screen, No-PD Heat and PD items: Work Temp, Boost Temp, Preheat Temp, Idle Time (the time to the heat off, 30-2400 s), Temp Unit, Temp Step (1-25), Back Light
-  (1-10), Screen (Classic, Budget, Power flow, Dial, Graph, Sources, Trend), No-PD Heat (Off, On; Off by default), PD (the state of the USB-C power source: its PD state, the CC and its Type-C current, the contract and the dock's budget, the source's PDOs, the 5 V-only block, the longest service of the PD interrupt; redrawn every 250 ms while open), Versions (the Miniware loader's version and the station's build id,
-  `S: 1.8 <id>`, and the iron's, `P: <id>`, while linked). It is a list of four rows with their values: a caret on the
-  selected item, a scroll bar, the value of the item being edited between turn marks, the times as m:ss; `saved` once a change is saved, and
-  `max = Work Temp` in place of the next row when Preheat Temp stops at Work Temp.
-  In the list the encoder moves the selection, A edits the selected item and B goes home; while editing the encoder
-  changes the value at once and A or B go back to the list; on Versions and PD A shows their page; 10 s without input go home. Preheat is at most Work. The settings are kept in the DataFlash
-  (`fw/app/settings_station.c`, saved 3 s after the last change) and written to the iron over Bluetooth at every link
-  and 0.5 s after a change in the menu.
-- The station powers the dock contacts while the iron sits in it (`fw/app/dock_station.c`, as the stock does): the iron is in
-  the dock when PA2 reads 0 or AIN0 is outside 1.5-2.2 V; the current-limit reference (PWM9 on PB3, 104/128, the stock's value for a 3 A PDO) goes
-  on at once, PB9 powers the contacts after 2.5 s, and both go off the moment the iron leaves. A rise on PA9 (over-current)
-  cuts the power, which returns 2 s later. On a USB PD source the contacts come on only at 5 V (or without PD) and the station asks
-  for more 2 s later with the power left on, as the stock's ladder does: 12 V switched onto them at once tripped the
-  over-current. The sensor can be forced for a lift emulator: `make input KEY=dock-out`,
-  `dock-in` or `dock-auto` (the real one); the dock power, the word sent to the iron and the heat-on at a lift follow it.
-- `make log` and `make log BOARD=iron` show both ends: `ble: found ...`, `ble: DeviceID ...`,
-  `ble: BulkData ...`, `ble: telemetry ...` on the station, `ble: advertising as ...`, `ble: connected to ...` on the iron.
-- The iron measures without heating (`fw/app/sense.c`, software I2C in `fw/app/i2c.c`), each
-  source once a second: the CH579 ADC (USB-C input on PA5, dock on PA12, cold-junction NTC PA4,
-  thermocouple PA15, supercap NTC PA8, the chip's temperature sensor), the SC8815 ADC (VBUS,
-  VBAT, IBUS, IBAT; the charger is enabled by PB15 = 0 with PSTOP = PB14 held at 1, and only
-  AD_START is written) and the BC_LVL of the CC line the PD sink took (below). The accelerometer on the sensor bus is
-  not polled: none answers on the bench iron. A `sense:` log line once a minute
-  carries every value with its raw reading; it replaces `alive` on the iron. The measurements never
-  drive the heater, PWM or dock pins (PA3, PB1, PA6, PB0, PA2, PB8).
-- Both boards are USB PD sinks on their own USB-C (`fw/app/pd.c`, messages in `fw/app/pd_msg.c`, host test `make pdtest`):
-  the chip (FUSB302B registers) on a software I2C bus, served by a 1 kHz timer interrupt at the lowest priority (the
-  station's TMR3, the iron's TMR2). The station asks for the highest fixed PDO up to 12 V with 3 A or more, else for 5 V,
-  and powers the dock with it; the iron asks by power (the fixed PDO up to 12 V with the most V x min(I, 3 A), above
-  5 V only from 1.2 A), but for 5 V only while its node, which follows USB-C, may reach where 9-12 V must not go: the
-  dock switch may conduct (a charge from the dock, and 1 s after the switch is let go: the station's contacts), or the
-  reverse mode runs or its 12 V has not come down (the source); it searches for the CC for as long
-  as there is no source, and starts over when USB-C VBUS reads below 3.5 V or, without PD, the taken CC's BC_LVL reads 0. Neither sends Hard Reset. `PDTEST=1` builds the variant
-  whose wanted voltage changes every 5 s: on the station the rule's and 5 V, on the iron 9, 12 and 5 V with no charge at all
-  while a source is on USB-C (neither PB4 nor the dock switch).
-- The iron charges the supercap from the USB-C input (`fw/app/charge.c`): with PSTOP = 1 it writes
-  the SC8815 charging setup of the stock (VCELL 4.1 V, IBAT_LIM 3.05 A, charging mode) and an
-  IBUS_LIM of the PD contract's current less 200 mA, without a contract from the source's BC_LVL (2, 1.5 or 3 A: default
-  USB is taken as 2 A, since a USB-A to USB-C cable announces it whatever the port gives; while PD waits for the
-  source's caps or negotiates, about 1.3 s with a compliant source, the USB-C charge does not start; without PD the BC_LVL
-  is read again once a second) and a VINREG 0.3 V above the supercap (3.72 to
-  4.48 V, moved as it charges), reads every register back, then PB4 = 1
-  and PSTOP = 0. It stops (PSTOP = 1, then PB4 = 0) when the source goes, its BC_LVL or its PD contract changes
-  (started again with the new limit), the supercap NTC passes 50 °C (again below 40 °C) or reads
-  0 °C (open: no charge), or the SC8815 stops answering. USB-C comes before the dock: the dock (contacts at 4 V or
-  more) is the input only while USB-C has no source on CC; then the charge runs from it at IBUS_LIM 1 A with PB4 = 0,
-  through the dock switch, which needs both pins: TMR3 on PA2 at 500 Hz, 1 %, and PB8 pulled low for 10 ms while that
-  runs (PB8 is a latch that holds the switch off while high; on the bench the PWM alone left it off). Otherwise the
-  switch is off, TMR3 cleared and PB8 an output at 1 as the stock holds it out of the dock: through an open switch
-  the node, fed from USB-C, kept the contacts at 4.20-4.46 V with the station's power off, so a lifted iron would not
-  be seen. A source appearing on CC while charging from the dock, or going while charging from USB-C in the dock,
-  moves the charge to the other input in the same tick; `charge: start ... from the dock` or `from USB-C` says
-  which. Unlike the stock the end of charge is
-  judged by IBUS (CTRL1 0x45, not 0xC5): a 5 V source gives the supercap less than 1/10 of
-  IBAT_LIM, and by IBAT the SC8815 reports the end at once. VINREG is lowered from the stock 4.5 V:
-  the converter steps up as well as down, and at 4.5 V the bench port was held at IBUS 0.2-0.28 A,
-  while the ~0.6 Ohm of the lab supply path would cut the current at about 0.7 A. With a fixed 3.72 V
-  the SC8815 stopped charging at ~3.6 V on the supercap; following it, a 5.0 V supply limited to 1.9 A
-  charges 2.6 to 4.09 V in about 8 minutes.
-- Heating (steps 1 to 4) runs only when commanded over USB or by SetTemperature over Bluetooth (`fw/app/heat.c`):
-  `make heat BOARD=iron MODE=off|rtip|otg|pulse`, `make heat BOARD=iron MODE=reg TEMP=1..400`
-  (`ts1c.py --board iron heat ...`; MODE defaults to off). `rtip` measures the tip resistance once a second as the stock does: PA15 with the PB0 current
-  source on and off, R = ΔV·1000/91/0.45·0.818 Ω, logged as `heat: rtip ...`. `otg` stops the charge,
-  checks that the PB4 pin reads 0 and the TMR3 output on PA2 is off, and runs the SC8815 in reverse mode as the stock: 12 V on its VBUS
-  node, 4.99 A output limit and 9.96 A out of the supercap, logging
-  `heat: otg ...` once a second. `pulse`, accepted only in `otg` and fired only when the node reads at
-  least 10.8 V right before it, drives the heater once for 100 ms: TMR0 on PA3 at 100 kHz, 50 %, as the
-  stock; `heat: pulse ...` logs the tip and the SC8815 before it, the SC8815 during it (min/avg/max)
-  and the tip 50 ms and 0.1-1.0 s after it; the main loop waits ~150 ms for it. `reg TEMP` runs the
-  reverse mode as `otg` and, a second after it starts, holds the tip at TEMP °C (at most 400, the
-  stock's ceiling) with the controller (tuned
-  on the bench, docs/iron.md 4.8): a pulse of 0-200 ms on PA3 as in `pulse`, ended by
-  the TMR1 interrupt, then the tip measured 45 ms after it; no pulse while the tip
-  reads 400 °C or more. A new TEMP while `reg` runs on the supercap changes the setpoint in place,
-  without restarting the reverse mode. It stops on its own, with a `heat: reg stop` line, when the SC8815 does not answer, the supercap
-  reads below 2.6 V, the node below 10.8 V, or 2 s of full pulses warm the tip by less than
-  5 °C. The thermocouple's zero is set a second after a reset (or, if the tip was not cold then, by reg's
-  first cycle with nothing heated before): if the tip reads at most 2 °C above and 12 °C below the handle, every tip reading is
-  shifted to the handle's temperature until the next reset. `heat: reg ...` logs the source, setpoint, tip, pulse, duty and the SC8815 once a second.
-  `reg` has two power sources and starts on the first: the supercap through the reverse mode (`src cap`,
-  the setpoint TEMP) and the USB input while it charges (`src usb`, pulses of ~4.8 W out of the USB node,
-  the setpoint at most 150 °C). One place decides which: USB is wanted while the iron is docked or in the rest; otherwise
-  the supercap. Whether the iron is used cannot be told from the tip (a big joint held at 300 °C took pulses of 47 ms
-  against 16 ms with the tip within 1 °C), so the rest is the user's alone: out of the dock on a 5 V source a start from
-  a phone puts it in the rest, a start from the station (A, the lift from the dock), over USB or by the handle's button
-  in work, and a single short press of the button toggles them (`heat: button, rest` / `heat: button, work`); lifting
-  the iron out of the dock clears the rest, and so does an input that cannot start, does not come within 5 s or goes
-  off (a source on CC or the dock, the supercap NTC in range, not hot or failed). "Docked" is the station's word over Bluetooth
-  while the link lasts, else the contacts at 4 V or more; the station pausing the dock power (2.5 s after docking, 2 s
-  after an over-current) does not change the word, so the iron stays docked through it. A switch takes 1-2 s with
-  no pulse (one running when the switch to the supercap begins is cut); if the charge has not started 5 s after the reverse mode stopped, it goes back to the
-  supercap, and if the reverse mode has no reading 5 s after it was asked for, `reg` stops. The
-  supercap and node stops apply on the supercap only, the no-rise one also on the wire (below), where a full pulse
-  counts in the 2 s at its share of the supercap's power, k x (V / 12 V)^2. In the dock there is no reverse mode (`charge.c` holds
-  the ban: a request for it waits while the iron is docked, the contacts read 4 V or more, the charge runs from the dock,
-  and for 1 s after the dock switch was let go, and a running reverse mode is stopped when the first two become true):
-  `reg` starts on the input that charges (USB-C or the dock) a second after it is asked for, and goes there at
-  once from the supercap (`why dock present`), holding at most 150 °C; on the bench it held 148.8-150.3 °C from the
-  dock (before the dock word). A new TEMP changes in place there; the input going
-  off, or the dock coming back while switching to the supercap, takes it back to the input; it stops
-  (`heat: reg stop ...: dock present, its input did not start`) when the input has not started 5 s after the switch.
-  Lifted out of the dock, `reg` goes to the supercap at TEMP (`why out of the dock`), also while USB-C still charges.
-  Under a USB-C contract above 5 V there is no reverse mode either (12 V out of the node would go into the source), so
-  with a source that can give 9-12 V USB is the only source, as in the dock (`why USB-C above 5 V`); a source plugged
-  in while `reg` runs on the supercap is taken at 5 V until the reverse mode has stopped and the node come down. With a 9 or 12 V contract of 1 A or more after the 200 mA, `reg` heats
-  from the wire at TEMP, with the supercap's rush and no-rise stop and no 150 °C ceiling: each pulse stops the converter (PSTOP = 1
-  from before PB1 and PA3 to the pulse's end), PB1 holds the heater within the whole budget, and the supercap charges
-  between the pulses.
-  `otg` is stopped by `charge.c` when the iron comes into the dock (its request waits for the iron to leave).
-  `off` stops TMR0, TMR1, the reverse mode (PSTOP = 1) and the current source (PB0 = 0) in the USB
-  request handler itself.
-  Over Bluetooth (PineTool, PineSAM) SetTemperature 1..400 starts `reg` at that setpoint or changes it
-  in place, 0 is `off`, a larger value is refused with an ATT error; when the link is lost the heat
-  stops if its last command (a start or a setpoint) came over Bluetooth, not after a USB command.
-  Reading SetTemperature gives the setpoint held now, 0 unless `reg` runs.
-  Shutdown, no sleep: the shutdown time (2400 s at the factory) counts from the start of `reg` or the last press of the
-  handle's button, nothing else; then the heat is off (`heat: off at ...: ... since the start or the button`) until a
-  press of the button (it starts `reg` at the last setpoint, in work), SetTemperature or the station's lift. In the dock
-  the setpoint is at most the preheat setting (250 °C at the factory, and at most 150 °C on USB). The settings are in the
-  iron's RAM and are factory values after a reset: the station writes them at every link; a phone can change the
-  shutdown time (0..60 min, 0 never) with the standard IronOS setting until the next reset or station link; values out
-  of range are refused with an ATT error.
-  Charging is not stopped by `off`; after the reverse mode it starts again once the node reads below
-  5 V, so that PB4 never puts 12 V onto the USB input.
-  The first `rtip`, `otg` or `reg` makes PA3, PA6, PB1 and PB0 outputs at 0, the stock's idle heater state;
-  until then they are left as the reset leaves them.
+The Miniware updater shows up as a USB disk. It rejects the first file copied to it after it appears, renaming it to
+`.ERR`, and accepts the next one, renaming it to `.RDY`. So every zip holds two identical files. Leave the `.ERR` file
+on the disk: if it is deleted, the second copy fails too.
 
-USB, the log and the fault handler work as before; everything is polled from the main loop but the
-BLE link layer interrupt (IRQ 5, `LLE_IRQHandler`) and, in `heat reg` on the iron, TMR1 (IRQ 8); on the station GPIO (IRQ 1) for the dock's over-current signal PA9. The library needs the 32 768 Hz crystal: the
-application starts it first and, if the RTC does not count within 3 s, logs it and leaves Bluetooth off.
-The stack (2 KB below 0x20008000) is painted at start; `ts1c.py read 0x20007800 0x800` shows how deep
-it went.
+Station:
 
-Build plumbing:
+1. Unplug the station. Holding button **B**, plug its USB-C into a computer: a disk `TS1C_DFU` appears.
+2. Copy `STATION1.HEX` onto it. The disk comes back with `STATION1.ERR`.
+3. Copy `STATION2.HEX`. It becomes `STATION2.RDY`.
+4. Unplug the station and plug it in again.
 
-- `vendor/wch/ble/CH57xBLE.lib` is the library of WCH SDK V2.10 as shipped (built by armcc). binutils
-  2.46 rejects its members, so `make` rewrites each with `objcopy` and packs them into
-  `build/blelib/libch57xble.a`; the code and relocations stay as they were.
-- armcc names its sections `i.<function>` and `.constdata`; `fw/app/link.ld` puts them into `.blelib`
-  from 0xFC00. After every link `make` fails if the image has an allocatable section other than
-  `.image`, `.blelib`, `.image_hi`, `.data`, `.bss` or `.noinit`, since objcopy would leave it out of the hex
-  without a word.
-- Every IRQ vector in `fw/common/startup.S` has a name; an image that does not define a handler gets
-  `Default_Handler` there through `PROVIDE` in `fw/common/image.ld` (the loader builds unchanged).
+Iron:
 
-The flash row 0xFA00-0xFAFF of the bench iron does not program: written word by word, 2 to 4 of its
-64 words take, at other places on every try, while the row 0xFB00-0xFBFF takes all 64 and erasing
-works. So the application leaves the page 0xFA00-0xFBFF out on both boards (`fw/app/link.ld`): its
-own code and data go below 0xFA00 (about 39 KB, the link fails when they outgrow it), the library
-from 0xFC00. The station's font data (`fonts.o` read-only data, `.image_hi`) sits after the library to leave room below.
+1. Unplug the iron and wait a few seconds for it to switch off. Holding the handle's button, plug its USB-C into a
+   computer: a disk `TS1C_xxxx` appears.
+2. Copy `IRON1.HEX`, then `IRON2.HEX`. The iron's disk does not come back after a copy by itself: unplug and replug
+   it with the button held, and if no file reads `.RDY`, copy the file once more under a new name.
+3. Unplug the iron and plug it in again.
+
+Copying:
+
+- macOS: drag the file onto the disk in the Finder; `cp` in the Terminal does not work.
+- Linux: `sudo mount -t msdos /dev/sdX /mnt && sudo cp STATION1.HEX /mnt/ && sync && sudo umount /mnt`, with the
+  disk's device for `sdX`; mount it again for the second file.
+- Windows: not tested.
+
+## Update
+
+Install the new release the same way, or flash only the application over USB while the device runs (Python 3 with
+`pyusb`):
+
+```sh
+python3 tools/ts1c.py --board station flash station-app.hex
+python3 tools/ts1c.py --board iron flash iron-app.hex
+```
+
+`python3 tools/ts1c.py --board iron info` prints the version that runs. On Linux this needs root or a udev rule for
+USB 1209:0001 and 1209:0002; on macOS `pyusb` needs `libusb` (`brew install libusb`). The station's menu item
+Versions shows both: `S:` the station's version, `P:` the iron's.
+
+## Back to the stock firmware
+
+Download Miniware's [TS1CAPPV160.zip](http://forum.minidso.com/forumdownload/TS1CAPPV160.zip) (from the
+[Miniware forum](https://forum.minidso.com/forum.php?mod=viewthread&tid=5546)). Install
+`TS1C_APP_Ctrl_User_H180_V160.hex` on the station and `TS1C_APP_Pen_User_H160_V140.hex` on the iron the way
+"Install" describes: updater mode, two copies under two names, replug.
+
+## Build
+
+You need `arm-none-eabi-gcc`, GNU make, Python 3, `git` and `unzip`.
+
+The WCH Bluetooth library is not in this repository. Download `CH579EVT.ZIP` (version 2.8) from
+[wch.cn](https://www.wch.cn/downloads/CH579EVT_ZIP.html) and unpack three files from it:
+
+```sh
+unzip -j CH579EVT.ZIP EVT/EXAM/BLE/LIB/CH57xBLE.lib EVT/EXAM/BLE/LIB/CH57xBLE_LIB.H -d vendor/wch/ble
+unzip -j CH579EVT.ZIP EVT/EXAM/SRC/StdPeriphDriver/inc/CH579SFR.h -d vendor/wch
+```
+
+Then:
+
+```sh
+make dist                  # both boards: dist/openware-ts1c-<version>-station.zip, -iron.zip, SHA256SUMS
+make app BOARD=iron        # one application image
+make flash BOARD=station   # build and flash over USB
+make help                  # the rest
+```
+
+The version comes from `git describe` over the `vX.Y.Z` tags. The flash layout, the USB protocol, the Bluetooth
+services and debugging are in [docs/development.md](docs/development.md).
+
+## Licence
+
+This repository's code is under the [MIT licence](LICENSE). It includes pixel, line and rectangle routines ported from
+[GyverOLED](https://github.com/GyverLibs/GyverOLED) (MIT, notice in `fw/app/oled.c`) and the fonts Terminus (SIL OFL
+1.1) and X11 misc-fixed 5×7 (public domain), with their licences in `vendor/fonts/`. The WCH SDK and Miniware's
+firmware are not included; the release binaries link the WCH Bluetooth library.
