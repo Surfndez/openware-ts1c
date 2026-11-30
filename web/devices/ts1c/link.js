@@ -17,7 +17,7 @@
  */
 
 import {
-    TELEMETRY, SETTINGS, PD, SET_TEMPERATURE, SET, TEL_COUNT, PDW_COUNT,
+    TELEMETRY, SETTINGS, PD, SET_TEMPERATURE, SET, TEL_COUNT, TEL_SIZE, PDW_COUNT,
     decodeTelemetry, decodePd, decodeSettings, encodeSettings, encodeSetTemperature,
 } from './protocol.js';
 
@@ -34,7 +34,7 @@ export function createLink(transport, appSettings) {
     const state = {
         /* the link holds and the telemetry has been read at least once; false from the disconnect */
         linked: false,
-        /* counts up with every new reading and every change of linked: a copy that differs is a new picture */
+        /* counts up with every new reading, every change of linked and, while not linked, of problem or step */
         seq: 0,
         /* the telemetry words of the last reading (TEL); meaningful while linked */
         tel: new Int32Array(TEL_COUNT),
@@ -45,6 +45,12 @@ export function createLink(transport, appSettings) {
         writeBusy: false,
         /* the value of the last setTemperature(); meaningful while writeBusy */
         writeC: 0,
+        /*
+         * While not linked, what the screen shows under the panel: the last failure ('disconnected', 'step: error') and
+         * the GATT procedure under way ('connect', 'telemetry', ...); both '' once a reading comes.
+         */
+        problem: '',
+        step: '',
     };
 
     let gen = 0;                /* counts the links: a continuation of an older one does nothing */
@@ -63,22 +69,51 @@ export function createLink(transport, appSettings) {
 
     const now = () => performance.now();
 
-    /* fn()'s result, null if it failed: a failed procedure ends as the station's ATT error does, the sequence goes on. */
-    async function attempt(fn) {
+    /* While not linked: the procedure under way and the last failure the screen shows. */
+    function note(step, problem) {
+        if (!state.linked && (state.step !== step || state.problem !== problem)) {
+            state.step = step;
+            state.problem = problem;
+            state.seq++;
+        }
+    }
+
+    /*
+     * fn()'s result, null if it failed: a failed procedure ends as the station's ATT error does, the sequence goes on.
+     * step names it on the screen while not linked; a procedure of an older link notes nothing when it ends. Only a
+     * failure of the connect or the telemetry is noted: those two keep the link from coming up, the others do not.
+     */
+    async function attempt(fn, step) {
+        const g = gen;
+
+        note(step, state.problem);
         try {
-            return await fn();
-        } catch {
+            const result = await fn();
+
+            if (g === gen) {
+                note('', state.problem);
+            }
+            return result;
+        } catch (e) {
+            if (g === gen) {
+                const why = [e?.name, e?.message].filter(Boolean).join(' ') || String(e);
+
+                note('', step === 'connect' || step === 'telemetry' ? `${step}: ${why}` : state.problem);
+            }
             return null;
         }
     }
 
     /* A telemetry read; a complete one is stored, the first of a link makes it linked. false if the link is gone. */
     async function readTelemetry(g) {
-        const view = await attempt(() => transport.read(TELEMETRY));
+        const view = await attempt(() => transport.read(TELEMETRY), 'telemetry');
         const tel = view && decodeTelemetry(view);
 
         if (g !== gen) {
             return false;
+        }
+        if (view && !tel) {
+            note('', `telemetry: ${view.byteLength} bytes, need ${TEL_SIZE}`);
         }
         if (tel) {
             state.tel = tel;
@@ -87,6 +122,8 @@ export function createLink(transport, appSettings) {
             }
             writeDone = false;
             state.linked = true;
+            state.problem = '';
+            state.step = '';
             state.seq++;
         }
         return true;
@@ -94,7 +131,7 @@ export function createLink(transport, appSettings) {
 
     async function readPd(g) {
         pdReadAt = now();
-        const view = await attempt(() => transport.read(PD));
+        const view = await attempt(() => transport.read(PD), 'PD');
         const pd = view && decodePd(view);
 
         if (g !== gen) {
@@ -128,7 +165,7 @@ export function createLink(transport, appSettings) {
     /* The iron's settings with the app's in them; first, once a link, the iron's own for its Preheat Temp. */
     async function writeSettings(g) {
         if (preheat === null) {
-            const view = await attempt(() => transport.read(SETTINGS));
+            const view = await attempt(() => transport.read(SETTINGS), 'settings read');
             const words = view && decodeSettings(view);
 
             if (g !== gen) {
@@ -146,12 +183,12 @@ export function createLink(transport, appSettings) {
         words[SET.PREHEAT_C] = preheat;
         words[SET.OFF_S] = app.offS;
         words[SET.BOOST_C] = app.boostC;
-        await attempt(() => transport.write(SETTINGS, encodeSettings(words)));
+        await attempt(() => transport.write(SETTINGS, encodeSettings(words)), 'settings write');
     }
 
     /* SetTemperature, then the telemetry at once: the screen shows the result. */
     async function writeSetTemperature(g) {
-        await attempt(() => transport.write(SET_TEMPERATURE, encodeSetTemperature(writeValue)));
+        await attempt(() => transport.write(SET_TEMPERATURE, encodeSetTemperature(writeValue)), 'SetTemperature');
         if (g !== gen) {
             return;
         }
@@ -211,7 +248,7 @@ export function createLink(transport, appSettings) {
 
     async function connect() {
         const g = gen;
-        const found = await attempt(() => transport.connect());
+        const found = await attempt(() => transport.connect(), 'connect');
 
         if (g !== gen || stopped) {
             return;
@@ -222,6 +259,9 @@ export function createLink(transport, appSettings) {
         }
         connected = true;
         has = new Set(found.characteristics);
+        if (!has.has(TELEMETRY)) {
+            note('', `connect: ${found.services.length} services, ${found.characteristics.length} characteristics, no telemetry`);
+        }
         run(firstPass);
     }
 
@@ -239,6 +279,8 @@ export function createLink(transport, appSettings) {
         state.writeBusy = false;
         state.linked = false;
         state.pdValid = false;
+        state.problem = 'disconnected';
+        state.step = '';
         state.seq++;
         if (!stopped) {
             connect();

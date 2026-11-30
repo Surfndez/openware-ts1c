@@ -99,6 +99,16 @@ button.heat.on {
     background: var(--yellow);
 }
 
+/* why the iron is not linked, under the panel */
+.problem {
+    margin: 6px 0 0;
+    min-height: 1.2em;
+    font-size: 13px;
+    color: var(--muted);
+    text-align: center;
+    overflow-wrap: anywhere;
+}
+
 /* ---- the PD page */
 
 .facts .value {

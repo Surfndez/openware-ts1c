@@ -332,6 +332,8 @@ export function createStation(link, settings) {
         const heat = heatOn();
         const st = {
             linked: ls.linked,
+            problem: ls.problem,
+            step: ls.step,
             fahrenheit: settings.values.fahrenheit,
             docked: docked(),
             showWork: showTarget,

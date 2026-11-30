@@ -24,6 +24,7 @@ function homePage(station, settings, openSettings) {
     const name = h('span', { className: 'name' });
     const sp = h('span', { className: 'sp-value' });
     const heat = h('button', { className: 'heat' });
+    const problem = h('p', { className: 'problem' });
     let page = null;
     const act = (fn) => () => {
         fn(performance.now());
@@ -37,6 +38,7 @@ function homePage(station, settings, openSettings) {
         action: h('button', { className: 'settings', textContent: 'Settings', onclick: openSettings }),
         element: h('div', { className: 'home' },
             panel,
+            problem,
             h('div', { className: 'screens' }, ...dots, name),
             h('div', { className: 'setpoint' },
                 h('button', { className: 'step', textContent: '−', onclick: act((now) => station.stepWork(-1, now)) }),
@@ -49,6 +51,7 @@ function homePage(station, settings, openSettings) {
             const on = station.heatOn();
 
             drawHome(panel, v, screen);
+            problem.textContent = v.st.linked ? '' : [v.st.problem, v.st.step && `${v.st.step}…`].filter(Boolean).join(' · ');
             dots.forEach((d, i) => d.classList.toggle('on', i === screen));
             name.textContent = SCREEN_NAMES[screen];
             sp.textContent = `${settings.shownTemp('workC')}°${settings.values.fahrenheit ? 'F' : 'C'}`;
