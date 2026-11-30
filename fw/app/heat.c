@@ -22,7 +22,9 @@
  *     with no pulse). TMR1 ends every pulse in its interrupt, so it ends even if the main loop stalls. The
  *     mode stops (off) on: no SC8815 answer, no reading in reverse mode REG_SWITCH_MAX_MS after a switch to cap
  *     asked for it, from the source cap only, VBAT < 2600 mV, VBUS < OTG_VBUS_MIN_MV, and from cap and the HV wire
- *     (below) no 5 deg C rise in 2 s of full pulses (on the wire counted at its share of the supercapacitor's power). No pulse starts while the tip reads 400 deg C or more; the tip can overshoot past it after the
+ *     (below) no 5 deg C rise in 2 s of full pulses (on the wire counted at its share of the supercapacitor's power; full
+ *     pulses within REG_I_BAND of the setpoint out of the rush do not count). No pulse starts while the tip reads
+ *     REG_NO_PULSE_DC (410 deg C, 10 above the highest setpoint) or more; the tip can overshoot past it after the
  *     last pulse. A second after the reset (or, if the tip was not cold then, before the first cycle with nothing
  *     heated since the reset) the thermocouple's zero is moved to the cold junction, as IronOS does: if the tip
  *     reads at most 2 deg C above and 12 deg C below the handle, every tip reading of sense.c is shifted by the
@@ -136,7 +138,10 @@
 #define PWM7_FULL       128u        /* data of the whole cycle: PB1 driven 1 as a GPIO instead */
 
 #define REG_VBAT_MIN_MV     2600        /* the supercapacitor below this: stop */
-#define REG_MAX_DC          (HEAT_REG_MAX_C * 10)   /* 0.1 deg C units: the stock's ceiling; no pulse from here */
+#define REG_MAX_DC          (HEAT_REG_MAX_C * 10)   /* 0.1 deg C units: the stock's ceiling of the setpoint */
+/* No pulse from here: 10 C above the highest setpoint, since the reading 45 ms after a ~165 ms pulse is 404-408 C every
+ * 3-5 s while the boost holds 400 C under a load, and a no-pulse rule at 400 C kept the tip near 396 C (docs/iron.md 4.8) */
+#define REG_NO_PULSE_DC     (REG_MAX_DC + 100)
 #define REG_OUT_MAX         4000u       /* the stock's longest pulse (200 ms), 50 us units */
 #define REG_OUT_STEP_CLK    (F_SYS_HZ / 20000u)     /* one 50 us unit in TMR1 clocks */
 #define REG_AFTER_MS        45u         /* the stock: 5 ms + 4 x 10 ms after a pulse; the bench kept it (docs/iron.md 4.7) */
@@ -224,7 +229,10 @@ static struct {
 #define REG_I_RESET         50          /* the tip above sp by more than this: I = 0 */
 #define REG_I_MAX           800         /* REG_KI x I kept within +-this up to REG_I_HI_FROM_DC ... */
 #define REG_I_HI_FROM_DC    3000        /* ... and above it the limit grows linearly to REG_I_MAX_TOP at REG_MAX_DC: */
-#define REG_I_MAX_TOP       1600        /* the boost to 400 C under a load sat at 390 C with I at 800 and 75 ms pulses */
+/* At REG_MAX_DC up to the longest pulse: the boost under a load sat below 400 C at every lower limit (800, 1600, 2400),
+ * and there the no-pulse rule (REG_NO_PULSE_DC) bounds the overshoot; the button's release clears I when the user's
+ * setpoint is more than REG_I_RESET below the tip, at a Work Temp near 400 C the I unwinds by itself */
+#define REG_I_MAX_TOP       ((int32_t)REG_OUT_MAX)
 #define REG_RUSH_DC         200         /* a new setpoint this far above the tip starts the rush: full output */
 #define REG_RUSH_END_DC     (-50)       /* the rush ends once the tip reaches sp + this, on the supercapacitor */
 #define REG_RUSH_END_USB_DC 0           /* ... on USB: the bench reached +-2 C 3.5 s sooner (docs/iron.md 4.8) */
@@ -725,7 +733,8 @@ static void reg_pulse(uint32_t out, uint32_t pb1, bool gate)
  * ceiling); I is cleared when the rush starts. I sums only while e is below REG_I_BAND and not while the last output
  * was full with the tip below sp (no wind-up while the heater cannot give more); it is kept within
  * +-REG_I_MAX / REG_KI up to a setpoint of REG_I_HI_FROM_DC and within a limit growing to REG_I_MAX_TOP / REG_KI at
- * REG_MAX_DC above it, cleared once the tip is more than REG_I_RESET above sp, and always counts in the output.
+ * REG_MAX_DC above it, cleared once the tip is more than REG_I_RESET above a sp below REG_MAX_DC, and always counts in
+ * the output.
  */
 static uint32_t reg_controller(int32_t sp, int32_t pv, bool cap)
 {
@@ -749,7 +758,10 @@ static uint32_t reg_controller(int32_t sp, int32_t pv, bool cap)
     if (e < REG_I_BAND && !(ctl.out_prev >= REG_OUT_MAX && e > 0)) {
         ctl.integral += e;
     }
-    if (pv - sp > REG_I_RESET) {
+    /* Not at the ceiling: there the no-pulse rule (REG_NO_PULSE_DC) bounds the tip, and the reading 45 ms after a 200 ms
+     * pulse can be more than REG_I_RESET above it (the boost under a load lost its I every ~20 s); the button's release
+     * lowers sp, and the reset follows when the user's setpoint is more than REG_I_RESET below the tip */
+    if (pv - sp > REG_I_RESET && sp < REG_MAX_DC) {
         ctl.integral = 0;
     }
     i_lim = sp <= REG_I_HI_FROM_DC ? REG_I_MAX
@@ -884,6 +896,7 @@ static void reg_measure(void)
 {
     int32_t uv = sense_tc_uv();
     uint32_t pb1 = 0;               /* PWM7 data of this pulse: 0, PB1 at 0, unless node_pulse_ok() sets it */
+    int32_t sp;
     /* a source of the heater's full power, the supercapacitor or the HV wire: its rush and no-rise stop */
     bool full = reg.src == HEAT_SRC_CAP || reg_usb_hv();
 
@@ -903,12 +916,17 @@ static void reg_measure(void)
             return;
         }
     }
-    reg.out = reg_controller(reg_sp(), reg.pv_dc, full);
-    if (reg.pv_dc >= REG_MAX_DC) {
+    sp = reg_sp();
+    reg.out = reg_controller(sp, reg.pv_dc, full);
+    if (reg.pv_dc >= REG_NO_PULSE_DC) {
         reg.out = 0;
     }
     if (full) {
-        if (!reg.window_open || reg.pv_dc - reg.window_dc >= REG_RISE_DC || reg.out < REG_OUT_MAX) {
+        /* Full pulses within REG_I_BAND of sp out of the rush come from I under a load the heater cannot hold at sp, not
+         * from a dead heater or a loose thermocouple: they do not count towards the no-rise stop */
+        bool by_load = !ctl.rush && sp - reg.pv_dc < REG_I_BAND;
+
+        if (!reg.window_open || reg.pv_dc - reg.window_dc >= REG_RISE_DC || reg.out < REG_OUT_MAX || by_load) {
             reg.window_open = true;
             reg.window_dc = reg.pv_dc;
             reg.window_ms = 0;
