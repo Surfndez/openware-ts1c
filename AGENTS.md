@@ -8,9 +8,11 @@
   `docs/development.md` — для разработчика: карта флеша, протокол USB, сервисы Bluetooth, отладка, версии и релизы;
   `LICENSE` — MIT
 - Версия — тег `vX.Y.Z`; `VERSION` в Makefile — `git describe` по таким тегам (`v0.1.0`, `v0.1.0-3-gabc1234-dirty`, хэш до
-  первого тега). `make dist` собирает обе платы в `dist/openware-ts1c-<версия>-{station,iron}.zip` (`<ПЛАТА>1.HEX` и
-  `<ПЛАТА>2.HEX` — два одинаковых `ts1c_install.hex`, обновлятор Miniware отвергает первый скопированный файл;
-  `<плата>-app.hex` для `ts1c.py flash`; лицензии) и `dist/SHA256SUMS`. `.github/workflows/build.yml` — CI на GitHub: SDK
+  первого тега). `make dist` собирает обе платы в `dist/` отдельными файлами, без архивов (владелец: «а че опять в зипе блин»):
+  `STATION.HEX` и `IRON.HEX` — `ts1c_install.hex` для обновлятора Miniware (он отвергает первый скопированный файл, тот
+  же файл под тем же именем копируется второй раз: на станции проверено, `station.err` и `station.rdy`; имена 8.3 —
+  длинные на диске обновлятора не проверялись), `openware-ts1c-<версия>-<плата>-app.hex` для `ts1c.py flash` и
+  `SHA256SUMS`; лицензии — ссылками в `.github/release-notes.md`. `.github/workflows/build.yml` — CI на GitHub: SDK
   WCH скачивается с wch.cn и сверяется по sha256, `make pdtest`, `make dist`, артефакт `dist`; на теге `v[0-9]*` — релиз
   GitHub с этими файлами, текст — `.github/release-notes.md` и автоматический список изменений. На Gitea Actions выключены:
   иначе она подхватила бы тот же workflow. Зеркало Gitea везёт на GitHub ветку при пуше, а тег — нет (v0.1.0 за 2 мин не
@@ -385,7 +387,7 @@
   `make fault` (запись падения), `make dump` (только станция),
   `make screen` (только станция: кадр экрана в `build/station/screen.png`, на плате должна быть последняя сборка),
   `make fonts` (перегенерировать `fw/app/fonts.c`, `fonts.h`, `dial_ring.h` и `logo.c`), `make screens` (экраны станции на компьютере в
-  `build/screens/`, без платы), `make pdtest` (хостовый тест `pd_msg.c`, без платы), `make dist` (релизные zip обеих плат), `make clean` (и `dist/`); `PDTEST=1` с `make app` или `make flash` — сборка с
+  `build/screens/`, без платы), `make pdtest` (хостовый тест `pd_msg.c`, без платы), `make dist` (релизные файлы обеих плат), `make clean` (и `dist/`); `PDTEST=1` с `make app` или `make flash` — сборка с
   чередованием напряжения PD, свой каталог `build/<board>[-btlog]-pdtest/`; `BTLOG=1` с `make app` или `make flash` — отладочная сборка с `ble_log.c`
   в `build/<board>-btlog/` (свой каталог: make 3.81 сравнивает время с точностью до секунды и в общем каталоге после смены
   флага мог не перекомпоновать образ);

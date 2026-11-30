@@ -103,7 +103,7 @@ help:
 	@echo "make fonts    regenerate fw/app/fonts.c and fonts.h from vendor/fonts/, fw/app/dial_ring.h and fw/app/logo.c"
 	@echo "make screens  draw the station's home screens in every test state, the menu and the start screen with the firmware's code on this computer (host cc, Pillow) into build/screens/"
 	@echo "make pdtest   build and run the host test of fw/app/pd_msg.c (the PD messages, the choice of a PDO by either rule, CRC-32) on this computer"
-	@echo "make dist     build both boards and write dist/openware-ts1c-<version>-station.zip, -iron.zip (the install hex as two files, the app hex) and dist/SHA256SUMS"
+	@echo "make dist     build both boards and write dist/STATION.HEX, IRON.HEX (for the Miniware updater), openware-ts1c-<version>-<board>-app.hex and SHA256SUMS"
 	@echo "STATION_HOST=user@host runs the USB targets below (flash, info, heat, input, log, log-follow, btlog, fault, dump, screen) on that host over ssh; empty (default): on this computer. Put it in local.mk"
 	@echo "make flash    build the app and flash it over USB"
 	@echo "make info     print what the board reports over USB (loader or app, image id, reset reason)"
@@ -268,22 +268,18 @@ else
 	$(if $(STATION_HOST),&& rsync -a -e '$(SSH)' $(STATION_HOST):$(REMOTE_DIR)/screen.png $(BUILD)/screen.png)
 endif
 
-# Both boards: the install hex of the loader and the app as two files (the Miniware updater rejects the first file copied
-# after plugging in, so the second copy is the one that installs) and the app hex for tools/ts1c.py flash, in one zip each.
+# Both boards, as plain files: the install hex of the loader and the app for the Miniware updater, STATION.HEX and
+# IRON.HEX (8.3 names; the updater rejects the first file copied after plugging in, so the user copies it twice), and
+# the app hex for tools/ts1c.py flash.
 dist:
-	rm -rf dist build/dist
+	rm -rf dist
 	mkdir -p dist
 	for b in station iron; do \
 	    $(MAKE) BOARD=$$b VERSION='$(VERSION)' loader app || exit 1; \
-	    up=$$(echo $$b | tr a-z A-Z); \
-	    mkdir -p build/dist/$$b; \
-	    cp build/$$b/ts1c_install.hex build/dist/$$b/$${up}1.HEX; \
-	    cp build/$$b/ts1c_install.hex build/dist/$$b/$${up}2.HEX; \
-	    cp build/$$b/app/ts1c_app.hex build/dist/$$b/$$b-app.hex; \
-	    cp LICENSE vendor/fonts/Terminus-OFL.TXT vendor/fonts/misc-misc-COPYING build/dist/$$b/; \
-	    (cd build/dist/$$b && zip -q -X $(CURDIR)/dist/openware-ts1c-$(VERSION)-$$b.zip *) || exit 1; \
+	    cp build/$$b/ts1c_install.hex dist/$$(echo $$b | tr a-z A-Z).HEX; \
+	    cp build/$$b/app/ts1c_app.hex dist/openware-ts1c-$(VERSION)-$$b-app.hex; \
 	done
-	cd dist && shasum -a 256 openware-ts1c-*.zip > SHA256SUMS
+	cd dist && shasum -a 256 *.HEX *.hex > SHA256SUMS
 
 clean:
 	rm -rf build dist

@@ -64,8 +64,8 @@ release has these images ready in its zips: `STATION1.HEX`/`STATION2.HEX` and `I
    `msdos`: `mount -t msdos /dev/sdX /mnt && cp ts1c_install.hex /mnt/LOADER1.HEX && sync && umount /mnt`.
    The station reconnects and the extension changes to `.rdy` if the updater accepted the image
    and to `.err` if it rejected it. The first file written after plugging in always ends as
-   `.err`; copy the same image again under another name (`LOADER2.HEX`) without deleting the
-   `.err` one, and the second copy ends as `.rdy`. Deleting the `.err` file before the second
+   `.err`; copy the same image again, under the same name too, without deleting the `.err` one, and
+   the second copy ends as `.rdy` (on the station `STATION.HEX` twice: `station.err`, then `station.rdy`). Deleting the `.err` file before the second
    copy makes that copy fail too. On macOS the station shows up as ten copies of the disk and a
    second copy did not reach it.
 3. Unplug the station for a couple of seconds and plug it back without holding the button. It
@@ -383,5 +383,6 @@ iron's numbers. `make dist` builds both boards into `dist/`.
 
 `.github/workflows/build.yml` runs on every push and pull request on GitHub (the repository is mirrored there from
 Gitea): it downloads the WCH SDK and checks its sha256, runs `make pdtest` and `make dist`, and keeps `dist/` as an
-artifact. On a `v*` tag it also creates the GitHub release with the zips, `SHA256SUMS` and the text of
+artifact. On a `v*` tag it also creates the GitHub release with `STATION.HEX`, `IRON.HEX`, the app hex files,
+`SHA256SUMS` and the text of
 `.github/release-notes.md`. To release: `git tag vX.Y.Z && git push origin vX.Y.Z`.

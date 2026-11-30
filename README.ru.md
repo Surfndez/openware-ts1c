@@ -113,34 +113,33 @@ OpenWare — проект по переписыванию плохих прош�
 
 ## Установка
 
-Скачайте `openware-ts1c-<версия>-station.zip` и `openware-ts1c-<версия>-iron.zip` со страницы
-[релизов](https://github.com/vvzvlad/openware-ts1c/releases) и распакуйте.
+Скачайте `STATION.HEX` и `IRON.HEX` со страницы [релизов](https://github.com/vvzvlad/openware-ts1c/releases).
 
 Обновлятор Miniware виден как USB-диск. Первый файл, скопированный на него после появления диска, он отвергает и
-переименовывает в `.ERR`, а следующий принимает и переименовывает в `.RDY`. Поэтому в каждом архиве два одинаковых
-файла. Файл `.ERR` не удаляйте: без него не пройдёт и вторая копия.
+переименовывает в `.ERR`, а следующий принимает и переименовывает в `.RDY`. Поэтому один и тот же файл копируется
+дважды. Файл `.ERR` не удаляйте: без него не пройдёт и вторая копия.
 
 Станция:
 
 1. Отключите станцию. Зажав кнопку **B**, подключите её USB-C к компьютеру: появится диск `TS1C_DFU`.
-2. Скопируйте на него `STATION1.HEX`. Диск появится снова, на нём `STATION1.ERR`.
-3. Скопируйте `STATION2.HEX`. Он станет `STATION2.RDY`.
+2. Скопируйте на него `STATION.HEX`. Диск появится снова, на нём `STATION.ERR`.
+3. Скопируйте `STATION.HEX` ещё раз. Он станет `STATION.RDY`.
 4. Отключите станцию и подключите снова.
 
 Паяльник:
 
 1. Выньте паяльник из дока, отключите его и подождите несколько секунд, пока он выключится. Зажав кнопку на ручке,
    подключите его USB-C к компьютеру: появится диск `TS1C_xxxx`.
-2. Скопируйте на него `IRON1.HEX`. Диск появится снова, на нём `IRON1.ERR`.
-3. Скопируйте `IRON2.HEX`. Он станет `IRON2.RDY`. Если диск после копирования не появился, переподключите паяльник с
-   зажатой кнопкой, и если ни один файл не стал `.RDY`, скопируйте файл ещё раз под новым именем.
+2. Скопируйте на него `IRON.HEX`. Диск появится снова, на нём `IRON.ERR`.
+3. Скопируйте `IRON.HEX` ещё раз. Он станет `IRON.RDY`. Если диск после копирования не появился, переподключите
+   паяльник с зажатой кнопкой, и если файл не стал `.RDY`, скопируйте его ещё раз.
 4. Отключите паяльник и подключите снова.
 
 Как копировать:
 
 - macOS: перетащите файл на диск в Finder; `cp` в терминале не работает.
-- Linux: `sudo mount -t msdos /dev/sdX /mnt && sudo cp STATION1.HEX /mnt/ && sync && sudo umount /mnt`, вместо `sdX` —
-  устройство диска; для второго файла смонтируйте снова.
+- Linux: `sudo mount -t msdos /dev/sdX /mnt && sudo cp STATION.HEX /mnt/ && sync && sudo umount /mnt`, вместо `sdX` —
+  устройство диска; для второй копии смонтируйте снова.
 - Windows: не проверяли.
 
 ## Обновление
@@ -149,8 +148,8 @@ OpenWare — проект по переписыванию плохих прош�
 (Python 3 и `pyusb`):
 
 ```sh
-python3 tools/ts1c.py --board station flash station-app.hex
-python3 tools/ts1c.py --board iron flash iron-app.hex
+python3 tools/ts1c.py --board station flash openware-ts1c-<версия>-station-app.hex
+python3 tools/ts1c.py --board iron flash openware-ts1c-<версия>-iron-app.hex
 ```
 
 `python3 tools/ts1c.py --board iron info` печатает, какая версия работает. В Linux для этого нужен root или правило
@@ -160,9 +159,9 @@ Versions показывает обе: `S:` — версию станции, `P:`
 ## Возврат на родную прошивку
 
 Скачайте архив Miniware [TS1CAPPV160.zip](http://forum.minidso.com/forumdownload/TS1CAPPV160.zip) (с
-[форума Miniware](https://forum.minidso.com/forum.php?mod=viewthread&tid=5546)). Поставьте
-`TS1C_APP_Ctrl_User_H180_V160.hex` на станцию и `TS1C_APP_Pen_User_H160_V140.hex` на паяльник так, как описано в
-«Установке»: режим обновления, две копии под разными именами, переподключение.
+[форума Miniware](https://forum.minidso.com/forum.php?mod=viewthread&tid=5546)). Переименуйте
+`TS1C_APP_Ctrl_User_H180_V160.hex` в `STATION.HEX`, а `TS1C_APP_Pen_User_H160_V140.hex` в `IRON.HEX` и поставьте их
+так, как описано в «Установке»: режим обновления, две копии, переподключение.
 
 ## Сборка
 

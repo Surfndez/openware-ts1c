@@ -114,34 +114,33 @@ source's PDOs and the longest service of the PD interrupt.
 
 ## Install
 
-Download `openware-ts1c-<version>-station.zip` and `openware-ts1c-<version>-iron.zip` from the
-[releases](https://github.com/vvzvlad/openware-ts1c/releases) and unpack them.
+Download `STATION.HEX` and `IRON.HEX` from the [releases](https://github.com/vvzvlad/openware-ts1c/releases).
 
 The Miniware updater shows up as a USB disk. It rejects the first file copied to it after it appears, renaming it to
-`.ERR`, and accepts the next one, renaming it to `.RDY`. So every zip holds two identical files. Leave the `.ERR` file
-on the disk: if it is deleted, the second copy fails too.
+`.ERR`, and accepts the next one, renaming it to `.RDY`. So the same file is copied twice. Leave the `.ERR` file on
+the disk: if it is deleted, the second copy fails too.
 
 Station:
 
 1. Unplug the station. Holding button **B**, plug its USB-C into a computer: a disk `TS1C_DFU` appears.
-2. Copy `STATION1.HEX` onto it. The disk comes back with `STATION1.ERR`.
-3. Copy `STATION2.HEX`. It becomes `STATION2.RDY`.
+2. Copy `STATION.HEX` onto it. The disk comes back with `STATION.ERR`.
+3. Copy `STATION.HEX` again. It becomes `STATION.RDY`.
 4. Unplug the station and plug it in again.
 
 Iron:
 
 1. Take the iron out of the dock, unplug it and wait a few seconds for it to switch off. Holding the handle's button,
    plug its USB-C into a computer: a disk `TS1C_xxxx` appears.
-2. Copy `IRON1.HEX` onto it. The disk comes back with `IRON1.ERR`.
-3. Copy `IRON2.HEX`. It becomes `IRON2.RDY`. If the disk does not come back after a copy, unplug and replug the iron
-   with the button held, and if no file reads `.RDY`, copy the file once more under a new name.
+2. Copy `IRON.HEX` onto it. The disk comes back with `IRON.ERR`.
+3. Copy `IRON.HEX` again. It becomes `IRON.RDY`. If the disk does not come back after a copy, unplug and replug the
+   iron with the button held, and if the file does not read `.RDY`, copy it once more.
 4. Unplug the iron and plug it in again.
 
 Copying:
 
 - macOS: drag the file onto the disk in the Finder; `cp` in the Terminal does not work.
-- Linux: `sudo mount -t msdos /dev/sdX /mnt && sudo cp STATION1.HEX /mnt/ && sync && sudo umount /mnt`, with the
-  disk's device for `sdX`; mount it again for the second file.
+- Linux: `sudo mount -t msdos /dev/sdX /mnt && sudo cp STATION.HEX /mnt/ && sync && sudo umount /mnt`, with the
+  disk's device for `sdX`; mount it again for the second copy.
 - Windows: not tested.
 
 ## Update
@@ -150,8 +149,8 @@ Install the new release the same way, or flash only the application over USB whi
 `pyusb`):
 
 ```sh
-python3 tools/ts1c.py --board station flash station-app.hex
-python3 tools/ts1c.py --board iron flash iron-app.hex
+python3 tools/ts1c.py --board station flash openware-ts1c-<version>-station-app.hex
+python3 tools/ts1c.py --board iron flash openware-ts1c-<version>-iron-app.hex
 ```
 
 `python3 tools/ts1c.py --board iron info` prints the version that runs. On Linux this needs root or a udev rule for
@@ -161,9 +160,9 @@ Versions shows both: `S:` the station's version, `P:` the iron's.
 ## Back to the stock firmware
 
 Download Miniware's [TS1CAPPV160.zip](http://forum.minidso.com/forumdownload/TS1CAPPV160.zip) (from the
-[Miniware forum](https://forum.minidso.com/forum.php?mod=viewthread&tid=5546)). Install
-`TS1C_APP_Ctrl_User_H180_V160.hex` on the station and `TS1C_APP_Pen_User_H160_V140.hex` on the iron the way
-"Install" describes: updater mode, two copies under two names, replug.
+[Miniware forum](https://forum.minidso.com/forum.php?mod=viewthread&tid=5546)). Rename
+`TS1C_APP_Ctrl_User_H180_V160.hex` to `STATION.HEX` and `TS1C_APP_Pen_User_H160_V140.hex` to `IRON.HEX` and install
+them the way "Install" describes: updater mode, two copies, replug.
 
 ## Build
 

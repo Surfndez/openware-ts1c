@@ -22,7 +22,7 @@ jobs:
       - name: Install the toolchain
         run: |
           sudo apt-get update
-          sudo apt-get install -y gcc-arm-none-eabi unzip zip
+          sudo apt-get install -y gcc-arm-none-eabi unzip
 
       - name: Cache the WCH SDK
         id: sdk-cache
@@ -71,6 +71,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          test -f "dist/openware-ts1c-$GITHUB_REF_NAME-station.zip"   # the version in the files is the tag
+          test -f "dist/openware-ts1c-$GITHUB_REF_NAME-station-app.hex"   # the version in the files is the tag
           gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --title "$GITHUB_REF_NAME" \
             --notes-file .github/release-notes.md --generate-notes
