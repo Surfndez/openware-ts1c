@@ -182,10 +182,11 @@ PineSAM and PineTool clients use, so that a phone can stand in for the station l
   `f6d80000-5a10-4eba-aa55-33e27f9bc533` (SetTemperature drives heating, see below; ShutdownTime
   `f6d7000b` as in IronOS; save is
   accepted and nothing is stored). No pairing, no bonds in flash. One link at a time.
-- The station is a central. It scans for the Bulk service UUID, connects, reads DeviceID, then
-  BulkData and the telemetry (each a long read by offset at the default MTU), logs them once per link
-  and keeps the link, reading the telemetry again 1 s after each read ends for its display; after a
-  disconnect it scans again.
+- The station is a central. It scans for the Bulk service UUID, connects, asks for the ATT MTU of 146
+  (the telemetry then comes in one response), reads DeviceID, then BulkData and the telemetry (each a long
+  read by offset), logs them once per link and keeps the link, reading the telemetry again 0.25 s after
+  each read ends for its display (a new reading about every 0.4 s); after a disconnect it scans again.
+  The graphs take one reading a second.
 - The station's display (SSD1306 128×64 on SPI0, rows 0-15 yellow and 16-63 cyan; `fw/app/oled.c`, the pixel, line and
   rectangle routines ported from GyverOLED, MIT) shows one of seven home screens (`fw/app/home_station.c`), picked by the
   Screen item of the menu, Power flow by default: Classic, the tip temperature large with the setpoint and the power;

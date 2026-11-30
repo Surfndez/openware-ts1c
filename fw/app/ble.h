@@ -10,6 +10,11 @@
 
 #include <stdbool.h>
 
+/* The library's buffer for one link-layer data packet's payload: the stock firmware's, ATT MTU up to 146 on both boards. */
+#define BLE_BUF_MAX_LEN     150u
+/* The ATT MTU that fits it: less the L2CAP header of 4 bytes. */
+#define BLE_ATT_MTU         (BLE_BUF_MAX_LEN - 4u)
+
 /*
  * Start the 32768 Hz crystal and the RTC from it, initialise the library and its HAL task, then the
  * board's role. Call once from main() after usb_init() and the SysTick setup; it serves USB and feeds

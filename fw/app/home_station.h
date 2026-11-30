@@ -27,7 +27,7 @@ enum screen {
 /* The name of each, as the menu shows it. */
 extern const char *const home_station_names[];
 
-/* One telemetry reading of link (linked): appended to the history of the graphs and of the 10 s power average. */
+/* One telemetry reading of link (linked), one a second (ui_station.c): appended to the history of the graphs and of LEFT. */
 void home_station_sample(const struct station_link *link);
 
 /* The link is gone: the history is emptied. */

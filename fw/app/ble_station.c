@@ -1,9 +1,9 @@
 /*
  * The station as an IronOS central (role of Central/APP/central.c of the WCH SDK, reworked): it scans
- * for a device whose advertising carries the IronOS Bulk service UUID, connects, finds the Bulk
- * service, reads DeviceID by UUID, finds the SetTemperature, TS1C settings and TS1C dock characteristics, then reads BulkData and
- * the TS1C telemetry characteristic, each a long read by offset at the default MTU of 23, once per link, and logs them,
- * then keeps the link and reads the telemetry again, 1 s after each read ends, without a log line, for the user
+ * for a device whose advertising carries the IronOS Bulk service UUID, connects, asks for the ATT MTU of BLE_ATT_MTU
+ * (the telemetry then comes in one response, not six of the default MTU of 23), finds the Bulk service, reads DeviceID by UUID, finds the SetTemperature, TS1C settings and TS1C dock characteristics, then reads BulkData and
+ * the TS1C telemetry characteristic, each a long read by offset, once per link, and logs them,
+ * then keeps the link and reads the telemetry again, 0.25 s after each read ends, without a log line, for the user
  * interface (ble_station.h). SetTemperature and the settings (settings_station.h) are written on the user interface's
  * request, between the reads, and the settings at every link. The dock sensor (dock_station_iron_in()) and the USB PD
  * contract (pd.c: its voltage and the dock's budget) are written to the iron's dock characteristic before the settings
@@ -30,7 +30,7 @@
 #define CONN_INTERVAL_MAX   100u
 #define CONN_TIMEOUT        100u        /* 10 ms units: 1 s */
 #define LINK_TIMEOUT        3200u       /* 625 us units: give up connecting after 2 s */
-#define TEL_PERIOD          1600u       /* 625 us units: the telemetry is read again 1 s after a read ends */
+#define TEL_PERIOD          400u        /* 625 us units: the telemetry is read again 0.25 s after a read ends */
 
 #define START_DEVICE_EVT    0x0001u
 #define LINK_TIMEOUT_EVT    0x0002u
@@ -39,6 +39,7 @@
 
 enum step {
     STEP_IDLE,
+    STEP_MTU,               /* exchanging the ATT MTU */
     STEP_SERVICE,           /* finding the Bulk service */
     STEP_DEVICE_ID,         /* reading DeviceID by UUID */
     STEP_SET_HANDLE,        /* finding the SetTemperature characteristic by UUID */
@@ -93,7 +94,7 @@ static uint32_t get_u32(const uint8_t *p)
     return p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
 }
 
-/* The GATT procedures are over, or could not go on: a waiting write goes out at once, the telemetry is read again in a second. */
+/* The GATT procedures are over, or could not go on: a waiting write goes out at once, the telemetry is read again soon. */
 static void gatt_idle(void)
 {
     step = STEP_IDLE;
@@ -137,6 +138,18 @@ static bool adv_has_bulk_service(const gapDeviceInfoEvent_t *info)
         p += 1 + p[0];
     }
     return has;
+}
+
+/* The first step of the reads of a link: the Bulk service. */
+static void discover_service(void)
+{
+    service_start = service_end = 0;
+    device_id_read = false;
+    step = STEP_SERVICE;
+    if (GATT_DiscPrimaryServiceByUUID(conn_handle, (uint8_t *)bulk_service_uuid, ATT_UUID_SIZE, station_task) != SUCCESS) {
+        log_printf("ble: service discovery could not start\n");
+        step = STEP_IDLE;
+    }
 }
 
 /* Reads the characteristic of the UUID found between the handles start and end. */
@@ -356,6 +369,13 @@ static void gatt_message(gattMsgEvent_t *msg)
     }
 
     switch (step) {
+    case STEP_MTU:
+        if (msg->method == ATT_EXCHANGE_MTU_RSP || error) {
+            log_printf("ble: ATT MTU %u\n", (unsigned)ATT_GetMTU(conn_handle));
+            discover_service();
+        }
+        break;
+
     case STEP_SERVICE:
         if (msg->method == ATT_FIND_BY_TYPE_VALUE_RSP && msg->msg.findByTypeValueRsp.numInfo > 0) {
             service_start = ATT_ATTR_HANDLE(msg->msg.findByTypeValueRsp.pHandlesInfo, 0);
@@ -558,13 +578,12 @@ static void central_event(gapRoleEvent_t *event)
         searching_logged = false;
         log_printf("ble: connected, handle %u, interval %u x1.25 ms\n", (unsigned)conn_handle,
                    (unsigned)event->linkCmpl.connInterval);
-        service_start = service_end = 0;
-        device_id_read = false;
-        step = STEP_SERVICE;
-        if (GATT_DiscPrimaryServiceByUUID(conn_handle, (uint8_t *)bulk_service_uuid, ATT_UUID_SIZE,
-                                          station_task) != SUCCESS) {
-            log_printf("ble: service discovery could not start\n");
-            step = STEP_IDLE;
+        attExchangeMTUReq_t mtu_req = { .clientRxMTU = BLE_ATT_MTU };
+
+        step = STEP_MTU;
+        if (GATT_ExchangeMTU(conn_handle, &mtu_req, station_task) != SUCCESS) {
+            log_printf("ble: MTU exchange could not start\n");
+            discover_service();
         }
         break;
 

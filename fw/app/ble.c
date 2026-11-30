@@ -22,7 +22,6 @@
 #define LSE_RUN_COUNTS      64u     /* RTC counts that prove the crystal runs (2 ms) */
 
 #define BLE_HEAP_SIZE       (8u * 1024u)
-#define BLE_BUF_MAX_LEN     150u    /* stock firmware: ATT MTU up to 146 */
 #define BLE_BUF_NUMBER      7u      /* stock firmware */
 #define BLE_TX_NUM_EVENT    5u      /* stock firmware */
 

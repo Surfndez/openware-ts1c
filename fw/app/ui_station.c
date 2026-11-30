@@ -64,6 +64,7 @@
 #define ANIM_TICKS          400u        /* 250 ms: the redraw tick of an animated home screen */
 #define SHOW_TICKS          3200u       /* 2 s: with the heat off, the target shows this long after the last step */
 #define LOGO_MS             2000u       /* the start screen shows the logo this long after the main loop starts */
+#define SAMPLE_TICKS        1600u       /* 1 s: the history takes one reading a second, however often the telemetry comes */
 #define ENC_TMR_CLK         (F_SYS_HZ / 1000u)  /* TMR2 period: the encoder is sampled at 1 kHz */
 #define LOADER_VERSION_ADDR 0x1004u     /* the Miniware loader's version string, "1.80" */
 
@@ -76,7 +77,8 @@
 #define MENU_ROW_H          12
 
 static uint32_t shown_seq;
-static uint32_t sampled_seq;            /* link->seq of the last reading added to the history */
+static uint32_t sampled_seq;            /* link->seq of the last reading looked at for the history */
+static uint32_t sample_at;              /* the next reading from this tick on goes into the history */
 static bool write_armed;                /* Work Temp goes to the iron at write_at */
 static uint32_t write_at;
 static bool send_armed;                 /* the settings go to the iron at send_at */
@@ -900,10 +902,12 @@ void ui_station_poll(uint32_t now_ms)
     }
     if (link->seq != sampled_seq) {
         sampled_seq = link->seq;
-        if (link->linked) {
-            home_station_sample(link);              /* a new reading */
-        } else {
+        if (!link->linked) {
             home_station_clear();                   /* the link is gone */
+        } else if (reached(now, sample_at)) {
+            /* the first new reading of each second; a cadence fallen behind (a link just up) starts again from now */
+            sample_at = reached(now, sample_at + SAMPLE_TICKS) ? now + SAMPLE_TICKS : sample_at + SAMPLE_TICKS;
+            home_station_sample(link);
         }
     }
     if ((menu_item == ITEM_HOME ? home_station_animated(link) : menu_edit && menu_item == ITEM_PD) && reached(now, anim_at)) {
