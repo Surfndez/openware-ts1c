@@ -170,7 +170,10 @@
   (`STRINGS` в `mkfont.py`: новая строка интерфейса — её символы туда и `make fonts`); сгенерированное лежит в git. Шрифты
   под GPL не брать. `dial_ring.h` — тоже `make fonts` (`tools/mkdial.py`), таблицы экрана Dial: для каждого пикселя кольца
   наименьшая температура жала в 0.1 °C, с которой он горит (0xFFFF — зазор между делениями), и углы треугольника уставки для
-  0–225 °C (выше — зеркально)
+  0–225 °C (выше — зеркально). `logo.c` — тоже `make fonts` (`tools/mklogo.py`, рисует Pillow): стартовый экран станции, логотип
+  OpenWare (кольцо, открытое сверху, с точкой в разрыве и `OpenWare` шрифтом Terminus Bold 24 с чертой снизу, всё ниже строки 16) кадром
+  1 КБ в раскладке `oled_fb`; `ui_station_init()` выводит его вместо главного экрана, `ui_station_poll()` держит 2 с от запуска главного цикла
+  (`LOGO_MS`, время SysTick: идёт и без Bluetooth, TMOS — нет), ввод и связь в это время обрабатываются, рисуется — после логотипа
 - `fw/app/home_station.c` (только станция) — главные экраны по утверждённым макетам (`docs/SPEC.md` §1, картинки `home_*.png`,
   `graph_*.png`; в макетах — буквами, имена по `docs/SPEC.md` «Имена главных экранов»): Classic (жало крупно, уставка, мощность), Budget (Classic с полосой бюджета: сколько может дать активный вход против трат
   жала и ионистора), Power flow («приборка Приуса»: USB-C и док через свои ключи `TS1C_TEL_SWITCHES` сходятся в узле, к жалу — только
@@ -334,10 +337,10 @@
   период, на полном 25 мс; SC8815 не отвечает — горит постоянно; запись порта B под `irq_save` (порт B пишут прерывания TMR1 и PD)
 - `tools/ts1c.py [--board station|iron]` — `info`, `read`, `reset`, `heat`, `input` (в том числе `dock-out|dock-in|dock-auto`, подмена датчика дока станции), `flash FILE.hex`, `log [-f]`, `fault [--clear]`,
   `screen ADDR OUT.png` (кадр экрана станции в PNG) по USB; `tools/dump.py` — снимает флеш; `tools/mkhex.py` — переписывает hex от objcopy в форму
-  родного файла (и склеивает несколько); `tools/mkfont.py`, `tools/mkdial.py` — генераторы `fonts.c` и `dial_ring.h` (`make fonts`); `tools/screens.py` и
+  родного файла (и склеивает несколько); `tools/mkfont.py`, `tools/mkdial.py`, `tools/mklogo.py` — генераторы `fonts.c`, `dial_ring.h` и `logo.c` (`make fonts`); `tools/screens.py` и
   `tools/screens/harness.c` — экраны станции на компьютере (`make screens`): код отрисовки прошивки (`ui_station.c`,
   `home_station.c`, `oled.c`, `fonts.c`), собранный хостовым `cc`, рисует все главные экраны в тестовых состояниях (телеметрия из
-  прогона паяльника `tools/screens/bench.log`) и меню в `build/screens/` в цветах панели; `tools/btlog.py [--board station|iron]` —
+  прогона паяльника `tools/screens/bench.log`), меню и стартовый экран (`logo.png`) в `build/screens/` в цветах панели; `tools/btlog.py [--board station|iron]` —
   приёмник лога сборки BTLOG=1 (`make btlog`), идёт на ВМ стенда системным python3 от root: сырой сокет HCI на `hci0`, пассивное
   сканирование без фильтра повторов (bleak не годится: в BlueZ ВМ нет AdvertisementMonitor, а ядро сканирует с фильтром
   повторов), поток склеивается по pos: пропуск — `[lost N bytes]` (`: ring overflow`, если стоит бит 7); назад на другой pos, чем у
@@ -366,7 +369,7 @@
   `make log-follow` (следить), `make btlog` (следить за логом сборки BTLOG=1 по Bluetooth адаптером хоста с платами, на стенде — донгл ВМ, Ctrl-C),
   `make fault` (запись падения), `make dump` (только станция),
   `make screen` (только станция: кадр экрана в `build/station/screen.png`, на плате должна быть последняя сборка),
-  `make fonts` (перегенерировать `fw/app/fonts.c`, `fonts.h` и `dial_ring.h`), `make screens` (экраны станции на компьютере в
+  `make fonts` (перегенерировать `fw/app/fonts.c`, `fonts.h`, `dial_ring.h` и `logo.c`), `make screens` (экраны станции на компьютере в
   `build/screens/`, без платы), `make pdtest` (хостовый тест `pd_msg.c`, без платы), `make dist` (релизные zip обеих плат), `make clean` (и `dist/`); `PDTEST=1` с `make app` или `make flash` — сборка с
   чередованием напряжения PD, свой каталог `build/<board>[-btlog]-pdtest/`; `BTLOG=1` с `make app` или `make flash` — отладочная сборка с `ble_log.c`
   в `build/<board>-btlog/` (свой каталог: make 3.81 сравнивает время с точностью до секунды и в общем каталоге после смены
@@ -378,7 +381,7 @@
 - Строка флеша 0xFA00–0xFAFF паяльника на стенде не программируется (брак: по слову проходят 2–4 из 64,
   каждый раз в других местах; стирание проходит). Приложение обеих плат страницу 0xFA00–0xFBFF не
   занимает (`fw/app/link.ld`): свой код и данные ниже 0xFA00, библиотека Bluetooth с 0xFC00, за ней секция `.image_hi` — только
-  read-only данные `fonts.o` станции (`*fonts.o(.rodata*)`, ~3.2 КБ), чтобы код и данные влезали ниже 0xFA00 (на станции остаётся ~2.3 КБ, у паяльника ~7.7 КБ); у паяльника она пуста
+  read-only данные `fonts.o` и `logo.o` станции (`*fonts.o(.rodata*)`, ~3.2 КБ, `*logo.o(.rodata*)`, 1 КБ), чтобы код и данные влезали ниже 0xFA00 (на станции остаётся ~1.8 КБ, у паяльника ~6.1 КБ); у паяльника она пуста
 
 ## Соглашения
 

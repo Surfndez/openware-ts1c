@@ -20,9 +20,9 @@ Layout (flash and RAM constants are in `fw/common/ts1c.h`):
 |---|---|
 | 0x0000-0x3FFF | Miniware bootloader, never touched |
 | 0x4000-0x5FFF | loader (`fw/loader/`): vectors at 0x4000, the string at 0x4300 that makes the Miniware bootloader start it (`TS1C Pedestal APP` on the station, `TS1C Controler APP` on the iron), at most 8 KB |
-| 0x6000-0xF9FF | application (`fw/app/`, the Bluetooth demo below): image id at 0x601C; the code and data of this repository, except the station's font data, which sit after the BLE library |
+| 0x6000-0xF9FF | application (`fw/app/`, the Bluetooth demo below): image id at 0x601C; the code and data of this repository, except the station's font and logo data, which sit after the BLE library |
 | 0xFA00-0xFBFF | left out of the image: the bench iron does not program this page (below) |
-| 0xFC00-0x3E7FF | application: the WCH BLE library (`.blelib`), then on the station the read-only data of the fonts (`.image_hi`) |
+| 0xFC00-0x3E7FF | application: the WCH BLE library (`.blelib`), then on the station the read-only data of the fonts and the logo (`.image_hi`) |
 | 0x3E800-0x3EFFF | DataFlash; the loader may write [0x6000, 0x3F000); the station application keeps its menu settings in the page 0x3E800 |
 | RAM 0x20000100-0x20006FFF | data and bss of both images; 0x20000000-0x200000FF belongs to the Miniware bootloader's vector table |
 | RAM 0x20007000-0x200077FF | NOINIT area (`struct noinit`), survives every reset except power-on; the stack is below 0x20008000 |
@@ -95,16 +95,16 @@ release has these images ready in its zips: `STATION1.HEX`/`STATION2.HEX` and `I
 - `make screen` (station only) reads the display's framebuffer over USB (`oled_fb`, its address taken
   from the ELF just built, so the board must run that build) into `build/station/screen.png`,
   128×64, lit pixels white.
-- `make fonts` regenerates the station's fonts (`fw/app/fonts.c`, `fonts.h`) and the dial table (`fw/app/dial_ring.h`)
-  from `vendor/fonts/` with `tools/mkfont.py` and `tools/mkdial.py`.
+- `make fonts` regenerates the station's fonts (`fw/app/fonts.c`, `fonts.h`), the dial table (`fw/app/dial_ring.h`) and the start screen's logo (`fw/app/logo.c`)
+  with `tools/mkfont.py` (from `vendor/fonts/`), `tools/mkdial.py` and `tools/mklogo.py`.
 - `make screens` draws the station's screens on this computer, no board needed: `tools/screens/harness.c` builds the
   firmware's drawing code with the host `cc`, and `tools/screens.py` writes every home screen in every test state (the
-  iron's telemetry built from a bench run, `tools/screens/bench.log`) and the menu into `build/screens/`, in the
-  panel's colours and 4 times the size, with all of them on `sheet.png`.
+  iron's telemetry built from a bench run, `tools/screens/bench.log`), the menu and the start screen (`logo.png`) into
+  `build/screens/`, in the panel's colours and 4 times the size, with the home screens and the menu on `sheet.png`.
 - `make pdtest` builds and runs the host test of `fw/app/pd_msg.c` (the PD messages, both rules for choosing a PDO, the
   CRC-32), no board needed.
 
-`make screens` needs Python with Pillow, the other targets do not.
+`make screens` and `make fonts` (its logo) need Python with Pillow, the other targets do not.
 
 On the host `tools/ts1c.py` also does `read ADDR LEN [-o FILE]`, `reset [--loader]`,
 `screen ADDR OUT.png`, on the station `input enc+N|enc-N|a|b|dock-out|dock-in|dock-auto` (`make input KEY=...`: the encoder's steps or a
@@ -369,7 +369,7 @@ The flash row 0xFA00-0xFAFF of the bench iron does not program: written word by 
 64 words take, at other places on every try, while the row 0xFB00-0xFBFF takes all 64 and erasing
 works. So the application leaves the page 0xFA00-0xFBFF out on both boards (`fw/app/link.ld`): its
 own code and data go below 0xFA00 (about 39 KB, the link fails when they outgrow it), the library
-from 0xFC00. The station's font data (`fonts.o` read-only data, `.image_hi`) sits after the library to leave room below.
+from 0xFC00. The station's font and logo data (`fonts.o` and `logo.o` read-only data, `.image_hi`) sits after the library to leave room below.
 
 ## Versions and releases
 

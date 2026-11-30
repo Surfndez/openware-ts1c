@@ -4,10 +4,10 @@
   python3 tools/screens.py HARNESS OUT_DIR
 
 HARNESS is tools/screens/harness.c built for the host: it draws the frames on its stdin with ui_station.c,
-home_station.c, oled.c and fonts.c and writes the framebuffer. Every home screen (Classic, Budget, Power flow, Dial,
+home_station.c, oled.c, fonts.c and logo.c and writes the framebuffer. Every home screen (Classic, Budget, Power flow, Dial,
 Graph, Sources, Trend) is drawn in every state below, and the menu, in the list and in edit mode, with the PD page; each picture goes to
 OUT_DIR/<screen>_<state>.png in the panel's colours (rows 0..15 yellow, 16..63 cyan), 4 times the size, and all of
-them to OUT_DIR/sheet.png.
+them to OUT_DIR/sheet.png. The start screen, the logo, goes to OUT_DIR/logo.png, not to the sheet.
 
 The states are the iron's telemetry as the station receives it, built from a bench run of the iron
 (tools/screens/bench.log, one "heat: reg" line a second): the words of one second and the readings of the 127 seconds
@@ -162,8 +162,8 @@ def frame(st, screen, item=-1, edit=0, saved=0, capped=0, anim=0):
     return '\n'.join(lines) + '\n'
 
 
-def draw(harness, frames):
-    out = subprocess.run([harness], input=''.join(frames).encode(), capture_output=True, check=True).stdout
+def draw(harness, frames, args=()):
+    out = subprocess.run([harness, *args], input=''.join(frames).encode(), capture_output=True, check=True).stdout
     if len(out) != 1024:
         sys.exit('%s wrote %d bytes, not a framebuffer' % (harness, len(out)))
     return out
@@ -210,7 +210,8 @@ def main():
     for name, im in pics.items():
         im.save(os.path.join(out_dir, name + '.png'))
     sheet(pics, os.path.join(out_dir, 'sheet.png'))
-    print('%s: %d screens and sheet.png' % (out_dir, len(pics)))
+    picture(draw(harness, [], ['logo'])).save(os.path.join(out_dir, 'logo.png'))
+    print('%s: %d screens, logo.png and sheet.png' % (out_dir, len(pics)))
 
 
 if __name__ == '__main__':

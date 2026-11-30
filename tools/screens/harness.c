@@ -13,12 +13,16 @@
  *                                                on show
  * Every frame starts from an empty history.
  *
+ * With the argument logo it reads nothing and writes the start screen, logo_frame copied into oled_fb as
+ * ui_station_init() does.
+ *
  * ui_station.c and settings_station.c are included, not linked: draw() and the menu's state are static there, and the
  * settings start from the firmware's defaults. What they call beyond the drawing is stubbed below. The Versions page
  * (A on Versions) reads the loader's flash and is not drawn here; its row in the list is. The PD page is drawn.
  */
 
 #include <stdio.h>
+#include <string.h>
 
 #include "pd.h"
 #include "settings_station.c"
@@ -109,9 +113,17 @@ static bool read_frame(void)
     return true;
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
     bool any = false;
+
+    if (argc > 1 && strcmp(argv[1], "logo") == 0) {
+        for (unsigned i = 0; i < sizeof(oled_fb); i++) {
+            oled_fb[i] = logo_frame[i];
+        }
+        fwrite(oled_fb, 1, sizeof(oled_fb), stdout);
+        return 0;
+    }
 
     copy(&station_settings, &defaults, sizeof(station_settings));
     for (unsigned i = 0; i < TEMP_COUNT; i++) {

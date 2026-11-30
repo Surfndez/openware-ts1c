@@ -150,7 +150,7 @@ int main(void)
         pd_poll();
         power_hold_poll(ticks * (1000u / TICK_HZ));
 #else
-        ui_station_poll();
+        ui_station_poll(ticks * (1000u / TICK_HZ));
         pd_poll();
         power_poll(ticks * (1000u / TICK_HZ));
 #endif

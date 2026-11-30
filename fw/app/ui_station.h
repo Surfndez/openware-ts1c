@@ -10,20 +10,22 @@
 #if defined(BOARD_STATION)
 
 #include <stdbool.h>
+#include <stdint.h>
 
 #include "../common/usb.h"
 
 /*
  * Set the buttons (PA0, PA1) and the encoder (PA5, PA6) as inputs with pull-ups, initialise the display and show the
- * screen of no link. Call once from main() after board_init().
+ * start screen, the OpenWare logo. Call once from main() after board_init().
  */
 void ui_station_init(void);
 
 /*
  * Poll the encoder and the buttons, send the setpoint or the heat on/off to the iron when due, and redraw and send the
- * screen if it has changed since the last one; call from the main loop.
+ * screen if it has changed since the last one, once the logo's 2 s are over; call from the main loop with the
+ * milliseconds since it started (SysTick).
  */
-void ui_station_poll(void);
+void ui_station_poll(uint32_t now_ms);
 
 /*
  * usb_config.extra_out: REQ_INPUT with no data, wValue INPUT_ENC (wIndex the signed number of encoder steps),

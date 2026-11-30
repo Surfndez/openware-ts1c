@@ -1,6 +1,7 @@
 /*
  * The station's user interface: the home screen (home_station.c, one of seven layouts picked by the Screen item), the
- * menu, and the encoder and the buttons.
+ * menu, and the encoder and the buttons. At start the panel shows the OpenWare logo (logo.c) until 2 s after the main
+ * loop starts.
  *
  * The controls, after the stock station's (docs/station.md 3.4): the encoder moves the target temperature (Work Temp
  * of the settings) by Temp Step a step, in the unit of Temp Unit; 0.5 s after the last step, if the iron is heating,
@@ -44,6 +45,7 @@
 #include "fonts.h"
 #include "home_station.h"
 #include "icons.h"
+#include "logo.h"
 #include "oled.h"
 #include "pd.h"
 #include "settings_station.h"
@@ -61,6 +63,7 @@
 #define MENU_TIMEOUT_TICKS  16000u      /* 10 s without input in the menu (either mode) go home */
 #define ANIM_TICKS          400u        /* 250 ms: the redraw tick of an animated home screen */
 #define SHOW_TICKS          3200u       /* 2 s: with the heat off, the target shows this long after the last step */
+#define LOGO_MS             2000u       /* the start screen shows the logo this long after the main loop starts */
 #define ENC_TMR_CLK         (F_SYS_HZ / 1000u)  /* TMR2 period: the encoder is sampled at 1 kHz */
 #define LOADER_VERSION_ADDR 0x1004u     /* the Miniware loader's version string, "1.80" */
 
@@ -86,6 +89,7 @@ static uint32_t show_until;
 static bool show_nopd;                  /* heat off: the home screen shows NO PD until nopd_until */
 static uint32_t nopd_until;
 static uint32_t anim_at;                /* the next redraw tick */
+static bool logo_on;                    /* the start screen is up, from ui_station_init() until LOGO_MS */
 
 /* The first TEMP_CHAIN temperatures, in this order, are each at most the one before; Boost stands apart from them. */
 enum temp { TEMP_WORK, TEMP_PREHEAT, TEMP_BOOST, TEMP_COUNT };
@@ -831,10 +835,14 @@ void ui_station_init(void)
     }
     oled_init();
     oled_contrast((uint8_t)(station_settings.backlight * BACKLIGHT_CONTRAST));
-    show(ble_station_link());
+    for (unsigned i = 0; i < sizeof(oled_fb); i++) {
+        oled_fb[i] = logo_frame[i];             /* the start screen; the image has no memcpy */
+    }
+    oled_flush();
+    logo_on = true;
 }
 
-void ui_station_poll(void)
+void ui_station_poll(uint32_t now_ms)
 {
     const struct station_link *link = ble_station_link();
     uint32_t now = TMOS_GetSystemClock();
@@ -887,6 +895,13 @@ void ui_station_poll(void)
     if ((menu_item == ITEM_HOME ? home_station_animated(link) : menu_edit && menu_item == ITEM_PD) && reached(now, anim_at)) {
         anim_at = now + ANIM_TICKS;
         anim++;
+        redraw = true;
+    }
+    if (logo_on) {
+        if (now_ms < LOGO_MS) {                     /* SysTick time: it runs also when Bluetooth, and TMOS with it, is off */
+            return;
+        }
+        logo_on = false;
         redraw = true;
     }
     if (link->seq != shown_seq || redraw) {
