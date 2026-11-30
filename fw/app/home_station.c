@@ -254,7 +254,8 @@ struct st {
     int src, cs, bc_lvl;
     unsigned switches;
     int pd_mv, pd_budget_ma;            /* the station's own USB PD contract and the dock's budget (pd.c), 0 without PD */
-    int p_cap_avg_dw;                   /* the tip's power on the supercapacitor since the tip first got to the setpoint */
+    int p_cap_avg_dw;                   /* the tip's average power on the supercapacitor: since the tip first got to the
+                                         * setpoint, over the heat-up until then */
     enum phase ph;
 };
 
@@ -321,7 +322,8 @@ static void state(struct st *st, const struct station_link *link, bool heat_on, 
     st->pd_budget_ma = (int)pd_budget_ma();
     /*
      * The average for LEFT: the newest readings with cap_warm, i.e. of the current run on the supercapacitor without the
-     * heat-up that opened it, so the joints count and the waiting between them, not only the last seconds.
+     * heat-up that opened it, so the joints count and the waiting between them, not only the last seconds; while the run
+     * is still in that heat-up, its readings.
      */
     unsigned n = 0;
     int sum = 0;
@@ -329,6 +331,14 @@ static void state(struct st *st, const struct station_link *link, bool heat_on, 
     while (n < hist_count && hist_at(n + 1u, 0)->cap_warm) {
         sum += hist_at(n + 1u, 0)->power_dw;
         n++;
+    }
+    /* still heating up in the current run (a boost started from cold never gets within READY_BELOW_DC of 400 C under a
+     * short hold): its heat-up is all there is, so LEFT goes by it until a warm reading comes */
+    if (n == 0) {
+        while (n < hist_count && hist_at(n + 1u, 0)->src_cap) {
+            sum += hist_at(n + 1u, 0)->power_dw;
+            n++;
+        }
     }
     st->p_cap_avg_dw = n != 0 ? div_round(sum, (int)n) : 0;
     st->ph = phase(st);
