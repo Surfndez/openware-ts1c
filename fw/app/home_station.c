@@ -246,7 +246,7 @@ struct st {
     bool no_pd;                         /* heat off: NO PD shown in place of OFF, the heat was refused without PD */
     int tip_dc;
     int sp_user;                        /* deg C: Work Temp, 0 while the heat is off */
-    int sp_shown;                       /* Work Temp as shown */
+    int sp_shown;                       /* Work Temp as shown, Boost Temp while the iron works to it */
     int sp_force;                       /* deg C: the setpoint the iron works to now */
     int power_dw;
     int duty;                           /* per mille */
@@ -289,7 +289,7 @@ static enum phase phase(const struct st *st)
     return PH_READY;
 }
 
-static void state(struct st *st, const struct station_link *link, bool heat_on, int work_shown, bool show_work,
+static void state(struct st *st, const struct station_link *link, bool heat_on, int sp_shown, bool show_work,
                   bool no_pd)
 {
     const int32_t *tel = link->tel;      /* meaningful while linked; the screens do not read it without a link */
@@ -298,7 +298,7 @@ static void state(struct st *st, const struct station_link *link, bool heat_on, 
     st->fahrenheit = station_settings.fahrenheit != 0;
     st->docked = dock_station_iron_in();
     st->sp_user = link->linked && !heat_on ? 0 : station_settings.work_c;
-    st->sp_shown = work_shown;
+    st->sp_shown = sp_shown;
     st->show_work = show_work;
     st->no_pd = no_pd;
     st->tip_dc = tel[TS1C_TEL_TIP_DC];
@@ -616,7 +616,7 @@ static void home_classic(const struct st *st)
     }
     oled_bitmap(74, y, &icon_deg4, OLED_FILL);
     oled_text(MID, 79, y, unit(st), OLED_LEFT, OLED_TOP_CAP);
-    /* right column: the user's setpoint (what the encoder moves) and the power */
+    /* right column: the user's setpoint (what the encoder moves; Boost Temp while the iron works to it) and the power */
     if (shows_off(st)) {
         off_text(st, MID, 127, y, OLED_RIGHT);
     } else {
@@ -1425,7 +1425,7 @@ static void home_dial(const struct st *st)
     if (off_or_nolink(st)) {
         oled_dither(34, 41, 94, 63);
     }
-    /* bottom corners, outside the ring: power left, the user's setpoint right */
+    /* bottom corners, outside the ring: power left, the user's setpoint right (Boost Temp while the iron boosts) */
     if (st->linked && st->ph != PH_OFF) {
         put_str(put_int(s, div_round(st->power_dw, 10)), "W");
         oled_text(SMALL, 0, 56, s, OLED_LEFT, OLED_TOP_CAP);
@@ -1446,12 +1446,12 @@ bool home_station_animated(const struct station_link *link)
     return link->linked && station_settings.screen == SCREEN_FLOW;
 }
 
-void home_station_draw(const struct station_link *link, bool heat_on, int work_shown, bool show_work, bool no_pd,
+void home_station_draw(const struct station_link *link, bool heat_on, int sp_shown, bool show_work, bool no_pd,
                        unsigned anim)
 {
     struct st st;
 
-    state(&st, link, heat_on, work_shown, show_work, no_pd);
+    state(&st, link, heat_on, sp_shown, show_work, no_pd);
     switch (station_settings.screen) {
     case SCREEN_CLASSIC:
         home_classic(&st);

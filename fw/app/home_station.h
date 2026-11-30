@@ -38,11 +38,12 @@ bool home_station_animated(const struct station_link *link);
 
 /*
  * Draws the home screen station_settings.screen into the framebuffer (oled_fb, not sent). heat_on: the iron heats or
- * will once the write on its way lands; work_shown: Work Temp in the shown unit; show_work: with the heat off, Work Temp
+ * will once the write on its way lands; sp_shown: Work Temp in the shown unit, Boost Temp while the iron works to it
+ * (its button held); show_work: with the heat off, Work Temp
  * is shown where OFF would be (it has just been turned); no_pd: with the heat off, NO PD is shown where OFF would be
  * (the heat was refused for want of PD); anim: the chevrons' phase, one more every redraw tick.
  */
-void home_station_draw(const struct station_link *link, bool heat_on, int work_shown, bool show_work, bool no_pd,
+void home_station_draw(const struct station_link *link, bool heat_on, int sp_shown, bool show_work, bool no_pd,
                        unsigned anim);
 
 #endif

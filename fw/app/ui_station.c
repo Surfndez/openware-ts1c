@@ -224,6 +224,19 @@ static bool heat_on(const struct station_link *link)
 }
 
 /*
+ * The iron works to Boost Temp now (its button held out of the dock): the setpoint it works to is Boost Temp and not
+ * its user's. The home screen then shows Boost Temp where Work Temp stands.
+ */
+static bool iron_boosting(const struct station_link *link)
+{
+    int32_t sp = link->tel[TS1C_TEL_REG_SP_C];
+
+    /* heat_on(): the heat just turned off keeps Work Temp where OFF would be until the telemetry catches up */
+    return heat_on(link) && !dock_station_iron_in() && sp != 0 && sp == station_settings.boost_c
+           && sp != link->tel[TS1C_TEL_SETPOINT_C];
+}
+
+/*
  * The heat may be turned on: the station's USB-C source offers PD above 5 V, or the iron's own does (its telemetry, while
  * linked), or No-PD Heat is On. If not, the home screen shows NO PD for 2 s where it shows OFF.
  */
@@ -581,7 +594,8 @@ static void draw(const struct station_link *link)
 {
     oled_clear();
     if (menu_item == ITEM_HOME) {
-        home_station_draw(link, heat_on(link), temp_shown(TEMP_WORK), show_target, show_nopd, anim);
+        home_station_draw(link, heat_on(link), temp_shown(iron_boosting(link) ? TEMP_BOOST : TEMP_WORK), show_target,
+                          show_nopd, anim);
     } else {
         draw_menu(link);
     }
