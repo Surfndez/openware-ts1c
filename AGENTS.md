@@ -15,7 +15,8 @@
   GitHub с этими файлами, текст — `.github/release-notes.md` и автоматический список изменений. На Gitea Actions выключены:
   иначе она подхватила бы тот же workflow. Зеркало Gitea везёт на GitHub ветку при пуше, а тег — нет (v0.1.0 за 2 мин не
   пришёл, пришёл сразу после синхронизации): после пуша тега — `POST https://gitea.vvzvlad.xyz/api/v1/repos/projects/openware-ts1c/push_mirrors-sync`
-  с токеном `mcp/gitea/GITEA_ACCESS_TOKEN` из Vaultwarden
+  с токеном `mcp/gitea/GITEA_ACCESS_TOKEN` из Vaultwarden; ответ 422 сразу после пуша — синхронизация уже идёт и тег не
+  везёт (v0.1.2 за 5 мин не пришёл), повторить запрос, когда она кончится
 - `local.mk` — настройки этой рабочей копии, в git не входит: `STATION_HOST = root@10.31.41.232` (стенд), при нужде `CROSS`
 - `docs/SPEC.md` — решения владельца, общее для обоих блоков, выводы и что проверить на плате
 - `docs/station.md`, `docs/iron.md` — разбор родных прошивок станции и паяльника: выводы,
