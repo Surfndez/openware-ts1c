@@ -22,7 +22,8 @@
  *     settles); STATUS bit 1 (EOC) is followed and
  *     logged; the SC8815 ends the charge at EOC and starts it again below 95 % of 4.1 V by itself
  *     (DIS_TERM = 0); EOC needs both VBAT above 98 % of 4.1 V and the charging current below 1/10 of
- *     its limit. A change of input stops it and starts it again from the other input in the same tick: a source
+ *     its limit. The end is held from the first EOC until VBAT reads below that 95 %: on the bench the bit came and
+ *     went with the heater's pulses (charge_heat_pulse(), PSTOP 1 and back to 0) on a full supercapacitor. A change of input stops it and starts it again from the other input in the same tick: a source
  *     appearing on CC while charging from the dock, or BC_LVL 0 (the source gone) while charging from USB-C with the
  *     dock present. BC_LVL 0 out of the dock, another BC_LVL or another PD contract, voltage or current (stopped and started again in
  *     the same tick with its limit), the dock gone (its contacts below TS1C_DOCK_MIN_MV, or
@@ -182,6 +183,9 @@ static const struct reg_value otg_table[] = {
 #define DOCK_HV_MATCH_PERCENT   15      /* the contacts this close to the word's voltage: not a race with a voltage change */
 #define CAP_FULL_MV             4100u   /* VCELL: IBAT_LIM at this takes the most from the input ... */
 #define CONVERTER_PERCENT       90u     /* ... through the converter at this efficiency; more IBUS is no faster */
+/* the datasheet's 95 % of VCELL, where the SC8815 starts a charge again (its table: VRECH typ 95.8 %, 94.8-96.8 %): a
+ * top-up it starts above this stays eoc, unlogged; a higher threshold would show a charge for hours with none running */
+#define EOC_RESTART_MV          (CAP_FULL_MV * 95u / 100u)
 
 enum state { OFF, ON, HOT, FAIL, OTG };
 enum otg_request { OTG_NONE, OTG_START, OTG_STOP };
@@ -189,7 +193,7 @@ enum input { IN_USB, IN_DOCK };
 
 static enum state state;
 static enum input input;            /* the one the charge runs from, while on */
-static bool eoc;
+static bool eoc;                    /* the charge has ended: from the SC8815's EOC until VBAT below EOC_RESTART_MV */
 static enum otg_request otg_req;
 static enum state otg_prev;         /* the state otg_stop() goes back to: off, hot or fail */
 static bool draining;               /* after otg: no charge until the node has come down */
@@ -615,7 +619,7 @@ static void upkeep(const struct sense *s, uint32_t s_now)
         return;
     }
     vin = vinreg_set(s->sc_vbat_mv, vinreg_ratio);
-    if (((status & SC_EOC) != 0) != eoc) {
+    if ((status & SC_EOC) != 0 ? !eoc : eoc && s->sc_vbat_mv < (int32_t)EOC_RESTART_MV) {
         eoc = !eoc;
         log_printf("charge: %s at %lus, STATUS 0x%02x, VINREG %lumV;",
                    eoc ? "EOC" : "EOC cleared, charging again", s_now, status, (vinreg + 1u) * vinreg_ratio);
@@ -913,7 +917,8 @@ uint32_t charge_switches(void)
     if ((R8_TMR3_CTRL_MOD & RB_TMR_OUT_EN) && !(R32_PB_PIN & PIN_DOCK_LATCH)) {
         sw |= TS1C_SW_DOCK;
     }
-    if (!(R32_PB_PIN & PIN_PSTOP)) {
+    /* a heater pulse holds PSTOP at 1 for its length while the charge goes on (charge_heat_pulse()): still on */
+    if ((state == ON && heat_gate) || !(R32_PB_PIN & PIN_PSTOP)) {   /* the gate first: TMR1 clears it before PSTOP */
         sw |= TS1C_SW_SC8815;
         if (state == OTG) {
             sw |= TS1C_SW_REVERSE;

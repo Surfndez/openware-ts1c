@@ -90,7 +90,7 @@ enum ts1c_tel {
     TS1C_TEL_POWER_DW,              /* estimated heater power, 0.1 W; 0 unless reg runs */
     TS1C_TEL_TIP_MOHM,              /* the last tip resistance rtip measured since the reset, mOhm; 0 if none */
     TS1C_TEL_IMAGE_ID,              /* the iron's build id (IMAGE_ID, the word at 0x601C) */
-    TS1C_TEL_SWITCHES,              /* the power switches as the pins and timers are at the snapshot: TS1C_SW_* bits */
+    TS1C_TEL_SWITCHES,              /* the power switches as the pins and timers are at the snapshot (TS1C_SW_SC8815: see it): TS1C_SW_* bits */
     /* 1 if the iron's USB-C source can give more than 5 V (its caps hold a fixed PDO that pd_caps_power_hv() takes above
      * 5 V) and the latch of two failed transitions above 5 V is not set, else 0; the station allows the heat by it */
     TS1C_TEL_PD_HV,
@@ -100,10 +100,10 @@ enum ts1c_tel {
     TS1C_TEL_COUNT
 };
 
-/* Bits of TS1C_TEL_SWITCHES: each is set while that switch conducts. */
+/* Bits of TS1C_TEL_SWITCHES: each is set while that switch conducts (TS1C_SW_SC8815 also while a heater pulse holds the charging converter). */
 #define TS1C_SW_USB                 (1u << 0)   /* USB-C VBUS onto the SC8815 node: PB4 reads 1 */
 #define TS1C_SW_DOCK                (1u << 1)   /* the dock contacts onto the node: TMR3 PWM on PA2 runs, the PB8 latch reads 0 */
-#define TS1C_SW_SC8815              (1u << 2)   /* the converter enabled: PSTOP (PB14) reads 0; at EOC (charge state 2) it does not switch */
+#define TS1C_SW_SC8815              (1u << 2)   /* the converter enabled: PSTOP (PB14) reads 0, or a heater pulse holds it at 1 while the charge is on; at EOC (charge state 2) it does not switch */
 #define TS1C_SW_REVERSE             (1u << 3)   /* ... in reverse mode, 12 V onto the node (charge state otg) */
 #define TS1C_SW_HEATER              (1u << 4)   /* a heater pulse is on: TMR0 PWM on PA3 runs */
 

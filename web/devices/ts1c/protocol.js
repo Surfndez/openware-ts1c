@@ -66,7 +66,7 @@ export const TEL_SIZE = TEL_COUNT * 4;
 export const SW = Object.freeze({
     USB: 1 << 0,        /* USB-C VBUS onto the SC8815 node */
     DOCK: 1 << 1,       /* the dock contacts onto the node */
-    SC8815: 1 << 2,     /* the converter enabled; at EOC it does not switch */
+    SC8815: 1 << 2,     /* the converter enabled, or held for a heater pulse while the charge is on; at EOC it does not switch */
     REVERSE: 1 << 3,    /* ... in reverse mode, 12 V onto the node */
     HEATER: 1 << 4,     /* a heater pulse is on */
 });
