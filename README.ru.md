@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/logo.svg" alt="OpenWare" width="480"></p>
+
 # openware-ts1c
 
 Альтернативная прошивка для беспроводной паяльной станции Miniware TS1C, и для базы, и для паяльника. Написана с

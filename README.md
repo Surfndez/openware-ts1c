@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/logo.svg" alt="OpenWare" width="480"></p>
+
 # openware-ts1c
 
 Alternative firmware for the Miniware TS1C cordless soldering station, for both the base station and the iron.
