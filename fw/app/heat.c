@@ -41,7 +41,7 @@
  *     supercapacitor; `rest` says so. Nothing in the tip's behaviour decides it, only the user: a start over Bluetooth
  *     (SetTemperature starting reg) from a phone sets it, one from the station (a dock word in this link:
  *     charge_dock_word_valid()), over USB (REQ_HEAT reg) or by the button clears it, a short press
- *     of the handle's button with reg running toggles it (rest to work: the user's setpoint from the supercapacitor), and
+ *     of the handle's button with reg running and no station linked toggles it (rest to work: the user's setpoint from the supercapacitor), and
  *     leaving the dock clears it. A setpoint written while reg runs leaves it as it is.
  *   - one source decision, reg_tick(): usb is wanted while the iron is docked (charge_docked(): the station's word
  *     over Bluetooth, else the contacts' voltage), with a USB-C source that can give 9-12 V by the rule by power
@@ -65,10 +65,11 @@
  *     it, so while the link holds the iron stays docked through the pause. A station reset drops the link (~1 s supervision
  *     timeout): the word is forgotten, the contacts decide, and its ~4 s power pause is a lift.
  *   - the off timer: TS1C_SET_OFF_S (not 0) seconds after the start of reg or the last press of the handle's button,
- *     whichever is later, the heat is turned off (on_ticks, 100 ms ticks); a press starts reg again.
+ *     whichever is later, the heat is turned off (on_ticks, 100 ms ticks); a press with no station linked starts reg again.
  *   - the button (PA0, button_poll()): held out of the dock past BUTTON_TAP_TICKS, the setpoint is TS1C_SET_BOOST_C (a tap
  *     gives no boost pulse); out of the dock three
- *     short presses in a row turn the heat off. A single tap (shorter than BUTTON_TAP_TICKS; with the heat off any short press), acted on once
+ *     short presses in a row turn the heat off. With the station linked (charge_dock_word_valid()) a single press and
+ *     the three do nothing: the station controls the heat; the hold and the off timer's restart stay. A single tap (shorter than BUTTON_TAP_TICKS; with the heat off any short press), acted on once
  *     BUTTON_GAP_TICKS pass after its release with no next press: heat off with a setpoint known (reg.sp_dc, the last one
  *     written) starts reg at it and clears the rest; reg running, out of the dock and with no source above 5 V, toggles
  *     the rest; otherwise nothing. Held past BUTTON_TAP_TICKS in the rest it clears the rest, so the boost holds from the
@@ -961,14 +962,16 @@ static void reg_measure(void)
 }
 
 /*
- * A single short press, acted on once its series is over: with the heat off it starts reg at the last setpoint known
- * and clears the rest (the press is the user's own start, not Bluetooth's); with reg running, out of the dock and with
- * no source above 5 V, it toggles the rest: on to the rest setpoint from USB, off back to the user's from the
- * supercapacitor.
+ * A single short press, acted on once its series is over: with the station linked nothing, the station controls the
+ * heat; with the heat off it starts reg at the last setpoint known and clears the rest (the press is the user's own
+ * start, not Bluetooth's); with reg running, out of the dock and with no source above 5 V, it toggles the rest: on to
+ * the rest setpoint from USB, off back to the user's from the supercapacitor.
  */
 static void button_single(void)
 {
-    if (mode == MODE_OFF && !pending) {
+    if (charge_dock_word_valid()) {
+        log_printf("heat: button, the station is linked: nothing\n");
+    } else if (mode == MODE_OFF && !pending) {
         if (reg.sp_dc != 0) {
             rest = false;
             ble_owns = false;
@@ -989,9 +992,10 @@ static void button_single(void)
 
 /*
  * The button, as the stock's button_Sample20ms 0xF60C and button_Task80ms 0x1A8B0 take it: sampled every 20 ms, held out
- * of the dock it sets the boost setpoint (reg_sp()), and out of the dock a series of BUTTON_SERIES short presses
- * (under 2.5 s, each starting within 200 ms of the release of the one before) turns the heat off. A series of one press
- * is button_single(), a series of two nothing. Every press restarts the off timer (on_ticks).
+ * of the dock it sets the boost setpoint (reg_sp()), and out of the dock with no station linked a series of
+ * BUTTON_SERIES short presses (under 2.5 s, each starting within 200 ms of the release of the one before) turns the
+ * heat off. A series of one press is button_single(), a series of two nothing. Every press restarts the off timer
+ * (on_ticks).
  */
 static void button_poll(void)
 {
@@ -1017,7 +1021,7 @@ static void button_poll(void)
             button.series = now - button.down_at < BUTTON_LONG_TICKS ? button.series + 1u : 0u;
             if (button.series == BUTTON_SERIES) {
                 button.series = 0;
-                if ((mode != MODE_OFF || pending) && !charge_docked()) {
+                if ((mode != MODE_OFF || pending) && !charge_docked() && !charge_dock_word_valid()) {
                     log_printf("heat: off, button\n");
                     heat_off();
                 }

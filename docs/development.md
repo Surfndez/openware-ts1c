@@ -298,7 +298,8 @@ PineSAM and PineTool clients use, so that a phone can stand in for the station l
   the supercap. Whether the iron is used cannot be told from the tip (a big joint held at 300 °C took pulses of 47 ms
   against 16 ms with the tip within 1 °C), so the rest is the user's alone: out of the dock on a 5 V source a start from
   a phone puts it in the rest, a start from the station (A, the lift from the dock), over USB or by the handle's button
-  in work, and a single short press of the button toggles them (`heat: button, rest` / `heat: button, work`); lifting
+  in work, and with no station linked a single short press of the button toggles them (`heat: button, rest` /
+  `heat: button, work`); lifting
   the iron out of the dock clears the rest, and so does an input that cannot start, does not come within 5 s or goes
   off (a source on CC or the dock, the supercap NTC in range, not hot or failed). "Docked" is the station's word over Bluetooth
   while the link lasts, else the contacts at 4 V or more; the station pausing the dock power (2.5 s after docking, 2 s
@@ -330,7 +331,10 @@ PineSAM and PineTool clients use, so that a phone can stand in for the station l
   Reading SetTemperature gives the setpoint held now, 0 unless `reg` runs.
   Shutdown, no sleep: the shutdown time (2400 s at the factory) counts from the start of `reg` or the last press of the
   handle's button, nothing else; then the heat is off (`heat: off at ...: ... since the start or the button`) until a
-  press of the button (it starts `reg` at the last setpoint, in work), SetTemperature or the station's lift. In the dock
+  press of the button with no station linked (it starts `reg` at the last setpoint, in work), SetTemperature or the
+  station's lift. While the station is linked a single press and the three-press series do nothing (`heat: button, the
+  station is linked: nothing` for the single one): the station controls the heat; the hold for the boost and the
+  restart of the shutdown time stay. In the dock
   the setpoint is at most the preheat setting (250 °C at the factory, and at most 150 °C on USB). The settings are in the
   iron's RAM and are factory values after a reset: the station writes them at every link; a phone can change the
   shutdown time (0..60 min, 0 never) with the standard IronOS setting until the next reset or station link; values out

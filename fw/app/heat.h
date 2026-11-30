@@ -9,7 +9,8 @@
  * supercapacitor and decides the source in one place: USB while the iron is docked (charge_docked(): the station's word
  * over Bluetooth, else the dock contacts' voltage), with a USB-C source that can give 9-12 V, or in the rest, the
  * supercapacitor otherwise. The rest is the user's: a phone's start over Bluetooth sets it, a start by the station, over
- * USB or by the button clears it, a short press of the handle's button with reg running toggles it (out of the dock, on a 5 V source), and
+ * USB or by the button clears it, a short press of the handle's button with reg running toggles it (out of the dock, on a 5 V source,
+ * with no station linked), and
  * leaving the dock clears it; nothing in the tip's temperature or the time decides it. A switch that has not
  * come through in 5 s goes back to the supercapacitor (the input did not start, the rest is cleared) or stops reg (the
  * reverse mode did not start, or the dock's input did not start). Only the source cap has the VBAT, VBUS and no-rise
@@ -17,7 +18,8 @@
  * there at once, and an input going off or the dock coming back during a switch to the supercapacitor takes it back to
  * the input; lifted out, it goes to the supercapacitor at the user's setpoint (the boost one while the button is held),
  * also while USB-C still charges. Out of the dock three short presses of the button turn the heat off, a single one
- * with the heat off starts reg at the last setpoint; heat_init() sets the button's pin up. TS1C_SET_OFF_S after the
+ * with the heat off starts reg at the last setpoint; with the station linked (charge_dock_word_valid()) a single press and
+ * the three do nothing; heat_init() sets the button's pin up. TS1C_SET_OFF_S after the
  * start of reg or the last press of the button the heat is turned off; the setpoint in the dock is at most the preheat
  * setting. The setpoint also comes over
  * Bluetooth (SetTemperature, ble_iron.c): it starts or changes the reg mode in place and, at 0, turns the heat
