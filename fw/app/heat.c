@@ -33,7 +33,7 @@
  *     pending) changes only the setpoint, in place: on cap no restart of the reverse mode, the controller keeps its
  *     state; it does not touch the rest (below).
  *   - reg's power source, reg.src: "cap" (reverse mode at 12 V from the supercapacitor, the setpoint is the user's, or
- *     the boost one while the button is held past BUTTON_TAP_TICKS out of the dock)
+ *     the boost one while boost_held(), see the setpoint in force below)
  *     or "usb" (charge mode, the pulses come out of the USB node, ~4.4-4.9 V, ~4.8 W per pulse: enough to hold
  *     about 150 deg C and no more; the setpoint is the rest one, the user's but at most REG_IDLE_DC). reg starts in
  *     cap, or in usb when usb is wanted from the start (below).
@@ -52,7 +52,7 @@
  *     cleared. usb -> cap: usb is no longer wanted (the button, leaving the dock), or the input is gone (charge_input_on()
  *     false: source gone, hot, fail; docked: back to usb; out of the dock the rest is cleared); a running pulse is cut,
  *     charge_otg(true), and once a reading taken in reverse mode after that exists the cycling resumes from cap at the user's
- *     setpoint (the boost one while the button is held); with none REG_SWITCH_MAX_MS after, reg stops. Every
+ *     setpoint (the boost one while boost_held()); with none REG_SWITCH_MAX_MS after, reg stops. Every
  *     resume resets the controller, closes the no-rise window and restarts the timing, and takes no new
  *     cold-junction zero. Each switch is logged. off from any of these states just stops: charge_otg(false) is
  *     harmless when the converter is not in reverse mode.
@@ -67,14 +67,19 @@
  *   - the off timer: TS1C_SET_OFF_S (not 0) seconds after the start of reg or the last press of the handle's button,
  *     whichever is later, the heat is turned off (on_ticks, 100 ms ticks); a press with no station linked starts reg again.
  *   - the button (PA0, button_poll()): held out of the dock past BUTTON_TAP_TICKS, the setpoint is TS1C_SET_BOOST_C (a tap
- *     gives no boost pulse); out of the dock three
+ *     gives no boost pulse; nor does a hold while the charge is low); out of the dock three
  *     short presses in a row turn the heat off. With the station linked (charge_dock_word_valid()) a single press and
  *     the three do nothing: the station controls the heat; the hold and the off timer's restart stay. A single tap (shorter than BUTTON_TAP_TICKS; with the heat off any short press), acted on once
  *     BUTTON_GAP_TICKS pass after its release with no next press: heat off with a setpoint known (reg.sp_dc, the last one
  *     written) starts reg at it and clears the rest; reg running, out of the dock and with no source above 5 V, toggles
  *     the rest; otherwise nothing. Held past BUTTON_TAP_TICKS in the rest it clears the rest, so the boost holds from the
- *     supercapacitor, and a longer hold for the boost never toggles the rest on its release.
- *   - the setpoint in force, reg_sp(): the user's, or the boost one while the button is held past BUTTON_TAP_TICKS out of the dock; docked at most the preheat
+ *     supercapacitor (the user's setpoint while the charge is low), and a longer hold for the boost never toggles the
+ *     rest on its release.
+ *   - the low charge, as the stock's "battery low": a cycle on cap that reads the supercapacitor below REG_LOW_MV (2.98 V)
+ *     sets low_charge, and with it set a hold of the button gives no boost, the setpoint stays the user's; it is cleared
+ *     once a charge runs from any input, 5 V too (heat_tick()), and set again by the next cycle on cap below REG_LOW_MV.
+ *   - the setpoint in force, reg_sp(): the user's, or the boost one while the button is held past BUTTON_TAP_TICKS out of the dock and
+ *     the charge is not low (boost_held()); docked at most the preheat
  *     setting; on USB at most REG_IDLE_DC, but not in an HV dock with a budget (charge_dock_hv()) nor in an HV USB-C charge (charge_usb_hv()). The
  *     settings (enum ts1c_set) live in RAM, factory values after a reset; the station writes them over Bluetooth (ble_iron.c).
  *   - an HV dock with a budget (9 or 12 V): while reg is on usb there (to-usb included) charge.c leaves the heater's PB1
@@ -139,6 +144,9 @@
 #define PWM7_FULL       128u        /* data of the whole cycle: PB1 driven 1 as a GPIO instead */
 
 #define REG_VBAT_MIN_MV     2600        /* the supercapacitor below this: stop */
+/* the stock's "battery low" (SoC 30 % of (VBAT - 2500) / 16): read below this on cap, no boost until a charge
+ * (low_charge) */
+#define REG_LOW_MV          2980
 #define REG_MAX_DC          (HEAT_REG_MAX_C * 10)   /* 0.1 deg C units: the stock's ceiling of the setpoint */
 /* No pulse from here: 10 C above the highest setpoint, since the reading 45 ms after a ~165 ms pulse is 404-408 C every
  * 3-5 s while the boost holds 400 C under a load, and a no-pulse rule at 400 C kept the tip near 396 C (docs/iron.md 4.8) */
@@ -266,6 +274,8 @@ static struct {
     bool hold;                      /* held for BUTTON_TAP_TICKS or more: the boost; a tap gives none */
 } button;
 static bool reg_otg_asked;          /* reg's first cycle has asked charge.c for the reverse mode */
+/* a cycle on cap read the supercapacitor below REG_LOW_MV: no boost until a charge from any input runs (heat_tick()) */
+static bool low_charge;
 static uint32_t on_ticks;           /* 100 ms ticks since the start of reg or the last press of the button */
 static bool rest;                   /* out of the dock the iron is wanted on USB at the rest setpoint, charging */
 static const char *cap_why = "";    /* why the rest was cleared since reg_to_usb(): the reason of the way back to cap */
@@ -302,11 +312,17 @@ static bool reg_usb_hv(void)
     return reg.src == HEAT_SRC_USB && charge_usb_hv();
 }
 
-/* The setpoint the controller works to, 0.1 deg C: the user's, or the boost one while the button is held past
- * BUTTON_TAP_TICKS out of the dock; docked at most the preheat one, on USB at most the rest one. */
+/* The boost asked for: the button held past BUTTON_TAP_TICKS out of the dock, and the charge not low (low_charge). */
+static bool boost_held(void)
+{
+    return button.hold && !charge_docked() && !low_charge;
+}
+
+/* The setpoint the controller works to, 0.1 deg C: the user's, or the boost one while boost_held(); docked at most the
+ * preheat one, on USB at most the rest one. */
 static int32_t reg_sp(void)
 {
-    int32_t sp = button.hold && !charge_docked() ? setting[TS1C_SET_BOOST_C] * 10 : reg.sp_dc;
+    int32_t sp = boost_held() ? setting[TS1C_SET_BOOST_C] * 10 : reg.sp_dc;
 
     if (charge_docked() && setting[TS1C_SET_PREHEAT_C] * 10 < sp) {
         sp = setting[TS1C_SET_PREHEAT_C] * 10;
@@ -912,6 +928,11 @@ static void reg_measure(void)
             reg_stop("VBAT below " STR(REG_VBAT_MIN_MV) " mV", true);
             return;
         }
+        /* before reg_sp() below: the cycle that finds the charge low already works to the user's setpoint */
+        if (reg.sc[1] < REG_LOW_MV && !low_charge) {
+            low_charge = true;
+            log_printf("heat: low charge at %lus: vbat %ldmV, no boost until a charge\n", tick_s, reg.sc[1]);
+        }
         if (reg.sc[0] < OTG_VBUS_MIN_MV) {
             reg_stop("VBUS below " STR(OTG_VBUS_MIN_MV) " mV", true);
             return;
@@ -1037,14 +1058,15 @@ static void button_poll(void)
         }
         button.series = 0;
     }
-    /* a hold in the rest is for the boost, which the rest's 150 deg C ceiling would hide: to work */
+    /* a hold in the rest is for the boost, which the rest's 150 deg C ceiling would hide: to work (the user's setpoint
+     * while the charge is low) */
     if (button.hold && rest && reg.on && !charge_docked()) {
         rest = false;
         cap_why = "button held";
         log_printf("heat: button held, work\n");
     }
     /* logged as reg_sp() applies it: a press in the dock boosts once the iron is lifted, a docked iron stops it */
-    if ((button.hold && reg.on && !charge_docked()) != button.boosting) {
+    if ((boost_held() && reg.on) != button.boosting) {
         button.boosting = !button.boosting;
         log_printf(button.boosting ? "heat: button boost\n" : "heat: button boost off\n");
     }
@@ -1268,6 +1290,12 @@ void heat_tick(uint32_t ticks)
     const struct sense *s = sense_values();
     bool reading;
 
+    /* a charge from any input, 5 V too, lets the boost in again: the next cycle on cap sets it once more if the
+     * supercapacitor still reads below REG_LOW_MV, and from the wire at 9-12 V the boost does not draw on it */
+    if (low_charge && charge_input_on()) {
+        low_charge = false;
+        log_printf("heat: charge on, boost again\n");
+    }
     /* the zero at the start: the second measurement of sense.c (tick 11, the first at tick 1), nothing on yet */
     if (ticks == 11u && !heated && mode == MODE_OFF && !pending) {
         zero_take("start", ticks / 10u, sense_tc_uv());

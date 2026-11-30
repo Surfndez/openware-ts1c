@@ -4,7 +4,8 @@
  * heater pulse out of the 12 V node and logs the tip and the SC8815 around it; the reg mode holds the tip at a
  * setpoint up to 400 deg C with its controller and four protections. The reg mode has two power sources:
  * the supercapacitor through the reverse mode at 12 V (the user's setpoint, or the boost one while the handle's button
- * is held out of the dock), and the USB input through the charge
+ * is held out of the dock and the charge is not low: read below 2.98 V on the supercapacitor, no boost until a charge),
+ * and the USB input through the charge
  * mode (pulses of ~4.8 W, enough for about 150 deg C: the setpoint is then at most 150 deg C). It starts on the
  * supercapacitor and decides the source in one place: USB while the iron is docked (charge_docked(): the station's word
  * over Bluetooth, else the dock contacts' voltage), with a USB-C source that can give 9-12 V, or in the rest, the
@@ -16,7 +17,8 @@
  * reverse mode did not start, or the dock's input did not start). Only the source cap has the VBAT, VBUS and no-rise
  * protections. In the dock reg runs only from the input that charges (USB-C or the dock), at most 150 deg C: it goes
  * there at once, and an input going off or the dock coming back during a switch to the supercapacitor takes it back to
- * the input; lifted out, it goes to the supercapacitor at the user's setpoint (the boost one while the button is held),
+ * the input; lifted out, it goes to the supercapacitor at the user's setpoint (the boost one while the button is held
+ * and the charge is not low),
  * also while USB-C still charges. Out of the dock three short presses of the button turn the heat off, a single one
  * with the heat off starts reg at the last setpoint; with the station linked (charge_dock_word_valid()) a single press and
  * the three do nothing; heat_init() sets the button's pin up. TS1C_SET_OFF_S after the
