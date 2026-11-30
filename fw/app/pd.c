@@ -146,9 +146,6 @@
 #define TX_TIMEOUT_MS       10u         /* 4 tries of tTransmit 195 us + tReceive 1.1 ms take ~5 ms */
 #define TX_SENDS            2u          /* sends of one message stopped by collisions */
 #define HV_FAILS_MAX        2u
-/* Left of the contract's current for the budget: on the station its own current and the margin below the 3 A limit of
- * PWM9 (the dock's budget), on the iron the margin below the contract in its USB-C input limit. */
-#define BUDGET_RESERVE_MA   200u
 #define TICK_CLK            (F_SYS_HZ / 1000u)
 
 #define PDTEST_PERIOD_MS    5000u
@@ -554,7 +551,7 @@ static void rx_control(unsigned type)
             contract_pos = req.pos;
             contract_mv = req.mv;
             contract_ma = req.ma;
-            budget_ma = req.ma > BUDGET_RESERVE_MA ? req.ma - BUDGET_RESERVE_MA : 0;
+            budget_ma = pd_budget_of(req.ma);
 #if defined(BOARD_STATION)
             transition = false;
 #endif
@@ -963,7 +960,7 @@ static void log_event(const volatile struct event *e)
         break;
     case EV_CONTRACT:
         log_printf("pd: contract %lumV %lumA after %lums, dock budget %lumA, longest service %luus\n", a >> 16,
-                   a & 0xFFFFu, b, (a & 0xFFFFu) > BUDGET_RESERVE_MA ? (a & 0xFFFFu) - BUDGET_RESERVE_MA : 0, c);
+                   a & 0xFFFFu, b, pd_budget_of(a & 0xFFFFu), c);
         break;
     case EV_NO_CAPS:
         log_printf("pd: no caps in %u ms, soft reset\n", WAIT_CAPS_MS);

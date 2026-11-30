@@ -2,9 +2,10 @@
  * The station as an IronOS central (role of Central/APP/central.c of the WCH SDK, reworked): it scans
  * for a device whose advertising carries the IronOS Bulk service UUID, connects, asks for the ATT MTU of BLE_ATT_MTU
  * (the telemetry then comes in one response, not six of the default MTU of 23), finds the Bulk service, reads DeviceID by UUID, finds the SetTemperature, TS1C settings and TS1C dock characteristics, then reads BulkData and
- * the TS1C telemetry characteristic, each a long read by offset, once per link, and logs them,
- * then keeps the link and reads the telemetry again, 0.25 s after each read ends, without a log line, for the user
- * interface (ble_station.h). SetTemperature and the settings (settings_station.h) are written on the user interface's
+ * the TS1C telemetry characteristic and the iron's PD snapshot, each a long read by offset, once per link, and logs the
+ * first two; then it keeps the link and reads the telemetry again, 0.25 s after each read ends, without a log line, for
+ * the user interface (ble_station.h), and the PD snapshot after a telemetry read when a second has passed since its last
+ * read began. SetTemperature and the settings (settings_station.h) are written on the user interface's
  * request, between the reads, and the settings at every link. The dock sensor (dock_station_iron_in()) and the USB PD
  * contract (pd.c: its voltage and the dock's budget) are written to the iron's dock characteristic before the settings
  * at every link and, on the user interface's and pd_poll()'s request, at every change.
@@ -31,6 +32,7 @@
 #define CONN_TIMEOUT        100u        /* 10 ms units: 1 s */
 #define LINK_TIMEOUT        3200u       /* 625 us units: give up connecting after 2 s */
 #define TEL_PERIOD          400u        /* 625 us units: the telemetry is read again 0.25 s after a read ends */
+#define PD_PERIOD           1600u       /* 625 us units: the PD snapshot is read again after a telemetry read, 1 s after its last read began */
 
 #define START_DEVICE_EVT    0x0001u
 #define LINK_TIMEOUT_EVT    0x0002u
@@ -64,10 +66,14 @@ static uint16_t service_start, service_end;
 static bool device_id_read;
 static uint8_t bulk[IRONOS_BULK_SIZE];
 static uint8_t tel[TS1C_TEL_SIZE];
+static uint8_t pd[TS1C_PDW_SIZE];
 static struct station_link link_state;
 static unsigned read_index;                 /* the long_reads[] entry being read */
 static uint16_t read_handle;                /* its handle, 0 = not found */
 static uint16_t tel_handle;                 /* the telemetry's, found by the first pass of the link, 0 = not yet */
+static uint16_t pd_handle;                  /* the PD snapshot's, likewise; 0 = not yet or none */
+static uint32_t pd_read_at;                 /* TMOS_GetSystemClock() when the last long read of the snapshot began */
+static bool first_pass;                     /* the long_reads[] of the link are being read in order, each by UUID first */
 static uint16_t set_handle;                 /* SetTemperature's, found by the first pass of the link, 0 = none */
 static uint16_t settings_handle;            /* the TS1C settings characteristic's, likewise */
 static uint16_t dock_handle;                /* the TS1C dock characteristic's, likewise */
@@ -85,6 +91,7 @@ static const uint8_t bulk_service_uuid[ATT_UUID_SIZE] = IRONOS_BULK_UUID(IRONOS_
 static const uint8_t bulk_data_uuid[ATT_UUID_SIZE] = IRONOS_BULK_UUID(IRONOS_BULK_DATA);
 static const uint8_t device_id_uuid[ATT_UUID_SIZE] = IRONOS_BULK_UUID(IRONOS_BULK_DEVICE_ID);
 static const uint8_t telemetry_uuid[ATT_UUID_SIZE] = IRONOS_BULK_UUID(IRONOS_BULK_TELEMETRY);
+static const uint8_t pd_uuid[ATT_UUID_SIZE] = IRONOS_BULK_UUID(IRONOS_BULK_PD);
 static const uint8_t set_temperature_uuid[ATT_UUID_SIZE] = IRONOS_SETTINGS_UUID(IRONOS_SET_TEMPERATURE);
 static const uint8_t settings_uuid[ATT_UUID_SIZE] = IRONOS_BULK_UUID(IRONOS_BULK_SETTINGS);
 static const uint8_t dock_uuid[ATT_UUID_SIZE] = IRONOS_BULK_UUID(IRONOS_BULK_DOCK);
@@ -98,6 +105,7 @@ static uint32_t get_u32(const uint8_t *p)
 static void gatt_idle(void)
 {
     step = STEP_IDLE;
+    first_pass = false;
     if (link_state.linked) {
         tmos_start_task(station_task, TEL_READ_EVT, TEL_PERIOD);
         if (write_pending || settings_pending || dock_pending) {
@@ -221,11 +229,20 @@ static void store_tel(void)
     link_state.seq++;
 }
 
-enum { READ_BULK, READ_TEL };
+/* Decodes pd into the iron's PD snapshot of the link for the user interface. */
+static void store_pd(void)
+{
+    for (unsigned i = 0; i < TS1C_PDW_COUNT; i++) {
+        link_state.pd[i] = (int32_t)get_u32(&pd[i * 4u]);
+    }
+    link_state.pd_valid = true;
+}
+
+enum { READ_BULK, READ_TEL, READ_PD };
 
 /*
  * The characteristics read by a long read after DeviceID, in this order; each is logged by its log() once complete,
- * in the first reading of a link only, and handed to its store() if it has one.
+ * in the first reading of a link only (never if log is NULL), and handed to its store() if it has one.
  */
 static const struct long_read {
     const uint8_t *uuid;
@@ -237,6 +254,7 @@ static const struct long_read {
 } long_reads[] = {
     [READ_BULK] = { bulk_data_uuid, bulk, sizeof(bulk), "BulkData", log_bulk, NULL },
     [READ_TEL] = { telemetry_uuid, tel, sizeof(tel), "telemetry", log_tel, store_tel },
+    [READ_PD] = { pd_uuid, pd, sizeof(pd), "PD snapshot", NULL, store_pd },
 };
 
 /* Long read of the characteristic at handle into long_reads[read_index].buf. */
@@ -248,6 +266,9 @@ static void long_read(uint16_t handle)
     read_count = 0;
     req.handle = handle;
     req.offset = 0;
+    if (read_index == READ_PD) {
+        pd_read_at = TMOS_GetSystemClock();
+    }
     step = STEP_READ_DATA;
     if (GATT_ReadLongCharValue(conn_handle, &req, station_task) != SUCCESS) {
         log_printf("ble: long read could not start\n");
@@ -263,9 +284,27 @@ static void start_read(unsigned i)
         gatt_idle();
         return;
     }
+    first_pass = true;
     read_handle = 0;
     step = STEP_READ_HANDLE;
     read_by_uuid(long_reads[i].uuid, service_start, service_end);
+}
+
+/*
+ * A long read has ended. In the first pass of the link the next long_reads[] entry follows; later, after a telemetry
+ * read, the PD snapshot if a second has passed since its last read began, otherwise (and after the snapshot) the GATT
+ * procedures are idle.
+ */
+static void read_done(void)
+{
+    if (first_pass) {
+        start_read(read_index + 1u);
+    } else if (read_index == READ_TEL && pd_handle != 0 && (uint32_t)(TMOS_GetSystemClock() - pd_read_at) >= PD_PERIOD) {
+        read_index = READ_PD;
+        long_read(pd_handle);
+    } else {
+        gatt_idle();
+    }
 }
 
 /* Writes the len bytes of value to the characteristic at handle; true if the request went out. */
@@ -349,8 +388,8 @@ static void write_start(void)
 
 /*
  * One step of the read sequence per response. A step that cannot go on ends in STEP_IDLE, except that a
- * characteristic that is missing, short or failed in its long read is logged and the next long_reads[] entry
- * follows. A read by UUID delivers its data first and then one more ATT_READ_BY_TYPE_RSP without pairs that
+ * characteristic that is missing, short or failed in its long read is logged and then, in the first pass, the next
+ * long_reads[] entry follows, later read_done(). A read by UUID delivers its data first and then one more ATT_READ_BY_TYPE_RSP without pairs that
  * ends the procedure (bleProcedureComplete); the next request goes out only after that.
  */
 static void gatt_message(gattMsgEvent_t *msg)
@@ -497,6 +536,8 @@ static void gatt_message(gattMsgEvent_t *msg)
             }
             if (read_index == READ_TEL) {
                 tel_handle = read_handle;
+            } else if (read_index == READ_PD) {
+                pd_handle = read_handle;
             }
             long_read(read_handle);
         }
@@ -519,7 +560,7 @@ static void gatt_message(gattMsgEvent_t *msg)
         }
         if (error || (msg->method == ATT_READ_BLOB_RSP && msg->hdr.status != SUCCESS)) {
             if (read_len == r->size) {
-                if (!link_state.linked) {
+                if (!link_state.linked && r->log != NULL) {
                     r->log(read_len, read_count);
                 }
                 if (r->store != NULL) {
@@ -528,7 +569,7 @@ static void gatt_message(gattMsgEvent_t *msg)
             } else {
                 log_printf("ble: %s short: %u bytes\n", r->name, (unsigned)read_len);
             }
-            start_read(read_index + 1u);
+            read_done();
         }
         break;
     }
@@ -593,6 +634,8 @@ static void central_event(gapRoleEvent_t *event)
         step = STEP_IDLE;
         tmos_stop_task(station_task, TEL_READ_EVT);
         tel_handle = 0;
+        pd_handle = 0;
+        first_pass = false;
         set_handle = 0;
         settings_handle = 0;
         dock_handle = 0;
@@ -602,6 +645,7 @@ static void central_event(gapRoleEvent_t *event)
         write_done = false;
         link_state.write_busy = false;
         link_state.linked = false;
+        link_state.pd_valid = false;
         link_state.seq++;
         scan();
         break;

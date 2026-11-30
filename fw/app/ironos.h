@@ -180,7 +180,9 @@ enum ts1c_pdw {
 /*
  * The iron's inputs as its charge (charge.c) treats them, which the station's screens show as what each input can give.
  * The dock counts as present from TS1C_DOCK_MIN_MV on its contacts (dock_PowerTask 0x10F3C takes it above 4 V, PA12 x 11)
- * and gets the input current limit TS1C_DOCK_MA. USB-C gets ts1c_source_ma() by BC_LVL 1..3 (default USB, 1.5 A, 3 A).
+ * and gets the input current limit TS1C_DOCK_MA. USB-C gets, with a PD contract, its current less 200 mA (pd_usb_limit_ma()
+ * in pd.h; the station takes the contract from the iron's PD snapshot 9eae1103), without one ts1c_source_ma() by BC_LVL
+ * 1..3 (default USB, 1.5 A, 3 A).
  * Default USB is taken as 2 A, not 0.5 A: a USB-A to USB-C cable announces it through the resistor in its plug whatever
  * the port can give (docs/SPEC.md). Any other default USB source gets 2 A too: one that cannot give it either sags, and
  * VINREG holds the node, or cuts its output on overcurrent.

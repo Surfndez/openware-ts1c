@@ -4,10 +4,11 @@
  * 1024 bytes) goes to stdout. tools/screens.py writes the frames and turns the framebuffers into PNGs.
  *
  * A frame, whitespace-separated numbers:
- *   screen item edit saved capped anim linked docked
+ *   screen item edit saved capped anim linked docked iron_pd
  *                                                station_settings.screen; the menu item (-1 home); whether it is
  *                                                being edited (0 the list); its saved mark; whether the ceiling hint shows (0/1);
- *                                                the chevrons' phase; the link; the station's dock sensor
+ *                                                the chevrons' phase; the link; the station's dock sensor; 1: the PD page shows
+ *                                                the iron's PD (the snapshot below), 0: the station's
  *   TS1C_TEL_COUNT words                         the telemetry of the reading on show
  *   n, then n x (tip_dc power_dw reg_sp_c reg_src)  the readings before it, the oldest first, the last one the reading
  *                                                on show
@@ -58,6 +59,27 @@ void pd_status_get(struct pd_status *out)
     *out = st;
 }
 
+/* The iron's PD page: the iron on a charger with a 12 V 3 A contract out of 5, 9, 12 V 3 A, 15 V 2.67 A and 20 V 2 A. */
+static void iron_snapshot(void)
+{
+    const uint32_t pdo[] = { FIXED(5000, 3000), FIXED(9000, 3000), FIXED(12000, 3000), FIXED(15000, 2670), FIXED(20000, 2000) };
+
+    link.pd[TS1C_PDW_STATE] = PD_ST_READY;
+    link.pd[TS1C_PDW_CC] = 1;
+    link.pd[TS1C_PDW_BC_LVL] = 2;
+    link.pd[TS1C_PDW_REV] = 3;
+    link.pd[TS1C_PDW_PDO_COUNT] = sizeof(pdo) / sizeof(pdo[0]);
+    for (unsigned i = 0; i < sizeof(pdo) / sizeof(pdo[0]); i++) {
+        link.pd[TS1C_PDW_PDO + i] = (int32_t)pdo[i];
+    }
+    link.pd[TS1C_PDW_REQ_MV] = 12000;
+    link.pd[TS1C_PDW_REQ_MA] = 3000;
+    link.pd[TS1C_PDW_CONTRACT_MV] = 12000;
+    link.pd[TS1C_PDW_CONTRACT_MA] = 3000;
+    link.pd[TS1C_PDW_LONGEST_US] = 95;
+    link.pd_valid = true;
+}
+
 bool pd_source_hv(void) { return true; }
 bool flash_erase_page(uint32_t addr) { (void)addr; return false; }
 bool flash_write(uint32_t addr, const uint8_t *data, uint16_t len) { (void)addr; (void)data; (void)len; return false; }
@@ -73,9 +95,9 @@ static bool read_int(int *v)
 /* One frame from stdin into the link, the history and the user interface's state; false at the end of the input. */
 static bool read_frame(void)
 {
-    int screen, item, edit, saved, capped, anim_phase, linked, dk, n, v;
+    int screen, item, edit, saved, capped, anim_phase, linked, dk, iron, n, v;
 
-    if (scanf("%d %d %d %d %d %d %d %d", &screen, &item, &edit, &saved, &capped, &anim_phase, &linked, &dk) != 8) {
+    if (scanf("%d %d %d %d %d %d %d %d %d", &screen, &item, &edit, &saved, &capped, &anim_phase, &linked, &dk, &iron) != 9) {
         return false;
     }
     station_settings.screen = (uint8_t)screen;
@@ -85,6 +107,11 @@ static bool read_frame(void)
     menu_capped = capped != 0;
     anim = (unsigned)anim_phase;
     docked = dk != 0;
+    pd_iron = iron != 0;
+    link.pd_valid = false;
+    if (pd_iron) {
+        iron_snapshot();
+    }
     for (unsigned i = 0; i < TS1C_TEL_COUNT; i++) {
         if (!read_int(&v)) {
             return false;

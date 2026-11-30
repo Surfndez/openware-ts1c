@@ -2,8 +2,9 @@
  * The station's home screens, see home_station.h: seven layouts of the iron's telemetry, drawn with oled.c in the fonts
  * of fonts.c. Everything is integer: temperatures in 0.1 deg C, voltages in mV, currents in mA, power in 0.1 W.
  *
- * What each input can give, the supercapacitor's power and the time left are derived from the telemetry: the input
- * limits are the iron's own (ironos.h), the dock's with a station contract of 7 V or more its budget (pd.c), the
+ * What each input can give, the supercapacitor's power and the time left are derived from the telemetry and the iron's PD
+ * snapshot: the input limits are the iron's own (ironos.h; USB-C's by its PD contract, pd_usb_limit_ma() in pd.h), the
+ * dock's with a station contract of 7 V or more its budget (pd.c), the
  * supercapacitor is taken as 750 F between 2.6 V (empty, reg stops) and 4.1 V
  * (full), the converter as 90 % efficient. While the SC8815 does not answer (TS1C_TEL_SC_OK 0) its words (the node and
  * supercapacitor voltages and currents) are stale: the supercapacitor's voltage shows as "---", its level as empty, and
@@ -283,6 +284,7 @@ struct st {
     int src, cs, bc_lvl;
     unsigned switches;
     int pd_mv, pd_budget_ma;            /* the station's own USB PD contract and the dock's budget (pd.c), 0 without PD */
+    int usb_ma;                         /* what the iron's USB-C can give: its PD budget while it has a contract, else by its BC_LVL */
     int p_cap_avg_dw;                   /* the tip's average power on the supercapacitor: since the tip first got to the
                                          * setpoint, over the heat-up until then */
     enum phase ph;
@@ -349,6 +351,8 @@ static void state(struct st *st, const struct station_link *link, bool heat_on, 
     st->switches = (unsigned)tel[TS1C_TEL_SWITCHES];
     st->pd_mv = (int)pd_contract_mv();
     st->pd_budget_ma = (int)pd_budget_ma();
+    /* the iron's own USB-C input limit (charge.c), by the contract of its PD snapshot */
+    st->usb_ma = (int)pd_usb_limit_ma(link->pd_valid ? (uint32_t)link->pd[TS1C_PDW_CONTRACT_MA] : 0u, (unsigned)st->bc_lvl);
     /*
      * The average for LEFT: the newest readings with cap_warm, i.e. of the current run on the supercapacitor without the
      * heat-up that opened it, so the joints count and the waiting between them, not only the last seconds; while the run
@@ -539,10 +543,11 @@ static void model(struct model *m, const struct st *st)
     act = m->sw_usb ? ACT_USB : m->sw_dock ? ACT_DOCK : ACT_NONE;
     m->usb = act == ACT_USB ? IN_ACTIVE : usb_present ? IN_PRESENT : IN_ABSENT;
     m->dock = act == ACT_DOCK ? IN_ACTIVE : dock_present ? IN_PRESENT : IN_ABSENT;
-    /* what each input can give: the iron's own limit for it times its voltage, a 9 or 12 V dock's budget for the dock ... */
+    /* what each input can give: the iron's own limit for it times its voltage (the USB-C one by the iron's PD contract
+     * when it has one, else by the CC resistor), a 9 or 12 V dock's budget for the dock ... */
     if (usb_present) {
         m->usb_w_ok = true;
-        m->usb_w = dw_of(st->vin_mv, ts1c_source_ma((unsigned)st->bc_lvl));
+        m->usb_w = dw_of(st->vin_mv, st->usb_ma);
     }
     if (dock_present) {
         m->dock_w_ok = true;

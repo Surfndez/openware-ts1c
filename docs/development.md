@@ -176,7 +176,8 @@ PineSAM and PineTool clients use, so that a phone can stand in for the station l
   every change and forgotten at the disconnect; and the iron's USB PD snapshot `9eae1103-9d0d-48c5-aa55-33e27f9bc533`,
   ours, read only, 17 words of 4 bytes little-endian, read by offset (`enum ts1c_pdw`: PD state, the CC taken and its
   BC_LVL, the PD revision, the PDO count and the 7 raw source PDOs, the request and the contract in mV and mA, the longest
-  service of the PD interrupt in µs), for a phone application;
+  service of the PD interrupt in µs), for a phone application and the station (the iron's view of its PD page, and
+  what the iron's USB-C can give on its home screens: the contract's current less 200 mA);
   Build `vX.Y.Z`,
   dotted numbers like IronOS's `v2.24`, since PineSAM parses them; DeviceID) and the Settings service
   `f6d80000-5a10-4eba-aa55-33e27f9bc533` (SetTemperature drives heating, see below; ShutdownTime

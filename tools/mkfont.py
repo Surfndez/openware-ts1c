@@ -27,7 +27,7 @@ STRINGS = {
     'ter16b': [DIGITS, '-.W', 'OFF', 'CF'],                     # temperatures, watts, OFF, the unit letter
     'ter12b': [DIGITS, ':/W', 'CF', 'v+',                       # the Versions rows' "vX.Y.Z" and the mark of a dev build
                'NO LINK', 'OFF  HOT', 'DOCK ', 'IDLE ', 'HEATING', 'COOLING', 'READY', 'waiting for data',
-               'SETTINGS', 'Work Temp', 'Boost Temp', 'Preheat Temp',
+               'SETTINGS', 'STATION PD', 'IRON PD', 'Work Temp', 'Boost Temp', 'Preheat Temp',
                'Idle Time', 'Temp Unit', 'Temp Step', 'Back Light', 'Screen', 'No-PD Heat', 'PD', 'Versions',
                'NO PD', 'Off', 'On',                            # NO PD in place of OFF; the No-PD Heat item's values
                'Classic', 'Budget', 'Power flow', 'Dial', 'Graph', 'Sources', 'Trend',  # the Screen item's values
@@ -38,7 +38,7 @@ STRINGS = {
              'SC', 'CHG', 'FULL', 'HEAT', 'OFF', 'ERR', 'TIP ', 'LEFT ', 'FULL ', 'USB ', 'CAP ONLY',
              'NO INPUT', 'CAP FULL', 'CAP +', 'SET', 'saved', 'max = Work Temp',
              'NO CHIP', 'NO SOURCE', 'NO PD', 'WAIT CAPS', 'NEGOTIATING', 'CC1 USB', 'CC2 1.5A', '3A',  # the PD page
-             ' dock ', 'PPS ', 'AVS', 'BAT', 'VAR', '5V ONLY', 'svc max ', 'us', 'PD3 ', 'V CHANGE', 'req ', '+'],
+             ' dock ', ' in ', 'NO DATA', 'PPS ', 'AVS', 'BAT', 'VAR', '5V ONLY', 'svc max ', 'us', 'PD3 ', 'V CHANGE', 'req ', '+'],
 }
 
 

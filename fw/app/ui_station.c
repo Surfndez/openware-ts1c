@@ -28,7 +28,9 @@
  * and a dotted underline; "saved" in the band once a change is saved, and the ceiling named in place of the next row
  * when raising a temperature stops at the one above it, both until the next input. The Versions page shows the
  * hardware and firmware: the Miniware loader's version and this build's id on the station, the iron's build id while
- * linked. The PD page shows the state of the USB-C power source (pd_status_get()) and redraws every 250 ms while open.
+ * linked. The PD page has two views, switched by the encoder while it is open (+ the iron's, - the station's; it opens on
+ * the station's), named in the band (STATION PD, IRON PD): the state of the station's USB-C power source
+ * (pd_status_get()), or of the iron's (the snapshot of its PD that the link carries); it redraws every 250 ms while open.
  */
 
 #if defined(BOARD_STATION)
@@ -112,6 +114,7 @@ static const char *const item_label[ITEM_COUNT] = {
 
 static int menu_item = ITEM_HOME;       /* the selected item, ITEM_HOME outside the menu */
 static bool menu_edit;                  /* the selected item is being edited, on Versions and PD its page shown; never at home */
+static bool pd_iron;                    /* the PD page shows the iron's PD, not the station's */
 static uint32_t menu_until;             /* home at this time */
 static bool menu_saved;                 /* the last change has been saved, no input since */
 static bool menu_capped;                /* the last Preheat Temp step stopped at Work Temp, no input since */
@@ -440,52 +443,51 @@ static void pd_row(unsigned row, const char *left, const char *right)
 }
 
 /*
- * PD: the state of the USB-C power source: its state (while a voltage change runs, that) and the PD revision of the caps
- * with the CC taken and its Type-C current, the contract and the dock's budget (or the request on its way), the source's
- * PDOs packed into rows (those that do not fit three rows are not shown: the last shown item becomes +N, N the number
- * not shown), the 5 V-only block and the longest service of the PD interrupt.
+ * PD of one board (the station's own or the iron's): the state of its USB-C power source (while a voltage change runs,
+ * that) and the PD revision of the caps with the CC taken and its Type-C current, the contract and the budget under
+ * budget_label (or the request on its way), the source's PDOs packed into rows (those that do not fit three rows are
+ * not shown: the last shown item becomes +N, N the number not shown), the 5 V-only block and the longest service of the
+ * PD interrupt.
  */
-static void draw_pd(void)
+static void draw_pd(const struct pd_status *st, const char *budget_label)
 {
-    struct pd_status st;
     char left[PD_ROW_CHARS + 1], right[24], pdo_row[PD_PDO_ROWS][PD_ROW_CHARS + 1];
     unsigned rows = 0, used = 0, item_at = 0;
     char *end;
 
-    pd_status_get(&st);
     for (unsigned r = 0; r < PD_PDO_ROWS; r++) {
         pdo_row[r][0] = '\0';
     }
     end = right;
     *end = '\0';
-    if (st.rev != 0) {
-        end = put_str(put_uint(put_str(end, "PD"), st.rev), " ");
+    if (st->rev != 0) {
+        end = put_str(put_uint(put_str(end, "PD"), st->rev), " ");
     }
-    if (st.cc != 0) {
-        end = put_str(put_uint(put_str(end, "CC"), st.cc), " ");
-        if (st.bc_lvl != 0) {
-            put_str(end, st.bc_lvl == 1 ? "USB" : st.bc_lvl == 2 ? "1.5A" : "3A");
+    if (st->cc != 0) {
+        end = put_str(put_uint(put_str(end, "CC"), st->cc), " ");
+        if (st->bc_lvl != 0) {
+            put_str(end, st->bc_lvl == 1 ? "USB" : st->bc_lvl == 2 ? "1.5A" : "3A");
         }
     }
-    pd_row(0, st.transition ? "V CHANGE" : pd_state_word[st.state], right);
-    if (st.contract_mv != 0) {
-        end = put_str(put_milli(put_str(put_milli(left, st.contract_mv), "V "), st.contract_ma), "A");
-        if (st.budget_ma != 0) {
-            put_str(put_milli(put_str(end, " dock "), st.budget_ma), "A");
+    pd_row(0, st->transition ? "V CHANGE" : pd_state_word[st->state], right);
+    if (st->contract_mv != 0) {
+        end = put_str(put_milli(put_str(put_milli(left, st->contract_mv), "V "), st->contract_ma), "A");
+        if (st->budget_ma != 0) {
+            put_str(put_milli(put_str(put_str(end, " "), budget_label), st->budget_ma), "A");
         }
-    } else if (st.state == PD_ST_NEGOTIATING && st.req_mv != 0) {
-        put_str(put_milli(put_str(put_milli(put_str(left, "req "), st.req_mv), "V "), st.req_ma), "A");
+    } else if (st->state == PD_ST_NEGOTIATING && st->req_mv != 0) {
+        put_str(put_milli(put_str(put_milli(put_str(left, "req "), st->req_mv), "V "), st->req_ma), "A");
     } else {
         put_str(left, "---");
     }
     pd_row(1, left, "");
-    for (unsigned i = 0; i < st.pdo_count && i < PD_MAX_PDO; i++) {
+    for (unsigned i = 0; i < st->pdo_count && i < PD_MAX_PDO; i++) {
         char pdo[24];
-        unsigned len = (unsigned)(put_pdo(pdo, st.pdo[i]) - pdo);
+        unsigned len = (unsigned)(put_pdo(pdo, st->pdo[i]) - pdo);
 
         if (used != 0 && used + 1u + len > PD_ROW_CHARS) {
             if (++rows == PD_PDO_ROWS) {
-                put_uint(put_str(&pdo_row[PD_PDO_ROWS - 1u][item_at], "+"), st.pdo_count - (i - 1u));
+                put_uint(put_str(&pdo_row[PD_PDO_ROWS - 1u][item_at], "+"), st->pdo_count - (i - 1u));
                 break;
             }
             used = 0;
@@ -500,9 +502,49 @@ static void draw_pd(void)
     for (unsigned r = 0; r < PD_PDO_ROWS; r++) {
         pd_row(2u + r, pdo_row[r], "");
     }
-    end = put_uint(put_str(right, "svc max "), st.longest_us);
+    end = put_uint(put_str(right, "svc max "), st->longest_us);
     put_str(end, "us");
-    pd_row(PD_ROWS - 1u, st.hv_block ? "5V ONLY" : "", right);
+    pd_row(PD_ROWS - 1u, st->hv_block ? "5V ONLY" : "", right);
+}
+
+/* The iron's PD words of the link as a struct pd_status; the snapshot has no 5 V-only block and no voltage change. */
+static void iron_pd_status(struct pd_status *st, const struct station_link *link)
+{
+    const int32_t *w = link->pd;
+
+    st->state = (uint8_t)w[TS1C_PDW_STATE];
+    st->cc = (uint8_t)w[TS1C_PDW_CC];
+    st->bc_lvl = (uint8_t)w[TS1C_PDW_BC_LVL];
+    st->rev = (uint8_t)w[TS1C_PDW_REV];
+    st->pdo_count = (uint8_t)w[TS1C_PDW_PDO_COUNT];
+    st->req_pos = 0;
+    st->hv_block = false;
+    st->transition = false;
+    for (unsigned i = 0; i < PD_MAX_PDO; i++) {
+        st->pdo[i] = (uint32_t)w[TS1C_PDW_PDO + i];
+    }
+    st->req_mv = (uint32_t)w[TS1C_PDW_REQ_MV];
+    st->req_ma = (uint32_t)w[TS1C_PDW_REQ_MA];
+    st->contract_mv = (uint32_t)w[TS1C_PDW_CONTRACT_MV];
+    st->contract_ma = (uint32_t)w[TS1C_PDW_CONTRACT_MA];
+    st->budget_ma = st->contract_mv != 0 ? pd_budget_of(st->contract_ma) : 0;     /* the iron's USB-C input limit */
+    st->longest_us = (uint32_t)w[TS1C_PDW_LONGEST_US];
+}
+
+/* The PD page: the station's view, or the iron's, which without a link says so and with one but no snapshot yet likewise. */
+static void draw_pd_page(const struct station_link *link)
+{
+    struct pd_status st;
+
+    if (!pd_iron) {
+        pd_status_get(&st);
+        draw_pd(&st, "dock ");
+    } else if (!link->linked || !link->pd_valid) {
+        pd_row(0, link->linked ? "NO DATA" : "NO LINK", "");
+    } else {
+        iron_pd_status(&st, link);
+        draw_pd(&st, "in ");
+    }
 }
 
 /*
@@ -518,7 +560,8 @@ static void draw_menu(const struct station_link *link)
     char text[24];
 
     first = first < 0 ? 0 : first;
-    oled_text(small, 0, 4, "SETTINGS", OLED_LEFT, OLED_TOP_CAP);
+    oled_text(small, 0, 4, page && idx == ITEM_PD ? (pd_iron ? "IRON PD" : "STATION PD") : "SETTINGS", OLED_LEFT,
+              OLED_TOP_CAP);
     if (menu_saved) {
         saved_mark(127, 4);
     } else {
@@ -571,7 +614,7 @@ static void draw_menu(const struct station_link *link)
         }
     }
     if (page && idx == ITEM_PD) {
-        draw_pd();
+        draw_pd_page(link);
     } else if (page) {
         draw_versions(link);
     }
@@ -671,6 +714,9 @@ static void menu_encoder_step(int dir, uint32_t now)
         set->nopd_heat = dir > 0;
         iron = false;
         break;
+    case ITEM_PD:
+        pd_iron = dir > 0;                          /* + the iron's PD, - the station's; nothing to save */
+        return;
     default:
         return;
     }
@@ -739,6 +785,7 @@ static void key_pressed(unsigned key, uint32_t now)
             menu_edit = false;
         } else if (key == KEY_A) {
             menu_edit = true;
+            pd_iron = false;                        /* the PD page opens on the station's view */
         } else {
             menu_item = ITEM_HOME;
         }

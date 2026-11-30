@@ -19,6 +19,13 @@ struct station_link {
     uint32_t seq;
     /* The telemetry words of the last reading, enum ts1c_tel in ironos.h; meaningful while linked. */
     int32_t tel[TS1C_TEL_COUNT];
+    /*
+     * The iron's USB PD snapshot (characteristic 9eae1103, enum ts1c_pdw in ironos.h): pd_valid is true once one has
+     * been read in this link (false from the disconnect), pd[] holds the words of the last one. The telemetry's seq
+     * does not count it; it is read about once a second.
+     */
+    bool pd_valid;
+    int32_t pd[TS1C_PDW_COUNT];
     /* A SetTemperature write is queued or on its way, or the telemetry read after it has not come yet: tel[] does not show it. */
     bool write_busy;
     /* The value of the last ble_station_set_temperature(); meaningful while write_busy. */

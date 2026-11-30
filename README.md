@@ -104,7 +104,8 @@ dashed, the power below.
 
 The menu: four rows with their values, a scroll bar, `N/11` in the band; the item being edited has its value between
 ◂ ▸. The PD page shows the PD state, the CC line and its Type-C current, the contract and the dock's budget, the
-source's PDOs and the longest service of the PD interrupt.
+source's PDOs and the longest service of the PD interrupt; turning the encoder switches it between the station's USB-C
+and the iron's.
 
 <img src="docs/screens/menu_list.png" width="256">
 

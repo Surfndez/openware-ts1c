@@ -268,10 +268,10 @@ static bool pd_waiting(const struct pd_status *pd)
     return pd->state == PD_ST_WAIT_CAPS || pd->state == PD_ST_NEGOTIATING;
 }
 
-/* The USB-C input current limit: the PD contract's current less 200 mA (pd.h), without a contract what BC_LVL says. */
+/* The USB-C input current limit (pd_usb_limit_ma(): the PD contract's current less 200 mA, without one by BC_LVL). */
 static uint32_t usb_limit_ma(const struct sense *s, const struct pd_status *pd)
 {
-    return pd->contract_ma != 0 ? pd->budget_ma : ts1c_source_ma(s->bc_lvl);
+    return pd_usb_limit_ma(pd->contract_ma, s->bc_lvl);
 }
 
 /* The station's word makes the dock an HV one (9 or 12 V) with a budget, and the contacts agree with it. */

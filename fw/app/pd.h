@@ -15,6 +15,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "ironos.h"
 #include "pd_msg.h"
 
 /*
@@ -34,6 +35,28 @@ void pd_start(void);
  * PD is in Ready.
  */
 void pd_poll(void);
+
+/*
+ * Left of the contract's current for the budget: on the station its own current and the margin below the 3 A limit of
+ * PWM9 (the dock's budget), on the iron the margin below the contract in its USB-C input limit. The station applies the
+ * same rule to the iron's contract (home_station.c).
+ */
+#define PD_BUDGET_RESERVE_MA    200u
+
+/* The budget of a contract of ma: its current less PD_BUDGET_RESERVE_MA, 0 if it is not above that. */
+static inline uint32_t pd_budget_of(uint32_t ma)
+{
+    return ma > PD_BUDGET_RESERVE_MA ? ma - PD_BUDGET_RESERVE_MA : 0u;
+}
+
+/*
+ * The iron's USB-C input current limit (charge.c), which the station's screens show as what its USB-C can give: with a
+ * PD contract (contract_ma not 0) its budget, without one what BC_LVL says (ts1c_source_ma()).
+ */
+static inline uint32_t pd_usb_limit_ma(uint32_t contract_ma, unsigned bc_lvl)
+{
+    return contract_ma != 0 ? pd_budget_of(contract_ma) : ts1c_source_ma(bc_lvl);
+}
 
 /* The contract: its voltage and current, 0 while there is none or it is not known. */
 uint32_t pd_contract_mv(void);
