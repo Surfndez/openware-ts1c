@@ -15,7 +15,7 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0              # the version comes from git describe: all history and tags
 
@@ -26,7 +26,7 @@ jobs:
 
       - name: Cache the WCH SDK
         id: sdk-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: CH579EVT.ZIP
           key: wch-sdk-${{ env.WCH_SDK_SHA256 }}
@@ -48,7 +48,7 @@ jobs:
       - name: Build both boards
         run: make dist
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: dist
           path: dist/
@@ -60,9 +60,9 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: dist
           path: dist
