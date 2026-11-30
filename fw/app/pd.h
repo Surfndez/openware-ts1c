@@ -123,7 +123,7 @@ bool pd_source_power_hv(void);
 void pd_hv_hold(bool on);
 
 /*
- * From the main loop, when USB-C VBUS reads below 3.5 V: the source is gone. The CC search starts again, the caps, the
+ * From the main loop, when USB-C VBUS reads below 3.5 V in two readings in a row (100 ms apart): the source is gone. The CC search starts again, the caps, the
  * contract and the latch of two failed transitions are forgotten (BC_LVL reads 0 at once), no Hard Reset is sent.
  */
 void pd_vbus_lost(void);

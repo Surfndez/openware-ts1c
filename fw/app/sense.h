@@ -24,7 +24,7 @@ struct sense {
     int32_t  sc_vbat_mv;
     int32_t  sc_ibus_ma;
     int32_t  sc_ibat_ma;
-    uint8_t  bc_lvl;                /* BC_LVL of the CC line taken by pd.c (pd_status_get()), as of the last step; 0 without a source */
+    uint8_t  bc_lvl;                /* BC_LVL of the CC line taken by pd.c (pd_status_get()), as of the last tick; 0 without a source */
 };
 
 #if defined(BOARD_IRON)
@@ -36,15 +36,16 @@ struct sense {
 void sense_init(void);
 
 /*
- * Call on every tick of the main loop with the tick count (0.1 s): one measurement step per tick,
- * each source once a second, and the log line once a minute.
+ * Call on every tick of the main loop with the tick count (0.1 s): USB-C VBUS, the dock contacts and BC_LVL every tick,
+ * the SC8815 every second tick, the cold junction, thermocouple, supercapacitor NTC and chip temperature once a second
+ * (tick % 10 == 1), and the log line once a minute.
  */
 void sense_tick(uint32_t ticks);
 
 const struct sense *sense_values(void);
 
 /*
- * The SC8815 ADC block read now, converted with the RATIO last read by the once-a-second step:
+ * The SC8815 ADC block read now, converted with the RATIO last read by the SC8815 step (every 200 ms):
  * out[] = VBUS mV, VBAT mV, IBUS mA, IBAT mA. False if it does not answer. The values above are left alone.
  */
 bool sense_sc_sample(int32_t out[4]);
@@ -65,7 +66,7 @@ int32_t sense_tip_dc(int32_t uv);
 void sense_tip_zero(int32_t dc);
 
 /*
- * heat.c takes over the tip values while it heats: the once-a-second step no longer reads PA15 (it would land
+ * heat.c takes over the tip values while it heats: the once-a-second ADC step no longer reads PA15 (it would land
  * inside a heater pulse) and the tip values are those of the last uv set here, until sense_tip_release(); the
  * sense: line then shows 0 for the gain and raw code of PA15.
  */

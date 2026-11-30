@@ -232,11 +232,11 @@ PineSAM and PineTool clients use, so that a phone can stand in for the station l
   `dock-in` or `dock-auto` (the real one); the dock power, the word sent to the iron and the heat-on at a lift follow it.
 - `make log` and `make log BOARD=iron` show both ends: `ble: found ...`, `ble: DeviceID ...`,
   `ble: BulkData ...`, `ble: telemetry ...` on the station, `ble: advertising as ...`, `ble: connected to ...` on the iron.
-- The iron measures without heating (`fw/app/sense.c`, software I2C in `fw/app/i2c.c`), each
-  source once a second: the CH579 ADC (USB-C input on PA5, dock on PA12, cold-junction NTC PA4,
-  thermocouple PA15, supercap NTC PA8, the chip's temperature sensor), the SC8815 ADC (VBUS,
-  VBAT, IBUS, IBAT; the charger is enabled by PB15 = 0 with PSTOP = PB14 held at 1, and only
-  AD_START is written) and the BC_LVL of the CC line the PD sink took (below). The accelerometer on the sensor bus is
+- The iron measures without heating (`fw/app/sense.c`, software I2C in `fw/app/i2c.c`): every 100 ms the USB-C input
+  on PA5, the dock on PA12 and the BC_LVL of the CC line the PD sink took (below); every 200 ms the SC8815 ADC (VBUS,
+  VBAT, IBUS, IBAT; the charger is enabled by PB15 = 0 with PSTOP = PB14 held at 1, and only AD_START is written);
+  once a second the rest of the CH579 ADC (cold-junction NTC PA4, thermocouple PA15, supercap NTC PA8, the chip's
+  temperature sensor). The charge decides on every 100 ms tick. The accelerometer on the sensor bus is
   not polled: none answers on the bench iron. A `sense:` log line once a minute
   carries every value with its raw reading; it replaces `alive` on the iron. The measurements never
   drive the heater, PWM or dock pins (PA3, PB1, PA6, PB0, PA2, PB8).
@@ -245,9 +245,9 @@ PineSAM and PineTool clients use, so that a phone can stand in for the station l
   station's TMR3, the iron's TMR2). The station asks for the highest fixed PDO up to 12 V with 3 A or more, else for 5 V,
   and powers the dock with it; the iron asks by power (the fixed PDO up to 12 V with the most V x min(I, 3 A), above
   5 V only from 1.2 A), but for 5 V only while its node, which follows USB-C, may reach where 9-12 V must not go: the
-  dock switch may conduct (a charge from the dock, and 1 s after the switch is let go: the station's contacts), or the
+  dock switch may conduct (a charge from the dock, and 300 ms after the switch is let go: the station's contacts), or the
   reverse mode runs or its 12 V has not come down (the source); it searches for the CC for as long
-  as there is no source, and starts over when USB-C VBUS reads below 3.5 V or, without PD, the taken CC's BC_LVL reads 0. Neither sends Hard Reset. `PDTEST=1` builds the variant
+  as there is no source, and starts over when USB-C VBUS reads below 3.5 V twice in a row or, without PD, the taken CC's BC_LVL reads 0. Neither sends Hard Reset. `PDTEST=1` builds the variant
   whose wanted voltage changes every 5 s: on the station the rule's and 5 V, on the iron 9, 12 and 5 V with no charge at all
   while a source is on USB-C (neither PB4 nor the dock switch).
 - The iron charges the supercap from the USB-C input (`fw/app/charge.c`): with PSTOP = 1 it writes
@@ -260,7 +260,8 @@ PineSAM and PineTool clients use, so that a phone can stand in for the station l
   and PSTOP = 0. It stops (PSTOP = 1, then PB4 = 0) when the source goes, its BC_LVL or its PD contract changes
   (started again with the new limit), the supercap NTC passes 50 °C (again below 40 °C) or reads
   0 °C (open: no charge), or the SC8815 stops answering. USB-C comes before the dock: the dock (contacts at 4 V or
-  more) is the input only while USB-C has no source on CC; then the charge runs from it at IBUS_LIM 1 A with PB4 = 0,
+  more, and the station's dock word, while valid, not saying out of the dock: on that word a dock charge stops at
+  once) is the input only while USB-C has no source on CC; then the charge runs from it at IBUS_LIM 1 A with PB4 = 0,
   through the dock switch, which needs both pins: TMR3 on PA2 at 500 Hz, 1 %, and PB8 pulled low for 10 ms while that
   runs (PB8 is a latch that holds the switch off while high; on the bench the PWM alone left it off). Otherwise the
   switch is off, TMR3 cleared and PB8 an output at 1 as the stock holds it out of the dock: through an open switch
@@ -284,7 +285,7 @@ PineSAM and PineTool clients use, so that a phone can stand in for the station l
   least 10.8 V right before it, drives the heater once for 100 ms: TMR0 on PA3 at 100 kHz, 50 %, as the
   stock; `heat: pulse ...` logs the tip and the SC8815 before it, the SC8815 during it (min/avg/max)
   and the tip 50 ms and 0.1-1.0 s after it; the main loop waits ~150 ms for it. `reg TEMP` runs the
-  reverse mode as `otg` and, a second after it starts, holds the tip at TEMP °C (at most 400, the
+  reverse mode as `otg` and, 200 ms after it starts (a reading of the SC8815 in it), holds the tip at TEMP °C (at most 400, the
   stock's ceiling) with the controller (tuned
   on the bench, docs/iron.md 4.8): a pulse of 0-200 ms on PA3 as in `pulse`, ended by
   the TMR1 interrupt, then the tip measured 45 ms after it; no pulse while the tip
@@ -305,14 +306,14 @@ PineSAM and PineTool clients use, so that a phone can stand in for the station l
   the iron out of the dock clears the rest, and so does an input that cannot start, does not come within 5 s or goes
   off (a source on CC or the dock, the supercap NTC in range, not hot or failed). "Docked" is the station's word over Bluetooth
   while the link lasts, else the contacts at 4 V or more; the station pausing the dock power (2.5 s after docking, 2 s
-  after an over-current) does not change the word, so the iron stays docked through it. A switch takes 1-2 s with
+  after an over-current) does not change the word, so the iron stays docked through it. A switch to the supercap takes about 0.5 s with
   no pulse (one running when the switch to the supercap begins is cut); if the charge has not started 5 s after the reverse mode stopped, it goes back to the
   supercap, and if the reverse mode has no reading 5 s after it was asked for, `reg` stops. The
   supercap and node stops apply on the supercap only, the no-rise one also on the wire (below), where a full pulse
   counts in the 2 s at its share of the supercap's power, k x (V / 12 V)^2. In the dock there is no reverse mode (`charge.c` holds
   the ban: a request for it waits while the iron is docked, the contacts read 4 V or more, the charge runs from the dock,
-  and for 1 s after the dock switch was let go, and a running reverse mode is stopped when the first two become true):
-  `reg` starts on the input that charges (USB-C or the dock) a second after it is asked for, and goes there at
+  and for 300 ms after the dock switch was let go, and a running reverse mode is stopped when the first two become true):
+  `reg` starts on the input that charges (USB-C or the dock) 300 ms after it is asked for, and goes there at
   once from the supercap (`why dock present`), holding at most 150 °C; on the bench it held 148.8-150.3 °C from the
   dock (before the dock word). A new TEMP changes in place there; the input going
   off, or the dock coming back while switching to the supercap, takes it back to the input; it stops

@@ -6,8 +6,9 @@
  * 5 V source: the input current limit is the PD contract's current less 200 mA (pd.c), without a contract what the
  * source advertises on CC (BC_LVL 1, 2, 3 -> 2, 1.5, 3 A); when that changes the charge stops and starts again with the
  * new limit, and while the PD sink waits for the source's caps or negotiates the USB-C charge does not start. When USB-C
- * VBUS reads below 3.5 V the sink's search for the CC starts over (pd_vbus_lost()). USB-C comes before the
- * dock: the dock (its contacts at 4 V or more) is the input only while USB-C has no source, through its switch (TMR3
+ * VBUS reads below 3.5 V in two readings in a row the sink's search for the CC starts over (pd_vbus_lost()). USB-C comes before the
+ * dock: the dock (its contacts at 4 V or more, and the station's dock word, while valid, not saying out) is the input only
+ * while USB-C has no source, through its switch (TMR3
  * PWM on PA2, PB8 pulled low) with PB4 off, at 1 A; otherwise the dock switch stays off (PB8 an output at 1), and the
  * contacts read the station's own voltage. When a source appears on USB-C or goes the charge moves to the other
  * input in the same tick. An "HV dock with a budget" (charge_dock_hv(): the station's dock word says 7 V or more with a
@@ -16,10 +17,10 @@
  * within the budget less HEATER_K_MIN_PERMILLE of the heater's current. Charging writes
  * CTRL0 0x14, without EN_OTG; the converter runs the other way (EN_OTG, 12 V out of VBUS) only when heat.c asks for it with
  * charge_otg(), out of the dock (charge_docked() false and the contacts below 4 V; a running reverse mode is stopped when
- * either becomes true), with the input switch PB4 and the dock switch off, and not within 1 s after the dock
+ * either becomes true), with the input switch PB4 and the dock switch off, and not within 300 ms after the dock
  * switch was let go. While the input runs the heater node is the input itself
  * (~4.4-4.9 V), which heat.c's reg mode uses to hold a low setpoint (charge_input_on()); the two directions exclude
- * each other and a change takes 1-2 s. Under a PD contract above 5 V there is no reverse mode (charge_otg() waits), and
+ * each other and a change waits for the dock switch to let go (300 ms) and for a reading taken in reverse mode (heat.c, 200 ms). Under a PD contract above 5 V there is no reverse mode (charge_otg() waits), and
  * while the dock switch may conduct, the reverse mode runs or its 12 V has not come down, PD is held at 5 V
  * (pd_hv_hold()), and
  * a charge from USB-C at 9 V or more with a limit of 1 A or more (charge_usb_hv()) lets heat.c heat from the node, with
@@ -46,15 +47,16 @@
 void charge_init(void);
 
 /*
- * Call on every main loop tick after sense_tick(): once a second, after that second's measurements,
- * start, keep or stop the charge, move VINREG after VBAT, and log every change of state.
+ * Call on every main loop tick after sense_tick(): on every tick, after that tick's measurements, start or stop the charge
+ * or move it to the other input, and log every change of state; once a second (tick % 10 == 6) keep the running charge up:
+ * STATUS and the end of charge, VINREG after VBAT, the dock's IBUS_LIM.
  */
 void charge_tick(uint32_t ticks);
 
 /*
  * Reverse mode (heat.c): true asks for the SC8815 as a 12 V source on VBUS with PB4 = 0 and the dock switch off, taken
  * up on the next charge_tick() with the iron not docked (charge_docked() false and the contacts below 4 V) and the PD
- * contract at most PD_SAFE_MV (a running reverse mode is stopped in the tick any of them turns false), no charge running from the dock and 1 s gone since the dock
+ * contract at most PD_SAFE_MV (a running reverse mode is stopped in the tick any of them turns false), no charge running from the dock and 300 ms gone since the dock
  * switch was let go (until then the request waits); false stops the converter
  * (PSTOP = 1) at once if it runs in that mode, or drops a request still waiting, and
  * charging starts again by itself once the node is down below 5 V, unless it was hot or fail before
@@ -73,7 +75,7 @@ bool charge_otg_active(void);
 bool charge_input_on(void);
 
 /*
- * True if the input would start once the reverse mode stops (or now, out of it): the dock present or a source on CC,
+ * True if the input would start once the reverse mode stops (or now, out of it): the dock able to charge (its contacts powered, the station's word not saying out) or a source on CC,
  * the supercapacitor NTC above 0 and at or below 50 deg C, the state not fail and not hot (or hot but the NTC already
  * below 40 deg C). heat.c checks it before it leaves the reverse mode for the input node.
  */
@@ -81,9 +83,9 @@ bool charge_input_can_start(void);
 
 /*
  * The one answer to "is the iron in the dock": the station's word (charge_dock_word_set()) while one has arrived during
- * the current Bluetooth link, else the last reading of the dock contacts (sense.c, once a second), 4 V or more. The word
+ * the current Bluetooth link, else the last reading of the dock contacts (sense.c, every 100 ms), 4 V or more. The word
  * does not drop when the station pauses the dock power; the contacts do. Every decision of heat.c rests on this; the
- * contacts' voltage alone stays in charge.c for "the dock can charge" and as the second ban on the reverse mode.
+ * contacts' voltage alone stays in charge.c for "the dock can charge" (with the word) and as the second ban on the reverse mode.
  */
 bool charge_docked(void);
 

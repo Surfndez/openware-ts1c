@@ -5,8 +5,9 @@
  * constants are the stock firmware's (docs/iron.md 4.2, 1.2, 4.5; addresses there). The sensor bus (PB9, PA7) is the PD
  * interrupt's alone (pd.c); the accelerometer on it does not answer on this iron (docs/iron.md 4.5) and is not polled.
  *
- * Every source is read once a second, one per main loop tick, so no step blocks the loop for more
- * than a few milliseconds. The log line once a minute carries every value with its raw reading:
+ * Measured on every main loop tick (100 ms): USB-C VBUS, the dock contacts and the BC_LVL of the CC the PD sink took; on
+ * the odd ticks the SC8815's ADC (200 ms); once a second (tick % 10 == 1) the cold junction, the thermocouple, the
+ * supercapacitor NTC and the chip's temperature. The log line once a minute carries every value with its raw reading:
  *   vin 4255mV(2:708)    converted value, then (PGA gain code 0..2 : averaged ADC count before calibration)
  *   sc ok vbus ... raw a b c d   the four 10-bit SC8815 ADC codes (VBUS, VBAT, IBUS, IBAT) of the formulas
  *   chg on               the charge state of charge.c
@@ -161,10 +162,18 @@ int32_t sense_tip_dc(int32_t uv)
     return values.handle_dc + (1209 * e - 3 * e * e / 100 - 95008) / 1000 + tip_zero_dc;
 }
 
-static void adc_step(void)
+/* On every tick: the two inputs charge.c decides on. */
+static void input_step(void)
 {
     adc_measure(AIN_VIN, &vin);
     adc_measure(AIN_DOCK, &dock);
+    values.vin_mv = vin.uv * DIVIDER / 1000;
+    values.dock_mv = dock.uv * DIVIDER / 1000;
+}
+
+/* Once a second: the rest of the CH579 ADC. PA15 is read only here, so heat.c's rtip (PB0 on in ticks 7-9) never sees it. */
+static void adc_step(void)
+{
     adc_measure(AIN_CJ, &cj);
     if (!tip_held) {
         adc_measure(AIN_TC, &tc);
@@ -173,8 +182,6 @@ static void adc_step(void)
     chip_temp_measure();
     pb0_high = (R32_PB_PIN & PIN_ISRC) != 0;
 
-    values.vin_mv = vin.uv * DIVIDER / 1000;
-    values.dock_mv = dock.uv * DIVIDER / 1000;
     values.handle_dc = table_pos(cj_table, 163, count_3v3(cj.uv)) / 20 - 10;    /* 0.5 * i - 1 */
     if (!tip_held) {
         values.tip_dc = sense_tip_dc(tc.uv);
@@ -201,7 +208,7 @@ static void sc_convert(const uint8_t adc[8], uint8_t ratio, uint16_t code[4], in
 /*
  * The SC8815's ADC, the converter stopped or charging: AD_START is set again whenever CTRL3 reads it
  * clear; then the codes as sc_ReadADC 0xEDC0 reads and converts them, with RATIO as it reads on every
- * step: the reset value 0x38 (VBAT_MON 12.5x, IBAT 12x) until charge.c writes 0x2A (5x, 6x).
+ * step (every 200 ms): the reset value 0x38 (VBAT_MON 12.5x, IBAT 12x) until charge.c writes 0x2A (5x, 6x).
  */
 static void sc8815_step(void)
 {
@@ -250,7 +257,7 @@ bool sense_sc_sample(int32_t out[4])
     return true;
 }
 
-/* The BC_LVL of the CC the PD sink (pd.c) took, 0 until it takes one; the rest of the code reads it from here. */
+/* The BC_LVL of the CC the PD sink (pd.c) took, 0 until it takes one; the rest of the code reads it from here, as of this tick. */
 static void bc_step(void)
 {
     struct pd_status pd;
@@ -323,24 +330,17 @@ void sense_init(void)
 
 void sense_tick(uint32_t ticks)
 {
-    switch (ticks % 10u) {
-    case 1:
+    input_step();
+    bc_step();
+    if (ticks % 10u == 1u) {
         adc_step();
-        break;
-    case 2:
+    }
+    if (ticks % 2u == 1u) {
         sc8815_step();
-        break;
-    case 3:
-        bc_step();
-        break;
-    case 5:
-        /* Once a minute: a line is ~280 bytes, so the 1 KB log keeps ~3 minutes of other events too. */
-        if (ticks % 600u == 5u) {
-            log_line();
-        }
-        break;
-    default:
-        break;
+    }
+    /* Once a minute: a line is ~280 bytes, so the 1 KB log keeps ~3 minutes of other events too. */
+    if (ticks % 600u == 5u) {
+        log_line();
     }
 }
 

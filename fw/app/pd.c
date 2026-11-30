@@ -43,7 +43,7 @@
  * HV_OFF_NODE): the node follows USB-C, and while the dock switch may conduct it would reach the station's contacts,
  * while the reverse mode runs or its 12 V has not come down it would meet the source. So a source plugged in then is
  * taken at 5 V, and at its own voltage once the hold ends (ready_check()). Its source can go and come back with no
- * word to the chip: charge.c calls pd_vbus_lost() when USB-C VBUS reads below 3.5 V, and the search for the CC starts
+ * word to the chip: charge.c calls pd_vbus_lost() when USB-C VBUS reads below 3.5 V twice in a row, and the search for the CC starts
  * again with every cap and the contract forgotten; so it does when, without PD, the taken CC's BC_LVL reads 0 (the
  * plug turned over between two VBUS readings). The search itself never gives up.
  */

@@ -6,10 +6,10 @@
  *     written by the USB handler or the Bluetooth callback itself; charging goes on as usual.
  *   - rtip: once a second the current source PB0 is switched on (tick 7), PA15 measured with it on
  *     (tick 8), PB0 off and PA15 measured again (tick 9); the tip resistance is the difference, as the
- *     stock's tip_MeasureStep 0x9774 computes it: R = dV x 1000 / 91 / 0.45 x 0.818 Ohm. sense.c's own
- *     ADC step is tick 1, so it never sees PB0 high.
- *   - otg: the SC8815 as a 12 V source (charge.c), its values logged once a second from the first full
- *     second after it started, so that the first line already holds a reading taken in reverse mode.
+ *     stock's tip_MeasureStep 0x9774 computes it: R = dV x 1000 / 91 / 0.45 x 0.818 Ohm. sense.c reads PA15
+ *     on tick 1 only, so it never sees PB0 high.
+ *   - otg: the SC8815 as a 12 V source (charge.c), its values logged once a second from the first tick
+ *     with a reading taken in it (2 ticks after it started), so that the first line already holds a reading taken in reverse mode.
  *   - pulse (a request in otg, not a mode): one 100 ms heater pulse out of the 12 V node, PA3 driven by TMR0 at
  *     100 kHz, 50 %, as the stock's heat_TMR0_On50 0x585C (timers_Init 0xFDC0, TMR0_PWMInit 0xFD08); PB1
  *     and PA6 stay 0. The node must read at least OTG_VBUS_MIN_MV right before it. The tip, the SC8815
@@ -58,7 +58,7 @@
  *     harmless when the converter is not in reverse mode.
  *   - reg in the dock or at a source above 5 V: no reverse mode there (charge.c stops it and holds a request for it until
  *     the iron is out). There, and in the rest with a charge running or able to start, reg asks for no reverse mode at its start (only
- *     a first cycle on cap does, reg_otg_asked): the first cycle comes a second after the mode was applied and goes to usb
+ *     a first cycle on cap does, reg_otg_asked): the first cycle comes 300 ms after the mode was applied and goes to usb
  *     at once, and so does cap in the dock; usb is whichever input charges, USB-C or the dock. The input going
  *     off on usb (a running pulse cut) and the dock coming back while switching to cap lead to the switch to usb. The
  *     station pauses the dock power now and then (2.5 s after docking, 2 s after an over-current): the word does not follow
@@ -662,7 +662,7 @@ static void pulse(uint32_t s_now)
     for (unsigned i = 0; i < 4; i++) {
         before[i] = lo[i] = hi[i] = sum[i] = 0;
     }
-    /* The node checked on a reading taken now, not on the last 1 Hz one. */
+    /* The node checked on a reading taken now, not on the last one of sense.c (every 200 ms). */
     if (!sense_sc_sample(before) || before[0] < OTG_VBUS_MIN_MV) {
         log_printf("heat: pulse refused at %lus: vbus %ldmV right before it, needs %dmV (0: SC8815 NACK)\n",
                    s_now, before[0], OTG_VBUS_MIN_MV);
@@ -860,7 +860,7 @@ static uint32_t pb1_data(uint32_t h_ma, uint32_t heater_ma, uint32_t *k, uint32_
  * k x V / R within H (k_max = H / (V / R): 1 or more PB1 stays 0, below HEATER_K_MIN_PERMILLE no pulse), the check is
  * k x V / R + IBUS_LIM within the budget and the node at most 10 % above the word's voltage. From such a dock without the
  * word never, nor, outside an HV USB-C charge, while the node itself reads TS1C_DOCK_HV_MV or more without the
- * word (the contacts are read once a second: the dock may have gone up since). Else *pb1 0 and true. Refused: logged
+ * word (the contacts are read every 100 ms: the dock may have gone up since). Else *pb1 0 and true. Refused: logged
  * once a reg run, not while only the heater's share is still being set; the data taken: logged when it changes.
  */
 static bool node_pulse_ok(uint32_t *pb1)
@@ -1152,8 +1152,9 @@ static void zero_take(const char *at, uint32_t s_now, int32_t uv)
     }
 }
 
-/* The first cycle, at least a second after the mode was applied: PB0 off since then and no pulse yet. Starts on the
- * supercapacitor; the tip read here is the first measurement. */
+/* The first cycle: on the supercapacitor once the reverse mode holds a reading taken in it (reg_tick(): 2 ticks after
+ * the mode started), going to usb 300 ms after the mode was applied; PB0 off since the mode was applied and no pulse
+ * yet. Starts on the supercapacitor; the tip read here is the first measurement. */
 static void reg_begin(uint32_t s_now)
 {
     int32_t uv = sense_tc_uv();
@@ -1193,7 +1194,7 @@ static void reg_log(uint32_t s_now)
  * decided by the charge state, then the 1 Hz line. reading: the reverse mode holds a reading taken in it. Docked, or
  * with a USB-C source that can give 9-12 V by the rule by power (pd_source_power_hv(): pd.c holds its contract at 5 V
  * until the reverse mode has stopped and the node come down, and charge.c bars the reverse mode above 5 V), usb is the
- * only source: the first cycle, a second after the mode was applied, goes to usb at once, so do cap and to-cap, an input
+ * only source: the first cycle, 300 ms after the mode was applied, goes to usb at once, so do cap and to-cap, an input
  * that goes off on usb is waited for there, and one that does not start stops reg; lifting clears the rest, so out of the
  * dock without such a source usb goes to cap. In the rest, out of the dock, usb is wanted too, but its input may fail:
  * then the rest is cleared and cap is the source.
@@ -1215,7 +1216,7 @@ static void reg_tick(uint32_t ticks, bool reading)
             charge_otg(true);
             reg_otg_asked = true;
         }
-        if (usb_first ? ticks - applied >= 10u : reading) {
+        if (usb_first ? ticks - applied >= 3u : reading) {
             reg_begin(tick_s);
             if (usb_first) {
                 reg_to_usb(no_rev ? why : "rest");
@@ -1307,7 +1308,7 @@ void heat_tick(uint32_t ticks)
         low_charge = false;
         log_printf("heat: charge on, boost again\n");
     }
-    /* the zero at the start: the second measurement of sense.c (tick 11, the first at tick 1), nothing on yet */
+    /* the zero at the start: the cold junction's second measurement (sense.c, tick 11, the first at tick 1), nothing on yet */
     if (ticks == 11u && !heated && mode == MODE_OFF && !pending) {
         zero_take("start", ticks / 10u, sense_tc_uv());
     }
@@ -1333,8 +1334,9 @@ void heat_tick(uint32_t ticks)
     } else {
         otg_seen = false;
     }
-    /* 10 ticks after the start hold an SC8815 reading (tick 2) taken in reverse mode, the node already at 12 V */
-    reading = otg_seen && ticks - otg_since >= 10u;
+    /* 2 ticks after the start hold an SC8815 reading (the odd ticks) taken in reverse mode: the start is in charge_tick()
+     * before this one, so a step lies in the next two ticks, and it ran before this tick's heat_tick() */
+    reading = otg_seen && ticks - otg_since >= 2u;
     if (mode == MODE_REG) {
         reg_tick(ticks, reading);
         return;

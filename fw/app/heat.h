@@ -66,7 +66,8 @@ void heat_setting_set(enum ts1c_set which, uint16_t value);
 uint16_t heat_setpoint_c(void);
 
 /*
- * Where the reg mode's pulses come from; the TO_ states are the 1-2 s of switching, with no measurement and no pulse
+ * Where the reg mode's pulses come from; the TO_ states are the few hundred ms of switching (to cap 300 ms, 500 ms out
+ * of the dock; to usb until the node is down), with no measurement and no pulse
  * (a pulse running when the switch to cap begins is cut).
  */
 enum heat_src { HEAT_SRC_CAP, HEAT_SRC_TO_USB, HEAT_SRC_USB, HEAT_SRC_TO_CAP };
