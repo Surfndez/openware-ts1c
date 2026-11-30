@@ -66,7 +66,8 @@
  *     timeout): the word is forgotten, the contacts decide, and its ~4 s power pause is a lift.
  *   - the off timer: TS1C_SET_OFF_S (not 0) seconds after the start of reg or the last press of the handle's button,
  *     whichever is later, the heat is turned off (on_ticks, 100 ms ticks); a press with no station linked starts reg again.
- *   - the button (PA0, button_poll()): held out of the dock past BUTTON_TAP_TICKS, the setpoint is TS1C_SET_BOOST_C (a tap
+ *   - the button (PA0, or held down over USB: REQ_INPUT INPUT_BUTTON, button.forced; button_poll()): held out of the dock
+ *     past BUTTON_TAP_TICKS, the setpoint is TS1C_SET_BOOST_C (a tap
  *     gives no boost pulse; nor does a hold while the charge is low); out of the dock three
  *     short presses in a row turn the heat off. With the station linked (charge_dock_word_valid()) a single press and
  *     the three do nothing: the station controls the heat; the hold and the off timer's restart stay. A single tap (shorter than BUTTON_TAP_TICKS; with the heat off any short press), acted on once
@@ -263,6 +264,7 @@ static uint16_t setting[TS1C_SET_COUNT] = {
 
 /* The handle button, sampled by button_poll(). */
 static struct {
+    bool forced;                    /* REQ_INPUT INPUT_BUTTON_DOWN: pressed whatever PA0 reads, until _REAL or a reset */
     bool raw;                       /* the last sample, true = pressed */
     bool held;                      /* the debounced state: two equal samples in a row */
     bool boosting;                  /* held with reg running out of the dock at the last sample: the boost is on */
@@ -476,6 +478,15 @@ static void reg_setpoint(uint16_t c)
 bool heat_usb_out(const struct usb_setup *req, const uint8_t *data, uint16_t len)
 {
     (void)data;
+    /* the handle's button held down over USB, or back to the pin: button_poll() takes it as a finger on it */
+    if (req->bRequest == REQ_INPUT) {
+        if (len != 0 || req->wValue != INPUT_BUTTON || req->wIndex > INPUT_BUTTON_DOWN) {
+            return false;
+        }
+        button.forced = req->wIndex == INPUT_BUTTON_DOWN;
+        log_printf(button.forced ? "heat: button forced down\n" : "heat: button real\n");
+        return true;
+    }
     if (req->bRequest != REQ_HEAT || len != 0 || req->wValue > HEAT_REG
         || (req->wValue == HEAT_REG && (req->wIndex < 1u || req->wIndex > HEAT_REG_MAX_C))) {
         return false;
@@ -1027,7 +1038,7 @@ static void button_poll(void)
         return;
     }
     button.next = now + BUTTON_SAMPLE_TICKS;
-    pressed = (R32_PA_PIN & PIN_BUTTON) == 0u;
+    pressed = button.forced || (R32_PA_PIN & PIN_BUTTON) == 0u;
     if (pressed == button.raw && pressed != button.held) {
         button.held = pressed;
         if (pressed) {

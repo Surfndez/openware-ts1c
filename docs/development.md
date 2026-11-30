@@ -109,7 +109,8 @@ release has these images ready in its zips: `STATION1.HEX`/`STATION2.HEX` and `I
 On the host `tools/ts1c.py` also does `read ADDR LEN [-o FILE]`, `reset [--loader]`,
 `screen ADDR OUT.png`, on the station `input enc+N|enc-N|a|b|dock-out|dock-in|dock-auto` (`make input KEY=...`: the encoder's steps or a
 short press of A or B, as if on the board) and, on the iron,
-`heat off|rtip|otg|pulse` and `heat reg TEMP` (heating steps 1 to 3 below).
+`heat off|rtip|otg|pulse`, `heat reg TEMP` (heating steps 1 to 3 below) and `input button-down|button-up|tap|tapN` (the
+handle's button held down, given back to its pin, or one or N short presses).
 
 ### Debugging
 

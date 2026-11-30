@@ -44,7 +44,9 @@
 #include "../common/usb.h"
 
 /* usb_config.extra_out: REQ_HEAT with no data and wValue HEAT_OFF, HEAT_RTIP, HEAT_OTG, HEAT_PULSE or HEAT_REG;
- * HEAT_PULSE is accepted only while the mode is otg, HEAT_REG only with wIndex 1..400 (deg C); anything else STALLs. */
+ * HEAT_PULSE is accepted only while the mode is otg, HEAT_REG only with wIndex 1..400 (deg C); REQ_INPUT with no data,
+ * wValue INPUT_BUTTON and wIndex INPUT_BUTTON_DOWN (the handle's button held, whatever its pin reads) or
+ * INPUT_BUTTON_REAL (the pin again); anything else STALLs. */
 bool heat_usb_out(const struct usb_setup *req, const uint8_t *data, uint16_t len);
 
 /*

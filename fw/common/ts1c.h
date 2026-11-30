@@ -127,7 +127,7 @@ struct info {
 #define REQ_POKE            0x04u   /* OUT 0x40: RAM 0x20000000-0x20007FFF or peripherals 0x40000000-0x4000FFFF except the flash controller */
 #define REQ_RESET           0x06u   /* OUT 0x40, wValue RESET_NORMAL or RESET_LOADER */
 #define REQ_HEAT            0x07u   /* OUT 0x40, no data, iron app only: wValue HEAT_OFF, HEAT_RTIP, HEAT_OTG, HEAT_PULSE or HEAT_REG; wIndex the setpoint for HEAT_REG */
-#define REQ_INPUT           0x08u   /* OUT 0x40, no data, station app only: wValue INPUT_ENC (wIndex the encoder steps as int16, + up), INPUT_A or INPUT_B (a short press and release), INPUT_DOCK (wIndex INPUT_DOCK_OUT, _IN or _AUTO) */
+#define REQ_INPUT           0x08u   /* OUT 0x40, no data: station app wValue INPUT_ENC (wIndex the encoder steps as int16, + up), INPUT_A or INPUT_B (a short press and release), INPUT_DOCK (wIndex INPUT_DOCK_OUT, _IN or _AUTO); iron app wValue INPUT_BUTTON (wIndex INPUT_BUTTON_REAL or _DOWN) */
 
 #define RESET_NORMAL        0       /* the loader starts the application */
 #define RESET_LOADER        1       /* stay in the loader */
@@ -146,5 +146,8 @@ struct info {
 #define INPUT_DOCK_OUT      0       /* wIndex: the iron is out of the dock, whatever the sensor says */
 #define INPUT_DOCK_IN       1       /* wIndex: the iron is in the dock */
 #define INPUT_DOCK_AUTO     2       /* wIndex: the real sensor */
+#define INPUT_BUTTON        4       /* REQ_INPUT, iron: the handle's button, held down or real, until the next request or reset */
+#define INPUT_BUTTON_REAL   0       /* wIndex: the real pin (a forced press is released) */
+#define INPUT_BUTTON_DOWN   1       /* wIndex: pressed, whatever the pin reads */
 
 #endif

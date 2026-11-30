@@ -325,7 +325,10 @@
   старт reg и каждое нажатие кнопки на ручке, ничто другое; по `TS1C_SET_OFF_S` (не 0) — `heat_off()` (`heat: off at ...:
   ... since the start or the button`); включает снова кнопка (без станции на связи), запись SetTemperature или снятие с дока станцией.
   Кнопка на ручке (PA0, нажата = 0, вход с подтяжкой, `heat_init()` при старте; как у стока `button_Sample20ms`: опрос раз в 20 мс
-  по `TMOS_GetSystemClock()`, два равных замера подряд): каждое нажатие обнуляет `on_ticks`; пока держится дольше 0.5 с при работающем reg вне дока и заряд не низкий — уставка форсажа (касание форсажа не даёт) вместо уставки пользователя (строки `heat: button boost` и `heat: button boost off`, когда
+  по `TMOS_GetSystemClock()`, два равных замера подряд; запрос USB `REQ_INPUT INPUT_BUTTON` держит её нажатой поверх вывода,
+  `button.forced`, до `INPUT_BUTTON_REAL` или сброса: `ts1c.py --board iron input button-down|button-up`, `tap` и `tapN` — одно
+  или N коротких нажатий по 100 мс через 100 мс одним запуском, строки `heat: button forced down` и `heat: button real`; с
+  выключенным нагревом и известной уставкой короткое нажатие включает reg, после сброса уставки нет): каждое нажатие обнуляет `on_ticks`; пока держится дольше 0.5 с при работающем reg вне дока и заряд не низкий — уставка форсажа (касание форсажа не даёт) вместо уставки пользователя (строки `heat: button boost` и `heat: button boost off`, когда
   форсаж начинается и кончается: нажатие в доке даёт форсаж после снятия, постановка в док его снимает); пока на связи
   станция (`charge_dock_word_valid()`), одно и три коротких нажатия ничего не делают — нагревом управляет станция (на одно
   нажатие строка `heat: button, the station is linked: nothing`, на три — ничего; удержание и сброс отсчёта автовыключения остаются); вне дока три
@@ -339,7 +342,7 @@
 - `fw/app/led_iron.c` (только паяльник) — светодиод в хвосте PB12 (1 — горит, выход 20 мА, как у стока): период 500 мс
   (`TMOS_GetSystemClock()`), горит долю периода по заряду ионистора по энергии (V²) между 2.6 и 4.1 V — на пустом весь
   период, на полном 25 мс; SC8815 не отвечает — горит постоянно; запись порта B под `irq_save` (порт B пишут прерывания TMR1 и PD)
-- `tools/ts1c.py [--board station|iron]` — `info`, `read`, `reset`, `heat`, `input` (в том числе `dock-out|dock-in|dock-auto`, подмена датчика дока станции), `flash FILE.hex`, `log [-f]`, `fault [--clear]`,
+- `tools/ts1c.py [--board station|iron]` — `info`, `read`, `reset`, `heat`, `input` (в том числе `dock-out|dock-in|dock-auto`, подмена датчика дока станции; у паяльника `button-down|button-up|tap|tapN` — кнопка на ручке), `flash FILE.hex`, `log [-f]`, `fault [--clear]`,
   `screen ADDR OUT.png` (кадр экрана станции в PNG) по USB; `tools/dump.py` — снимает флеш; `tools/mkhex.py` — переписывает hex от objcopy в форму
   родного файла (и склеивает несколько); `tools/mkfont.py`, `tools/mkdial.py`, `tools/mklogo.py` — генераторы `fonts.c`, `dial_ring.h` и `logo.c` (`make fonts`); `tools/screens.py` и
   `tools/screens/harness.c` — экраны станции на компьютере (`make screens`): код отрисовки прошивки (`ui_station.c`,
@@ -369,7 +372,7 @@
 - `Makefile` — плата выбирается `BOARD=station` (по умолчанию) или `BOARD=iron`, выход в `build/<board>/`;
   `make loader` (hex для разовой установки через USB-диск Miniware: `build/<board>/ts1c_install.hex`), `make app`,
   `make flash` (собрать приложение и прошить по USB), `make info`, `make heat MODE=off|rtip|otg|pulse`,
-  `make heat MODE=reg TEMP=...` (только паяльник), `make input KEY=enc+N|enc-N|a|b|dock-out|dock-in|dock-auto` (только станция), `make log` (лог разом),
+  `make heat MODE=reg TEMP=...` (только паяльник), `make input KEY=enc+N|enc-N|a|b|dock-out|dock-in|dock-auto` (станция) и `KEY=button-down|button-up|tap|tapN` (паяльник), `make log` (лог разом),
   `make log-follow` (следить), `make btlog` (следить за логом сборки BTLOG=1 по Bluetooth адаптером хоста с платами, на стенде — донгл ВМ, Ctrl-C),
   `make fault` (запись падения), `make dump` (только станция),
   `make screen` (только станция: кадр экрана в `build/station/screen.png`, на плате должна быть последняя сборка),
