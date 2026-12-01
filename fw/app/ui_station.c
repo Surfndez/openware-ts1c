@@ -17,10 +17,11 @@
  * the target alone; that B's release opens no menu.
  *
  * Button B opens the menu: the stock station's items (docs/station.md 1.7) without Language and the disconnect, with
- * the Boost Temp, Screen, No-PD Heat and PD items added; the navigation is not the stock's. The menu has two modes. In the list the encoder moves the
+ * the Boost Temp, Screen, No-PD Heat, PD and Mobile app items added; the navigation is not the stock's. The menu has two modes. In the list the encoder moves the
  * selection, one item a click, stopping at the first and the last; A starts editing the selected item, B goes home.
  * While editing, the encoder changes the value of the item at once, and A or B go back to the list with the same item
- * selected; Versions and PD have no value, A shows their page instead. 10 s without input go home from either mode. Every change
+ * selected; Versions, PD and Mobile app have no value, A shows their page instead. 10 s without input go home from either mode,
+ * except on the Mobile app page. Every change
  * is saved (settings_station.c); a change of the iron's settings (the temperatures and times) is also sent to the iron
  * 0.5 s after the last one (ble_station_send_settings()). The temperatures are kept in deg C; in deg F the encoder steps
  * a deg F copy of each, so that a step of 1 deg F is not lost in the rounding. The menu is a list of four rows with
@@ -31,6 +32,8 @@
  * linked. The PD page has two views, switched by the encoder while it is open (+ the iron's, - the station's; it opens on
  * the station's), named in the band (STATION PD, IRON PD): the state of the station's USB-C power source
  * (pd_status_get()), or of the iron's (the snapshot of its PD that the link carries); it redraws every 250 ms while open.
+ * The Mobile app page is the whole screen: the QR code of the phone app's address (qr.c) on the left, the title and a hint
+ * on the right; it stays until A or B, so that there is time to aim the phone.
  */
 
 #if defined(BOARD_STATION)
@@ -51,6 +54,7 @@
 #include "oled.h"
 #include "pair_station.h"
 #include "pd.h"
+#include "qr.h"
 #include "settings_station.h"
 #include "ui_station.h"
 #include "version.h"
@@ -63,7 +67,7 @@
 #define DEBOUNCE_TICKS      32u         /* TMOS_GetSystemClock() ticks of 625 us: 20 ms */
 #define LONG_PRESS_TICKS    840u        /* 525 ms: the stock's threshold of a long press */
 #define WRITE_DELAY_TICKS   800u        /* 0.5 s after the last encoder step */
-#define MENU_TIMEOUT_TICKS  16000u      /* 10 s without input in the menu (either mode) go home */
+#define MENU_TIMEOUT_TICKS  16000u      /* 10 s without input in the menu go home, except on the Mobile app page */
 #define ANIM_TICKS          400u        /* 250 ms: the redraw tick of an animated home screen */
 #define SHOW_TICKS          3200u       /* 2 s: with the heat off, the target shows this long after the last step */
 #define LOGO_MS             2000u       /* the start screen shows the logo this long after the main loop starts */
@@ -104,18 +108,18 @@ enum temp { TEMP_WORK, TEMP_PREHEAT, TEMP_BOOST, TEMP_COUNT };
 enum item {
     ITEM_HOME = -1,
     ITEM_WORK, ITEM_BOOST, ITEM_PREHEAT, ITEM_IDLE_TIME, ITEM_UNIT, ITEM_STEP,
-    ITEM_LIGHT, ITEM_SCREEN, ITEM_NOPD, ITEM_PD, ITEM_VERSIONS, ITEM_COUNT
+    ITEM_LIGHT, ITEM_SCREEN, ITEM_NOPD, ITEM_PD, ITEM_VERSIONS, ITEM_APP, ITEM_COUNT
 };
 
 static const char *const item_label[ITEM_COUNT] = {
     [ITEM_WORK] = "Work Temp", [ITEM_BOOST] = "Boost Temp", [ITEM_PREHEAT] = "Preheat Temp",
     [ITEM_IDLE_TIME] = "Idle Time", [ITEM_UNIT] = "Temp Unit",
     [ITEM_STEP] = "Temp Step", [ITEM_LIGHT] = "Back Light", [ITEM_SCREEN] = "Screen",
-    [ITEM_NOPD] = "No-PD Heat", [ITEM_PD] = "PD", [ITEM_VERSIONS] = "Versions",
+    [ITEM_NOPD] = "No-PD Heat", [ITEM_PD] = "PD", [ITEM_VERSIONS] = "Versions", [ITEM_APP] = "Mobile app",
 };
 
 static int menu_item = ITEM_HOME;       /* the selected item, ITEM_HOME outside the menu */
-static bool menu_edit;                  /* the selected item is being edited, on Versions and PD its page shown; never at home */
+static bool menu_edit;                  /* the selected item is being edited, on Versions, PD and Mobile app its page shown; never at home */
 static bool pd_iron;                    /* the PD page shows the iron's PD, not the station's */
 static uint32_t menu_until;             /* home at this time */
 static bool menu_saved;                 /* the last change has been saved, no input since */
@@ -382,6 +386,34 @@ static void draw_versions(const struct station_link *link)
     oled_text(small, 6, MENU_Y + 3 * MENU_ROW_H + 2, text, OLED_LEFT, OLED_TOP_CAP);
 }
 
+#define QR_MODULE_PX        2           /* pixels a side of a QR module, and of the quiet zone around the code */
+#define QR_TEXT_X           66          /* the text right of the code, which with its quiet zone is 62 pixels square */
+
+/*
+ * The Mobile app page, the whole screen: the QR code lit on dark in normal polarity (the light modules and the quiet zone
+ * lit, the dark modules cleared), its title in the yellow band and a hint under it. The modules are on even rows, so the
+ * glass stripe between rows 15 and 16 falls between two module rows.
+ */
+static void draw_app_page(void)
+{
+    const int side = (QR_SIZE + 2) * QR_MODULE_PX;
+
+    oled_rect(0, 0, side - 1, side - 1, OLED_FILL);
+    for (int r = 0; r < QR_SIZE; r++) {
+        for (int c = 0; c < QR_SIZE; c++) {
+            if (qr_rows[r] >> c & 1u) {
+                int x = (c + 1) * QR_MODULE_PX;
+                int y = (r + 1) * QR_MODULE_PX;
+
+                oled_rect(x, y, x + QR_MODULE_PX - 1, y + QR_MODULE_PX - 1, OLED_CLEAR);
+            }
+        }
+    }
+    oled_text(&font_ter12b, QR_TEXT_X, 4, item_label[ITEM_APP], OLED_LEFT, OLED_TOP_CAP);
+    oled_text(&font_x5x7, QR_TEXT_X, 24, "Scan with", OLED_LEFT, OLED_TOP_CAP);
+    oled_text(&font_x5x7, QR_TEXT_X, 34, "the phone", OLED_LEFT, OLED_TOP_CAP);
+}
+
 /* v, in thousandths, with at most two decimals and without trailing zeros: 3000 is "3", 3250 "3.25", 1500 "1.5". */
 static char *put_milli(char *s, uint32_t v)
 {
@@ -551,7 +583,8 @@ static void draw_pd_page(const struct station_link *link)
 
 /*
  * The menu: four rows, a caret on the selected one, a scroll bar. The selected row being edited also has its value
- * between turn marks and a dotted underline; Versions or PD being edited is its page instead of the rows.
+ * between turn marks and a dotted underline; Versions or PD being edited is its page instead of the rows, Mobile app
+ * being edited is its page instead of the whole menu.
  */
 static void draw_menu(const struct station_link *link)
 {
@@ -561,6 +594,10 @@ static void draw_menu(const struct station_link *link)
     bool page = menu_edit && (idx == ITEM_VERSIONS || idx == ITEM_PD);
     char text[24];
 
+    if (menu_edit && idx == ITEM_APP) {
+        draw_app_page();
+        return;
+    }
     first = first < 0 ? 0 : first;
     oled_text(small, 0, 4, page && idx == ITEM_PD ? (pd_iron ? "IRON PD" : "STATION PD") : "SETTINGS", OLED_LEFT,
               OLED_TOP_CAP);
@@ -933,7 +970,7 @@ void ui_station_poll(uint32_t now_ms)
         send_armed = false;
         ble_station_send_settings();
     }
-    if (menu_item != ITEM_HOME && reached(now, menu_until)) {
+    if (menu_item != ITEM_HOME && !(menu_edit && menu_item == ITEM_APP) && reached(now, menu_until)) {
         menu_item = ITEM_HOME;
         menu_edit = false;
         redraw = true;

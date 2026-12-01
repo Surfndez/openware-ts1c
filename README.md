@@ -35,7 +35,7 @@ The station:
 | USB PD | Steps up to the highest fixed PDO (the manual asks for 20 V 45 W). A source with one or two PDOs makes it read past the end of the list, and PD can hang until a reboot | The highest fixed PDO up to 12 V with 3 A or more, else 5 V. The PD page of the menu shows the source's PDOs, the contract and what the dock may take |
 | Dock contacts | Keep the last PD voltage, up to 20 V, for up to 300 ms after the iron is lifted | Off within 100 ms. A docked iron gets 5 V first and the higher voltage 2 s later: 12 V switched on at once tripped the dock's over-current protection |
 | Finding the iron | Connects to the paired iron; its scan list takes the first 7 devices it hears, so in a busy room the iron may not get in | Connects only to its own iron: the one put in its dock. The station checks that the iron's contacts lose power while the dock is off (before the dock power comes on, or by switching it off for a few seconds) and remembers that iron; nothing to press. Another iron that passes the check in the dock replaces it. If its iron shows dock power while the station's own dock is empty, it sits in another station's dock: the station forgets it and lets it go. A station without an iron of its own connects to none until one is put in its dock |
-| Menu | With Language, sleep temperature and time, "Long press B to disconnect" | Without them; with Boost Temp, Screen, No-PD Heat and PD. B opens the list, the encoder moves, A edits, A or B go back, B again goes home. Idle Time is the time to the heat off |
+| Menu | With Language, sleep temperature and time, "Long press B to disconnect" | Without them; with Boost Temp, Screen, No-PD Heat, PD and Mobile app. B opens the list, the encoder moves, A edits, A or B go back, B again goes home. Idle Time is the time to the heat off |
 | Settings | `config.TXT` on a USB disk; its defaults are written as macro names instead of numbers; Back Light above 10 overflows the contrast | Kept in the flash with a checksum; Back Light 1-10 |
 
 Both update over USB as well (`tools/ts1c.py flash`) and keep a log and a record of the last crash, readable over
@@ -102,7 +102,7 @@ dashed, the power below.
 
 <img src="docs/screens/trend_heat.png" width="256">
 
-The menu: four rows with their values, a scroll bar, `N/11` in the band; the item being edited has its value between
+The menu: four rows with their values, a scroll bar, `N/12` in the band; the item being edited has its value between
 ◂ ▸. The PD page shows the PD state, the CC line and its Type-C current, the contract and the dock's budget, the
 source's PDOs and the longest service of the PD interrupt; turning the encoder switches it between the station's USB-C
 and the iron's.
@@ -146,7 +146,8 @@ the `brave-web-bluetooth-api` feature in brave-core (off by default on every pla
 The iron holds one link at a time, so switch the station off first: while it runs, it holds the iron and the phone does
 not see it. Open the page, press Connect and pick `TS1C-XXXXXXXX` in the browser's list. While there is no link, the
 line under the screen says why: the last Bluetooth error and the step under way. After an update the browser may keep
-the old version of the page for up to 10 minutes; reload it.
+the old version of the page for up to 10 minutes; reload it. The station's menu item Mobile app shows a QR code of this
+address.
 
 ### What it does
 

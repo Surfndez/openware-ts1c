@@ -31,14 +31,16 @@ STRINGS = {
                'Idle Time', 'Temp Unit', 'Temp Step', 'Back Light', 'Screen', 'No-PD Heat', 'PD', 'Versions',
                'NO PD', 'Off', 'On',                            # NO PD in place of OFF; the No-PD Heat item's values
                'Classic', 'Budget', 'Power flow', 'Dial', 'Graph', 'Sources', 'Trend',  # the Screen item's values
-               'HW / FW', 'S: 1.80', 'P: --'],                 # the Versions rows; the loader's version is "1.80"
+               'HW / FW', 'S: 1.80', 'P: --',                  # the Versions rows; the loader's version is "1.80"
+               'Mobile app'],                                   # the last menu item, the title of its QR page
     'x5x7': [DIGITS, '.:+-mVW', '---',
              'A: on', 'search', 'searching', 'DOCK ', 'IDLE ', 'COOLING', 'COLD', 'HEATING', 'READY',
              'NO LINK',
              'SC', 'CHG', 'FULL', 'HEAT', 'OFF', 'ERR', 'TIP ', 'LEFT ', 'FULL ', 'USB ', 'CAP ONLY',
              'NO INPUT', 'CAP FULL', 'CAP +', 'SET', 'saved', 'max = Work Temp',
              'NO CHIP', 'NO SOURCE', 'NO PD', 'WAIT CAPS', 'NEGOTIATING', 'CC1 USB', 'CC2 1.5A', '3A',  # the PD page
-             ' dock ', ' in ', 'NO DATA', 'PPS ', 'AVS', 'BAT', 'VAR', '5V ONLY', 'svc max ', 'us', 'PD3 ', 'V CHANGE', 'req ', '+'],
+             ' dock ', ' in ', 'NO DATA', 'PPS ', 'AVS', 'BAT', 'VAR', '5V ONLY', 'svc max ', 'us', 'PD3 ', 'V CHANGE', 'req ', '+',
+             'Scan with', 'the phone'],                         # the Mobile app page
 }
 
 

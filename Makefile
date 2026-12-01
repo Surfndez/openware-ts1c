@@ -70,10 +70,11 @@ CFLAGS  := -mcpu=cortex-m0 -mthumb -Os -Wall -Wextra -ffreestanding -MMD -MP \
            -Ivendor/wch -D__PACKED= -DBOARD_$(if $(filter iron,$(BOARD)),IRON,STATION) $(BTLOG_DEF) $(PDTEST_DEF)
 
 LOADER_OBJ := $(addprefix $(BUILD)/loader/,main.o flash.o board.o usb.o startup.o)
-# ble_iron.c, sense.c, charge.c, led_iron.c, ble_station.c, oled.c, fonts.c, logo.c, home_station.c, ui_station.c, settings_station.c,
-# dock_station.c and pair_station.c compile to nothing on the other board (BOARD_IRON, BOARD_STATION); i2c.c, pd.c and pd_msg.c are both's.
+# ble_iron.c, sense.c, charge.c, led_iron.c, ble_station.c, oled.c, fonts.c, logo.c, qr.c, home_station.c, ui_station.c,
+# settings_station.c, dock_station.c and pair_station.c compile to nothing on the other board (BOARD_IRON, BOARD_STATION);
+# i2c.c, pd.c and pd_msg.c are both's.
 APP_OBJ    := $(addprefix $(BUILD)/app/,main.o fault.o log.o board.o usb.o flash.o mem.o settings_station.o \
-                ble.o $(BLE_ROLE_OBJ) adc.o sense.o i2c.o charge.o heat.o led_iron.o oled.o fonts.o logo.o home_station.o \
+                ble.o $(BLE_ROLE_OBJ) adc.o sense.o i2c.o charge.o heat.o led_iron.o oled.o fonts.o logo.o qr.o home_station.o \
                 ui_station.o dock_station.o pair_station.o pd.o pd_msg.o version.o startup.o)
 
 APP_HEX    := $(BUILD)/app/ts1c_app.hex
@@ -100,7 +101,7 @@ help:
 	@echo "PDTEST=1 with make app or make flash builds the PD test application into build/<board>[-btlog]-pdtest/: the station's wanted voltage alternates every 5 s between the rule's and 5 V with the iron out of the dock, the iron's steps 9, 12 and 5 V with no charge while a source is on USB-C"
 	@echo "make loader   build $(INSTALL_HEX): loader and app for the one-time install through the Miniware USB disk"
 	@echo "make app      build $(APP_HEX)"
-	@echo "make fonts    regenerate fw/app/fonts.c and fonts.h from vendor/fonts/, fw/app/dial_ring.h and fw/app/logo.c"
+	@echo "make fonts    regenerate fw/app/fonts.c and fonts.h from vendor/fonts/, fw/app/dial_ring.h, fw/app/logo.c and fw/app/qr.c"
 	@echo "make screens  draw the station's home screens in every test state, the menu and the start screen with the firmware's code on this computer (host cc, Pillow) into build/screens/"
 	@echo "make pdtest   build and run the host test of fw/app/pd_msg.c (the PD messages, the choice of a PDO by either rule, CRC-32) on this computer"
 	@echo "make web      serve the Web Bluetooth app (web/) at http://localhost:8000 on this computer (Ctrl-C to stop)"
@@ -125,22 +126,23 @@ loader: $(INSTALL_HEX)
 app: $(APP_HEX)
 	@$(SIZE) $(BUILD)/app/ts1c_app.elf
 
-# The station screens' fonts, the tables of home screen Dial and the start screen's logo: generated C, committed (the
-# fonts depend on FreeType, the logo on Pillow).
+# The station screens' fonts, the tables of home screen Dial, the start screen's logo and the QR code of the phone app's
+# address: generated C, committed (the fonts are read from BDF, the logo needs Pillow, the QR code segno).
 fonts:
 	python3 tools/mkfont.py
 	python3 tools/mkdial.py
 	python3 tools/mklogo.py
+	python3 tools/mkqr.py
 
 # The station's drawing built for this computer (tools/screens/harness.c includes ui_station.c and settings_station.c);
 # -Wno-asm-operand-widths: board.h's Cortex-M inline assembly, in functions the host never calls.
 SCREENS_HARNESS := build/screens/harness
 
 $(SCREENS_HARNESS): tools/screens/harness.c fw/app/ui_station.c fw/app/settings_station.c fw/app/home_station.c \
-                    fw/app/oled.c fw/app/fonts.c fw/app/logo.c fw/app/version.c $(wildcard fw/app/*.h fw/common/*.h)
+                    fw/app/oled.c fw/app/fonts.c fw/app/logo.c fw/app/qr.c fw/app/version.c $(wildcard fw/app/*.h fw/common/*.h)
 	mkdir -p $(@D)
 	cc -O1 -Wall -Wextra -Wno-asm-operand-widths -DBOARD_STATION -D__PACKED= -Ifw/app -Ivendor/wch -Ivendor/wch/ble \
-	    tools/screens/harness.c fw/app/home_station.c fw/app/oled.c fw/app/fonts.c fw/app/logo.c fw/app/version.c -o $@
+	    tools/screens/harness.c fw/app/home_station.c fw/app/oled.c fw/app/fonts.c fw/app/logo.c fw/app/qr.c fw/app/version.c -o $@
 
 screens: $(SCREENS_HARNESS)
 	python3 tools/screens.py $< build/screens

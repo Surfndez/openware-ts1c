@@ -95,8 +95,9 @@ release has these images ready in its zips: `STATION1.HEX`/`STATION2.HEX` and `I
 - `make screen` (station only) reads the display's framebuffer over USB (`oled_fb`, its address taken
   from the ELF just built, so the board must run that build) into `build/station/screen.png`,
   128×64, lit pixels white.
-- `make fonts` regenerates the station's fonts (`fw/app/fonts.c`, `fonts.h`), the dial table (`fw/app/dial_ring.h`) and the start screen's logo (`fw/app/logo.c`)
-  with `tools/mkfont.py` (from `vendor/fonts/`), `tools/mkdial.py` and `tools/mklogo.py`.
+- `make fonts` regenerates the station's fonts (`fw/app/fonts.c`, `fonts.h`), the dial table (`fw/app/dial_ring.h`), the start screen's logo (`fw/app/logo.c`)
+  and the QR code of the phone app's address (`fw/app/qr.c`, `qr.h`) with `tools/mkfont.py` (from `vendor/fonts/`),
+  `tools/mkdial.py`, `tools/mklogo.py` and `tools/mkqr.py`.
 - `make screens` draws the station's screens on this computer, no board needed: `tools/screens/harness.c` builds the
   firmware's drawing code with the host `cc`, and `tools/screens.py` writes every home screen in every test state (the
   iron's telemetry built from a bench run, `tools/screens/bench.log`), the menu and the start screen (`logo.png`) into
@@ -104,7 +105,8 @@ release has these images ready in its zips: `STATION1.HEX`/`STATION2.HEX` and `I
 - `make pdtest` builds and runs the host test of `fw/app/pd_msg.c` (the PD messages, both rules for choosing a PDO, the
   CRC-32), no board needed.
 
-`make screens` and `make fonts` (its logo) need Python with Pillow, the other targets do not.
+`make screens` and `make fonts` (its logo) need Python with Pillow, `make fonts` (its QR code) segno too; the other
+targets need neither.
 
 On the host `tools/ts1c.py` also does `read ADDR LEN [-o FILE]`, `reset [--loader]`,
 `screen ADDR OUT.png`, on the station `input enc+N|enc-N|a|b|dock-out|dock-in|dock-auto` (`make input KEY=...`: the encoder's steps or a
@@ -224,13 +226,15 @@ station and the phone app (`web/`, below) are its clients.
   At home, while B is held, the encoder goes round the home screens (saved as the Screen item is) and leaves the
   target alone; that B's release opens no menu.
   B opens the menu with the stock station's items (V1.60) without Language and the disconnect, with Boost Temp,
-  Screen, No-PD Heat and PD items: Work Temp, Boost Temp, Preheat Temp, Idle Time (the time to the heat off, 30-2400 s), Temp Unit, Temp Step (1-25), Back Light
+  Screen, No-PD Heat, PD and Mobile app items: Work Temp, Boost Temp, Preheat Temp, Idle Time (the time to the heat off, 30-2400 s), Temp Unit, Temp Step (1-25), Back Light
   (1-10), Screen (Classic, Budget, Power flow, Dial, Graph, Sources, Trend), No-PD Heat (Off, On; Off by default), PD (the state of the USB-C power source: its PD state, the CC and its Type-C current, the contract and the dock's budget, the source's PDOs, the 5 V-only block, the longest service of the PD interrupt; redrawn every 250 ms while open), Versions (the Miniware loader's version and the station's,
-  `S: 1.80 vX.Y.Z`, and the iron's, `P: vX.Y.Z`, while linked; `+` after a build that is not exactly a tag). It is a list of four rows with their values: a caret on the
+  `S: 1.80 vX.Y.Z`, and the iron's, `P: vX.Y.Z`, while linked; `+` after a build that is not exactly a tag), Mobile app (a QR code of
+  the phone app's address, https://openware-project.github.io/openware-ts1c/, over the whole screen; the menu's 10 s
+  timeout does not apply to it). It is a list of four rows with their values: a caret on the
   selected item, a scroll bar, the value of the item being edited between turn marks, the times as m:ss; `saved` once a change is saved, and
   `max = Work Temp` in place of the next row when Preheat Temp stops at Work Temp.
   In the list the encoder moves the selection, A edits the selected item and B goes home; while editing the encoder
-  changes the value at once and A or B go back to the list; on Versions and PD A shows their page; 10 s without input go home. Preheat is at most Work. The settings are kept in the DataFlash
+  changes the value at once and A or B go back to the list; on Versions, PD and Mobile app A shows their page; 10 s without input go home, except on the Mobile app page. Preheat is at most Work. The settings are kept in the DataFlash
   (`fw/app/settings_station.c`, saved 3 s after the last change) and written to the iron over Bluetooth at every link
   and 0.5 s after a change in the menu.
 - The station powers the dock contacts while the iron sits in it (`fw/app/dock_station.c`, as the stock does): the iron is in
