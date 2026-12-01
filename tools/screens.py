@@ -4,8 +4,8 @@
   python3 tools/screens.py HARNESS OUT_DIR
 
 HARNESS is tools/screens/harness.c built for the host: it draws the frames on its stdin with ui_station.c,
-home_station.c, oled.c, fonts.c and logo.c and writes the framebuffer. Every home screen (Classic, Budget, Power flow, Dial,
-Graph, Sources, Trend) is drawn in every state below, and the menu, in the list and in edit mode, with the PD page, the station's and the iron's; each picture goes to
+home_station.c, oled.c, fonts.c, logo.c and qr.c and writes the framebuffer. Every home screen (Classic, Budget, Power flow, Dial,
+Graph, Sources, Trend) is drawn in every state below, and the menu, in the list and in edit mode, with the PD page, the station's and the iron's, and the Mobile app page; each picture goes to
 OUT_DIR/<screen>_<state>.png in the panel's colours (rows 0..15 yellow, 16..63 cyan), 4 times the size, and all of
 them to OUT_DIR/sheet.png. The start screen, the logo, goes to OUT_DIR/logo.png, not to the sheet.
 
@@ -30,10 +30,10 @@ IRONOS_H = os.path.join(ROOT, 'fw', 'app', 'ironos.h')
 SCREENS = ['classic', 'budget', 'flow', 'dial', 'graph', 'sources', 'trend']     # enum screen in home_station.h
 STATES = ['heat', 'hold', 'dock', 'idle', 'off', 'nolink']
 # name, item, edit, saved, capped
-MENU = [('menu_list', 0, 0, 0, 0), ('menu_list_end', 10, 0, 0, 0), ('menu_work', 0, 1, 0, 0),
+MENU = [('menu_list', 0, 0, 0, 0), ('menu_list_end', 11, 0, 0, 0), ('menu_work', 0, 1, 0, 0),
         ('menu_limit', 2, 1, 0, 1), ('menu_saved', 0, 1, 1, 0), ('menu_time', 3, 1, 0, 0),
         ('menu_nopd', 8, 1, 0, 0), ('menu_pd', 9, 1, 0, 0),
-        ('menu_pd_iron', 9, 1, 0, 0)]
+        ('menu_pd_iron', 9, 1, 0, 0), ('menu_app', 11, 1, 0, 0)]
 IRON_PD_VIEW = {'menu_pd_iron'}                         # the PD page on the iron's view (its snapshot is in the harness)
 WORK_C = 300                                            # Work Temp of the firmware's default settings
 HEATER_OHM = 4.19
