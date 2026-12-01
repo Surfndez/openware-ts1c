@@ -117,7 +117,7 @@ and the iron's.
 
 A web page that takes the station's place: <https://vvzvlad.github.io/openware-ts1c/>. Open it in a browser with Web
 Bluetooth — Chrome on Android or on a computer, [Bluefy](https://apps.apple.com/app/bluefy-web-ble-browser/id1492822055)
-on an iPhone (Safari has no Web Bluetooth) — and press Connect; the browser lists the iron as `Pinecil-XXXXXXXX`. The
+on an iPhone (Safari has no Web Bluetooth) — and press Connect; the browser lists the iron as `TS1C-XXXXXXXX`. The
 iron holds one link at a time, so switch the station off first: while it runs, it holds the iron and the phone does not
 see it.
 

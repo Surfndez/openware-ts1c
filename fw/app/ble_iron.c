@@ -1,6 +1,6 @@
 /*
  * The iron as an IronOS peripheral (role of Peripheral/APP/peripheral.c and Profile/gattprofile.c of
- * the WCH SDK, reworked): it advertises as Pinecil-XXXXXXXX with the Bulk service UUID in the scan
+ * the WCH SDK, reworked): it advertises as TS1C-XXXXXXXX with the Bulk service UUID in the scan
  * response, as IronOS does, and serves
  *   - Bulk: BulkData (56 bytes, long reads by offset; the measured values of sense.c, the heat state of heat.c
  *     in IronOS units), Build, DeviceID, and the TS1C's own read-only Telemetry (TS1C_TEL_COUNT words, long
@@ -38,7 +38,7 @@ _Static_assert(TS1C_PDW_PDOS == PD_MAX_PDO, "the PD characteristic's PDO words")
 
 #define ROM_MAC_ADDR        0x40608u   /* the chip's MAC, 6 bytes little-endian; BLE_LibInit takes it from here */
 #define ADV_INTERVAL        80u         /* 625 us units: 50 ms, as the WCH example */
-#define NAME_PREFIX         "Pinecil-"  /* IronOS: Pinecil-%08X of the low and high 32 bits of the device id, XORed */
+#define NAME_PREFIX         "TS1C-"     /* TS1C-%08X of the low and high 32 bits of the device id, XORed, as IronOS's Pinecil- */
 #define NAME_LEN            (sizeof(NAME_PREFIX) - 1u + 8u)
 
 #define START_DEVICE_EVT    0x0001u

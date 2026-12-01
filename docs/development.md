@@ -153,7 +153,7 @@ Where no USB data lines reach the board (on a USB PD charger, say), the log can 
 The application runs the WCH BLE library and speaks the IronOS Bluetooth protocol with characteristics of its own; the
 station and the phone app (`web/`, below) are its clients.
 
-- The iron is a peripheral. It advertises as `Pinecil-XXXXXXXX` (the low and high 32 bits of the
+- The iron is a peripheral. It advertises as `TS1C-XXXXXXXX` (the low and high 32 bits of the
   device id XORed, as IronOS; the device id is the MAC) with the IronOS Bulk service UUID
   `9eae1000-9d0d-48c5-aa55-33e27f9bc533` in the scan response, and serves the Bulk service (BulkData,
   56 bytes, read by offset: tip temperature, DC input (PA5), handle temperature (the cold
