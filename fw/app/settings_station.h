@@ -49,6 +49,9 @@ void settings_station_init(void);
 /* The settings changed at now (ticks of TMOS_GetSystemClock()): they are saved 3 s after the last call. */
 void settings_station_changed(uint32_t now);
 
+/* The menu's Reset at now: every setting back to its default, the paired iron forgotten with them; saved as a change. */
+void settings_station_reset(uint32_t now);
+
 /* Save the settings if the 3 s are up; call from the main loop. true if it saved them now and read them back as written. */
 bool settings_station_poll(uint32_t now);
 

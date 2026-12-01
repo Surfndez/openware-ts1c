@@ -256,7 +256,7 @@
   форсаж (`iron_boosting()`: при связи вне дока по датчику станции `REG_SP_C` не 0, равна Boost Temp и не равна `SETPOINT_C`
   паяльника) — Boost Temp в той же единице. На главном экране, пока B зажата, энкодер листает виды
   главного экрана по кругу (пункт Screen, сохраняется, как из меню), уставку не трогает, и отпускание этой B меню не открывает. B — меню: пункты стока
-  V1.60 без Language и «Long press B to disconnect», с пунктами Boost Temp, Screen, No-PD Heat, Beep Start, Beep Ready, Beep Low, PD и Mobile app: Work Temp, Boost Temp, Preheat Temp, Idle Time, Temp Unit, Temp Step, Back Light, Screen (Classic, Budget, Power flow, Dial, Graph, Sources, Trend), No-PD Heat (Off, On; Off по умолчанию), Beep Start, Beep Ready, Beep Low (Off, On; On по умолчанию, энкодер + это On), PD, Versions, Mobile app; навигация своя (`menu_edit`): B с
+  V1.60 без Language и «Long press B to disconnect», с пунктами Boost Temp, Screen, No-PD Heat, Beep Start, Beep Ready, Beep Low, PD и Mobile app: Work Temp, Boost Temp, Preheat Temp, Idle Time, Temp Unit, Temp Step, Back Light, Screen (Classic, Budget, Power flow, Dial, Graph, Sources, Trend), No-PD Heat (Off, On; Off по умолчанию), Beep Start, Beep Ready, Beep Low (Off, On; On по умолчанию, энкодер + это On), PD, Versions, Mobile app, Reset (No/Yes: энкодер + это Yes; выход из правки на Yes — `settings_station_reset()`, все настройки по умолчанию и паяльник забыт, станция рвёт с ним связь и ждёт паяльник в доке; таймаут меню правку на Yes отменяет); навигация своя (`menu_edit`): B с
   главного экрана — список на первом пункте; в списке энкодер двигает выбор (упирается в края), A — правка выбранного, B —
   домой; в правке энкодер меняет значение сразу, A или B — обратно в список; на Versions, PD и Mobile app A показывает страницу; 10 с без
   ввода — домой (кроме страницы Mobile app). Температуры 100–400 °C (212–752 °F): Preheat ≤ Work (повышение упирается в Work,
@@ -271,7 +271,7 @@
   связи, без связи `P: --`; версия — `vX.Y.Z`, с `+`, если сборка не ровно с тега. Mobile app (`draw_app_page()`): страница на весь экран без `SETTINGS`, номера и полосы прокрутки — QR-код адреса приложения (`qr.c`, версия 3, 29×29, уровень L) обычной полярностью (светлые модули и зона покоя в 1 модуль горят, тёмные погашены), модуль 2×2 px с x и y от 2, так что стекловая полоса между строками 15 и 16 приходится между рядами модулей; справа заглавие `Mobile app` в жёлтой полосе и подсказка `Scan with` / `the phone` шрифтом `font_x5x7`; таймаута 10 с на ней нет, уходит A или B. Меню — макет S1 (картинки `settings_S1-list_*.png`): список на 4 строки по 12 px
   со строки 16 со значениями, ▸ у выбранного пункта, у пункта в правке значение между ◂ ▸ и точечное подчёркивание, полоса
   прокрутки справа, в жёлтой
-  полосе `SETTINGS` и `N/15`; после сохранения вместо номера `saved` с галкой, а когда повышение температуры упёрлось —
+  полосе `SETTINGS` и `N/16`; после сохранения вместо номера `saved` с галкой, а когда повышение температуры упёрлось —
   `max = Work Temp` с замком на месте следующей строки, оба до следующего ввода. Перерисовка — при
   новом чтении телеметрии, вводе, сохранении и раз в 250 мс, пока главный экран меняется сам (Power flow со связью); запрос USB `REQ_INPUT` подставляет щелчки и нажатия (`ts1c.py input enc+N|enc-N|a|b`).
 - `fw/app/settings_station.c` (только станция) — настройки меню: запись из 24 байт (22 байта полей — 13 байт настроек, адрес своего паяльника `iron_addr`, 6 байт, и `beep_start`, `beep_ready`, `beep_low` — и CRC-16/AUG-CCITT над ними: 0x1021, начальное 0x1D0F) в странице DataFlash
@@ -279,7 +279,7 @@
   умолчанию (Work 300, Boost 400, Preheat 250, Idle Time 2400, °C, Step 1, Back Light 5, Screen Power flow, No-PD Heat Off, паяльника нет, Beep Start, Beep Ready, Beep Low On;
   Screen годен меньше 7, No-PD Heat и Beep — 0 или 1). Сохранение
   через 3 с после последнего изменения: стереть страницу, записать, прочитать обратно; строки лога `settings: loaded`,
-  `no valid record, defaults`, `saved`, `save failed`. Связь Bluetooth сохранение не рвёт (проверено на связи без чтения телеметрии)
+  `no valid record, defaults`, `reset to defaults`, `saved`, `save failed`. Связь Bluetooth сохранение не рвёт (проверено на связи без чтения телеметрии)
   Код IronOS (GPL-3.0) не брать: прошивка собирается с закрытой библиотекой WCH; можно чистой комнатой — IronOS читает
   один агент и пишет описание поведения своими словами, код пишет другой только по описанию, IronOS не открывая
 - `fw/app/adc.c` (обе платы) — замер АЦП CH579, как у стока: 0 dB, ниже при переполнении, калибровка SDK, первый замер

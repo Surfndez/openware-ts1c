@@ -17,11 +17,12 @@
  * the target alone; that B's release opens no menu.
  *
  * Button B opens the menu: the stock station's items (docs/station.md 1.7) without Language and the disconnect, with
- * the Boost Temp, Screen, No-PD Heat, PD and Mobile app items added; the navigation is not the stock's. The menu has two modes. In the list the encoder moves the
+ * the Boost Temp, Screen, No-PD Heat, Beep Start, Beep Ready, Beep Low, PD, Mobile app and Reset items added; the navigation is not the stock's. The menu has two modes. In the list the encoder moves the
  * selection, one item a click, stopping at the first and the last; A starts editing the selected item, B goes home.
  * While editing, the encoder changes the value of the item at once, and A or B go back to the list with the same item
- * selected; Versions, PD and Mobile app have no value, A shows their page instead. 10 s without input go home from either mode,
- * except on the Mobile app page. Every change
+ * selected; Versions, PD and Mobile app have no value, A shows their page instead. Reset shows No or Yes (+ Yes, - No):
+ * leaving it with A or B on Yes sets every setting to its default and forgets the paired iron. 10 s without input go
+ * home from either mode, except on the Mobile app page, and leave Reset as it was. Every change
  * is saved (settings_station.c); a change of the iron's settings (the temperatures and times) is also sent to the iron
  * 0.5 s after the last one (ble_station_send_settings()). The temperatures are kept in deg C; in deg F the encoder steps
  * a deg F copy of each, so that a step of 1 deg F is not lost in the rounding. The menu is a list of four rows with
@@ -113,7 +114,7 @@ enum temp { TEMP_WORK, TEMP_PREHEAT, TEMP_BOOST, TEMP_COUNT };
 enum item {
     ITEM_HOME = -1,
     ITEM_WORK, ITEM_BOOST, ITEM_PREHEAT, ITEM_IDLE_TIME, ITEM_UNIT, ITEM_STEP,
-    ITEM_LIGHT, ITEM_SCREEN, ITEM_NOPD, ITEM_BEEP_START, ITEM_BEEP_READY, ITEM_BEEP_LOW, ITEM_PD, ITEM_VERSIONS, ITEM_APP, ITEM_COUNT
+    ITEM_LIGHT, ITEM_SCREEN, ITEM_NOPD, ITEM_BEEP_START, ITEM_BEEP_READY, ITEM_BEEP_LOW, ITEM_PD, ITEM_VERSIONS, ITEM_APP, ITEM_RESET, ITEM_COUNT
 };
 
 static const char *const item_label[ITEM_COUNT] = {
@@ -122,11 +123,13 @@ static const char *const item_label[ITEM_COUNT] = {
     [ITEM_STEP] = "Temp Step", [ITEM_LIGHT] = "Back Light", [ITEM_SCREEN] = "Screen",
     [ITEM_NOPD] = "No-PD Heat", [ITEM_BEEP_START] = "Beep Start", [ITEM_BEEP_READY] = "Beep Ready",
     [ITEM_BEEP_LOW] = "Beep Low", [ITEM_PD] = "PD", [ITEM_VERSIONS] = "Versions", [ITEM_APP] = "Mobile app",
+    [ITEM_RESET] = "Reset",
 };
 
 static int menu_item = ITEM_HOME;       /* the selected item, ITEM_HOME outside the menu */
 static bool menu_edit;                  /* the selected item is being edited, on Versions, PD and Mobile app its page shown; never at home */
 static bool pd_iron;                    /* the PD page shows the iron's PD, not the station's */
+static bool reset_yes;                  /* the Reset item being edited is turned to Yes: leaving it resets */
 static uint32_t menu_until;             /* home at this time */
 static bool menu_saved;                 /* the last change has been saved, no input since */
 static bool menu_capped;                /* the last Preheat Temp step stopped at Work Temp, no input since */
@@ -358,6 +361,9 @@ static enum value_kind item_value(int item, char *text)
     case ITEM_BEEP_READY:
     case ITEM_BEEP_LOW:
         put_str(text, *item_flag(item) ? "On" : "Off");
+        return VALUE_PLAIN;
+    case ITEM_RESET:
+        put_str(text, reset_yes ? "Yes" : "No");
         return VALUE_PLAIN;
     default:
         *text = '\0';
@@ -728,6 +734,20 @@ static void settings_touched(uint32_t now, bool iron)
     redraw = true;
 }
 
+/*
+ * The Reset item left on Yes: every setting back to its default and the paired iron forgotten (the station drops the
+ * link and takes the iron put in its dock next); the deg F copies and the contrast follow the defaults.
+ */
+static void factory_reset(uint32_t now)
+{
+    settings_station_reset(now);
+    for (unsigned i = 0; i < TEMP_COUNT; i++) {
+        temp_f[i] = c_to_f(*temp_c[i]);
+    }
+    oled_contrast((uint8_t)(station_settings.backlight * BACKLIGHT_CONTRAST));
+    redraw = true;
+}
+
 /* Work Temp changed: if the iron heats, it gets it 0.5 s after the last change. */
 static void work_changed(uint32_t now)
 {
@@ -782,6 +802,9 @@ static void menu_encoder_step(int dir, uint32_t now)
         break;
     case ITEM_PD:
         pd_iron = dir > 0;                          /* + the iron's PD, - the station's; nothing to save */
+        return;
+    case ITEM_RESET:
+        reset_yes = dir > 0;                        /* + Yes, - No; nothing happens until the item is left */
         return;
     default:
         return;
@@ -849,6 +872,10 @@ static void key_pressed(unsigned key, uint32_t now)
         menu_input(now);
         if (menu_edit) {
             menu_edit = false;
+            if (menu_item == ITEM_RESET && reset_yes) {
+                factory_reset(now);
+            }
+            reset_yes = false;
         } else if (key == KEY_A) {
             menu_edit = true;
             pd_iron = false;                        /* the PD page opens on the station's view */
@@ -1046,6 +1073,7 @@ void ui_station_poll(uint32_t now_ms)
     if (menu_item != ITEM_HOME && !(menu_edit && menu_item == ITEM_APP) && reached(now, menu_until)) {
         menu_item = ITEM_HOME;
         menu_edit = false;
+        reset_yes = false;                          /* a Reset left by the timeout does nothing */
         redraw = true;
     }
     if (show_target && reached(now, show_until)) {

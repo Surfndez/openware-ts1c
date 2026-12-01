@@ -42,7 +42,7 @@ ITEM = menu_items()
 SCREENS = ['classic', 'budget', 'flow', 'dial', 'graph', 'sources', 'trend']     # enum screen in home_station.h
 STATES = ['heat', 'hold', 'dock', 'idle', 'off', 'nolink']
 # name, item, edit, saved, capped
-MENU = [('menu_list', ITEM['WORK'], 0, 0, 0), ('menu_list_end', ITEM['APP'], 0, 0, 0), ('menu_work', ITEM['WORK'], 1, 0, 0),
+MENU = [('menu_list', ITEM['WORK'], 0, 0, 0), ('menu_list_end', ITEM['RESET'], 0, 0, 0), ('menu_work', ITEM['WORK'], 1, 0, 0),
         ('menu_limit', ITEM['PREHEAT'], 1, 0, 1), ('menu_saved', ITEM['WORK'], 1, 1, 0), ('menu_time', ITEM['IDLE_TIME'], 1, 0, 0),
         ('menu_nopd', ITEM['NOPD'], 1, 0, 0), ('menu_pd', ITEM['PD'], 1, 0, 0),
         ('menu_pd_iron', ITEM['PD'], 1, 0, 0), ('menu_app', ITEM['APP'], 1, 0, 0)]

@@ -226,11 +226,12 @@ station and the phone app (`web/`, below) are its clients.
   At home, while B is held, the encoder goes round the home screens (saved as the Screen item is) and leaves the
   target alone; that B's release opens no menu.
   B opens the menu with the stock station's items (V1.60) without Language and the disconnect, with Boost Temp,
-  Screen, No-PD Heat, Beep Start, Beep Ready, Beep Low, PD and Mobile app items: Work Temp, Boost Temp, Preheat Temp, Idle Time (the time to the heat off, 30-2400 s), Temp Unit, Temp Step (1-25), Back Light
+  Screen, No-PD Heat, Beep Start, Beep Ready, Beep Low, PD, Mobile app and Reset items: Work Temp, Boost Temp, Preheat Temp, Idle Time (the time to the heat off, 30-2400 s), Temp Unit, Temp Step (1-25), Back Light
   (1-10), Screen (Classic, Budget, Power flow, Dial, Graph, Sources, Trend), No-PD Heat (Off, On; Off by default), Beep Start, Beep Ready, Beep Low (Off, On; On by default: the buzzer beeps once at start, once when a heat-up reaches the setpoint, three times when the supercapacitor falls below 2.98 V while the iron heats from it), PD (the state of the USB-C power source: its PD state, the CC and its Type-C current, the contract and the dock's budget, the source's PDOs, the 5 V-only block, the longest service of the PD interrupt; redrawn every 250 ms while open), Versions (the Miniware loader's version and the station's,
   `S: 1.80 vX.Y.Z`, and the iron's, `P: vX.Y.Z`, while linked; `+` after a build that is not exactly a tag), Mobile app (a QR code of
   the phone app's address, https://openware-project.github.io/openware-ts1c/, over the whole screen; the menu's 10 s
-  timeout does not apply to it). It is a list of four rows with their values: a caret on the
+  timeout does not apply to it), Reset (No, Yes: left on Yes, every setting goes back to its default and the paired iron is
+  forgotten; the menu's timeout leaves it on No). It is a list of four rows with their values: a caret on the
   selected item, a scroll bar, the value of the item being edited between turn marks, the times as m:ss; `saved` once a change is saved, and
   `max = Work Temp` in place of the next row when Preheat Temp stops at Work Temp.
   In the list the encoder moves the selection, A edits the selected item and B goes home; while editing the encoder

@@ -99,6 +99,13 @@ void settings_station_changed(uint32_t now)
     save_at = now + SAVE_DELAY_TICKS;
 }
 
+void settings_station_reset(uint32_t now)
+{
+    copy(&station_settings, &defaults, sizeof(station_settings));
+    settings_station_changed(now);
+    log_printf("settings: reset to defaults\n");
+}
+
 static bool save(void)
 {
     struct record r;
