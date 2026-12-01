@@ -114,6 +114,30 @@ main {
     color: var(--text);
 }
 
+/* what a browser needs for Web Bluetooth */
+.connect .help {
+    max-width: 360px;
+    margin: 24px 0 0;
+    padding-left: 18px;
+    font-size: 14px;
+    line-height: 1.45;
+    color: var(--muted);
+    text-align: left;
+}
+
+.connect .help b {
+    color: var(--text);
+    font-weight: 600;
+}
+
+.connect .help a {
+    color: var(--cyan);
+}
+
+.connect .help code {
+    overflow-wrap: anywhere;
+}
+
 button.primary {
     min-width: 200px;
     height: 60px;

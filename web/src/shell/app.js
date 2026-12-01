@@ -1,5 +1,6 @@
 /*
- * The shell: the screen before a device is linked (Connect, or the line that this browser has no Web Bluetooth), the
+ * The shell: the screen before a device is linked (Connect, or the line that this browser has no Web Bluetooth, and what
+ * a browser needs for it), the
  * browser's device chooser for the services of every registered device module, and the hand-over of the chosen device
  * to the module whose service it has. With ?demo=<state> a module that knows the state shows it with a fake device.
  */
@@ -10,6 +11,38 @@ import { hasWebBluetooth, requestTransport } from './webble.js';
 const root = document.getElementById('app');
 const params = new URLSearchParams(location.search);
 let mounted = null;
+
+const BLUEFY_URL = 'https://apps.apple.com/app/bluefy-web-ble-browser/id1492822055';
+
+/* What to install or turn on for Web Bluetooth, in short (README, «Where it runs»). */
+function help() {
+    const list = document.createElement('ul');
+    const code = (text) => {
+        const c = document.createElement('code');
+
+        c.textContent = text;
+        return c;
+    };
+    const item = (who, ...parts) => {
+        const li = document.createElement('li');
+        const b = document.createElement('b');
+
+        b.textContent = `${who}: `;
+        li.append(b, ...parts);
+        list.append(li);
+    };
+    const bluefy = document.createElement('a');
+
+    bluefy.href = BLUEFY_URL;
+    bluefy.textContent = 'Bluefy';
+    list.className = 'help';
+    item('iPhone, iPad', 'install ', bluefy, ' and open this page in it');
+    item('Android', 'Chrome');
+    item('Windows, Mac', 'Chrome or Edge; on a Mac allow the browser Bluetooth in System Settings → Privacy & Security → Bluetooth');
+    item('Brave', 'turn on ', code('brave://flags/#brave-web-bluetooth-api'));
+    item('Linux', 'Chrome with ', code('chrome://flags/#enable-experimental-web-platform-features'));
+    return list;
+}
 
 function connectScreen() {
     const screen = document.createElement('section');
@@ -23,8 +56,8 @@ function connectScreen() {
     status.className = 'status';
     screen.append(title, note);
     if (!hasWebBluetooth) {
-        status.textContent = 'This browser has no Web Bluetooth: use Chrome on Android or Bluefy on iPhone.';
-        screen.append(status);
+        status.textContent = 'This browser has no Web Bluetooth.';
+        screen.append(status, help());
         root.replaceChildren(screen);
         return;
     }
@@ -55,7 +88,7 @@ function connectScreen() {
             status.textContent = e.message;
         }
     });
-    screen.append(button, status);
+    screen.append(button, status, help());
     root.replaceChildren(screen);
 }
 
