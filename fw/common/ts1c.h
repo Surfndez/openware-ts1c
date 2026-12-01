@@ -63,6 +63,7 @@ struct noinit {
     uint32_t            boot_magic;         /* BOOT_MAGIC: the next start stays in the loader */
     struct fault_record fault;
     struct log_ring     log;
+    uint32_t            loop_step;          /* the name (a string in the image) of the main loop step running now, main.c */
 };
 
 #define BOOT_MAGIC          0x4C4F4144u     /* "LOAD" */

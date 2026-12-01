@@ -118,7 +118,9 @@ handle's button held down, given back to its pin, or one or N short presses).
 
 The application writes text to a log ring in the NOINIT area (`fw/common/log.c`, 1 KB, `log_printf`
 with `%s %c %d %u %x %X`, width and `0`) and, on HardFault, NMI or any exception it does not handle,
-saves the registers (`fw/app/fault.c`), logs a `fault:` line and resets into the loader.
+saves the registers (`fw/app/fault.c`), logs a `fault:` line and resets into the loader. Before each step of its main
+loop it keeps the step's name in NOINIT (`noinit.loop_step`), and its start after a watchdog reset logs
+`app: the watchdog reset the chip, main loop in <step>` (a hang in an interrupt handler shows as the step it interrupted).
 
 - `make log` prints the last 1 KB of the log and exits (`tools/ts1c.py log`).
 - `make log-follow` prints it and keeps following (`ts1c.py log -f`; Ctrl-C stops it). When the

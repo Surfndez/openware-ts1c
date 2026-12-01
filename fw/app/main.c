@@ -96,6 +96,16 @@ static void power_hold_poll(uint32_t now_ms)
 }
 #endif
 
+/*
+ * The main loop step running now, its name kept in NOINIT, so that the start after a watchdog reset logs the step that
+ * was running when the watchdog fired (the log ring keeps too little to show it by then); a hang in an interrupt handler
+ * shows as the step it interrupted.
+ */
+static void step(const char *name)
+{
+    noinit.loop_step = (uint32_t)name;
+}
+
 int main(void)
 {
     board_init();                           /* first: on the iron it holds the power */
@@ -109,6 +119,13 @@ int main(void)
 #endif
     usb_init(&usb_config);
     log_printf("app start: %s, image %lu, reset flag %u\n", version_string(), usb_config.image_id, (unsigned)reset_flag());
+    if (reset_flag() == RST_FLAG_WTR) {
+        uint32_t name = noinit.loop_step;
+
+        log_printf("app: the watchdog reset the chip, main loop in %s\n",
+                   name >= APP_BASE && name < APP_END ? (const char *)name : "an unknown step");
+    }
+    step("init");
 #if defined(BOARD_IRON)
     sense_init();
     charge_init();
@@ -130,17 +147,23 @@ int main(void)
 
     for (;;) {
         wdog_feed();
+        step("usb_poll");
         usb_poll();
         if (ble) {
+            step("ble_poll");
             ble_poll();
         }
         if (SYST_CSR & SYST_CSR_COUNTFLAG) {
             ticks++;
 #if defined(BOARD_IRON)
+            step("sense_tick");
             sense_tick(ticks);
+            step("charge_tick");
             charge_tick(ticks);
+            step("heat_tick");
             heat_tick(ticks);
 #else
+            step("dock_station_tick");
             dock_station_tick();
             if (ticks % (ALIVE_PERIOD_S * TICK_HZ) == 0) {
                 log_printf("alive %lu\n", ticks / TICK_HZ);
@@ -148,15 +171,24 @@ int main(void)
 #endif
         }
 #if defined(BOARD_IRON)
+        step("heat_poll");
         heat_poll();
+        step("led_poll");
         led_poll();
+        step("pd_poll");
         pd_poll();
+        step("power_hold_poll");
         power_hold_poll(ticks * (1000u / TICK_HZ));
 #else
+        step("pair_station_poll");
         pair_station_poll(ticks * (1000u / TICK_HZ));
+        step("buzzer_poll");
         buzzer_poll(ticks * (1000u / TICK_HZ));
+        step("ui_station_poll");
         ui_station_poll(ticks * (1000u / TICK_HZ));
+        step("pd_poll");
         pd_poll();
+        step("power_poll");
         power_poll(ticks * (1000u / TICK_HZ));
 #endif
     }
