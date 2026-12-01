@@ -101,14 +101,24 @@ static void reject_add(const uint8_t addr[6])
     }
 }
 
-bool pair_station_ours(const uint8_t addr[6])
+bool pair_station_paired(void)
 {
     bool any = false;
 
     for (unsigned i = 0; i < 6; i++) {
         any |= station_settings.iron_addr[i] != 0;
     }
-    return any && addr_equal(station_settings.iron_addr, addr);
+    return any;
+}
+
+bool pair_station_checking(void)
+{
+    return seeking;
+}
+
+bool pair_station_ours(const uint8_t addr[6])
+{
+    return pair_station_paired() && addr_equal(station_settings.iron_addr, addr);
 }
 
 bool pair_station_may_connect(const uint8_t addr[6])

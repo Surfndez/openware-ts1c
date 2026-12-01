@@ -11,6 +11,12 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+/* A paired iron is stored. */
+bool pair_station_paired(void);
+
+/* An iron is in the dock and the check of which one it is runs. */
+bool pair_station_checking(void);
+
 /* A paired iron is stored and addr (as the scan reports it, 6 bytes) is its address. */
 bool pair_station_ours(const uint8_t addr[6]);
 

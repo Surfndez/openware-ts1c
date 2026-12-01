@@ -7,7 +7,8 @@ HARNESS is tools/screens/harness.c built for the host: it draws the frames on it
 home_station.c, oled.c, fonts.c, logo.c and qr.c and writes the framebuffer. Every home screen (Classic, Budget, Power flow, Dial,
 Graph, Sources, Trend) is drawn in every state below, and the menu, in the list and in edit mode, with the PD page, the station's and the iron's, and the Mobile app page; each picture goes to
 OUT_DIR/<screen>_<state>.png in the panel's colours (rows 0..15 yellow, 16..63 cyan), 4 times the size, and all of
-them to OUT_DIR/sheet.png. The start screen, the logo, goes to OUT_DIR/logo.png, not to the sheet.
+them to OUT_DIR/sheet.png. The start screen, the logo, goes to OUT_DIR/logo.png and the home screen of a station without an
+iron of its own to OUT_DIR/noiron.png, not to the sheet.
 
 The states are the iron's telemetry as the station receives it, built from a bench run of the iron
 (tools/screens/bench.log, one "heat: reg" line a second): the words of one second and the readings of the 127 seconds
@@ -225,7 +226,8 @@ def main():
         im.save(os.path.join(out_dir, name + '.png'))
     sheet(pics, os.path.join(out_dir, 'sheet.png'))
     picture(draw(harness, [], ['logo'])).save(os.path.join(out_dir, 'logo.png'))
-    print('%s: %d screens, logo.png and sheet.png' % (out_dir, len(pics)))
+    picture(draw(harness, [], ['noiron'])).save(os.path.join(out_dir, 'noiron.png'))
+    print('%s: %d screens, logo.png, noiron.png and sheet.png' % (out_dir, len(pics)))
 
 
 if __name__ == '__main__':

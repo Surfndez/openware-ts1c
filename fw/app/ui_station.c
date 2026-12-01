@@ -1,7 +1,8 @@
 /*
  * The station's user interface: the home screen (home_station.c, one of seven layouts picked by the Screen item), the
  * menu, and the encoder and the buttons. At start the panel shows the OpenWare logo (logo.c) until 2 s after the main
- * loop starts.
+ * loop starts. A station without an iron of its own shows the dock screen (logo.c) in place of the home screen, except
+ * while an iron in its dock is being checked.
  *
  * The controls, after the stock station's (docs/station.md 3.4): the encoder moves the target temperature (Work Temp
  * of the settings) by Temp Step a step, in the unit of Temp Unit; 0.5 s after the last step, if the iron is heating,
@@ -99,6 +100,7 @@ static uint32_t send_at;
 static bool redraw;
 static bool iron_docked;                /* dock_station_iron_in() at the last poll */
 static bool iron_ours_docked;           /* pair_station_docked() at the last poll */
+static bool no_iron_up;                 /* no_iron() at the last poll */
 static unsigned anim;                   /* the chevrons' phase of the home screen */
 static bool show_target;                /* heat off: the home screen shows Work Temp until show_until */
 static uint32_t show_until;
@@ -704,10 +706,23 @@ static void draw_menu(const struct station_link *link)
     }
 }
 
+/*
+ * The home screen gives way to the dock screen: no iron of its own, and no check of an iron in the dock running (the
+ * dock empty, or the check of this stay over without a pairing: the iron has to be put in again).
+ */
+static bool no_iron(void)
+{
+    return !pair_station_paired() && !pair_station_checking();
+}
+
 static void draw(const struct station_link *link)
 {
     oled_clear();
-    if (menu_item == ITEM_HOME) {
+    if (menu_item == ITEM_HOME && no_iron()) {
+        for (unsigned i = 0; i < sizeof(oled_fb); i++) {
+            oled_fb[i] = dock_frame[i];         /* the image has no memcpy */
+        }
+    } else if (menu_item == ITEM_HOME) {
         home_station_draw(link, heat_on(link), temp_shown(iron_boosting(link) ? TEMP_BOOST : TEMP_WORK), show_target,
                           show_nopd, anim);
     } else {
@@ -835,6 +850,9 @@ static void encoder_step(int dir, uint32_t now)
             menu_item = clamp_int(menu_item + dir, 0, ITEM_COUNT - 1);
         }
         return;
+    }
+    if (no_iron()) {
+        return;                                     /* the dock screen shows neither the target nor the home screen picked */
     }
     if (keys[KEY_B].pressed) {
         station_settings.screen = (uint8_t)((station_settings.screen + SET_SCREEN_COUNT + dir) % SET_SCREEN_COUNT);
@@ -1060,6 +1078,10 @@ void ui_station_poll(uint32_t now_ms)
     }
     iron_docked = dock_station_iron_in();
     iron_ours_docked = pair_station_docked();
+    if (no_iron() != no_iron_up) {
+        no_iron_up = !no_iron_up;
+        redraw = true;                              /* the dock screen comes or goes */
+    }
     if (write_armed && reached(now, write_at)) {
         write_armed = false;
         if (heat_on(link)) {

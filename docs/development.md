@@ -95,12 +95,12 @@ release has these images ready in its zips: `STATION1.HEX`/`STATION2.HEX` and `I
 - `make screen` (station only) reads the display's framebuffer over USB (`oled_fb`, its address taken
   from the ELF just built, so the board must run that build) into `build/station/screen.png`,
   128×64, lit pixels white.
-- `make fonts` regenerates the station's fonts (`fw/app/fonts.c`, `fonts.h`), the dial table (`fw/app/dial_ring.h`), the start screen's logo (`fw/app/logo.c`)
+- `make fonts` regenerates the station's fonts (`fw/app/fonts.c`, `fonts.h`), the dial table (`fw/app/dial_ring.h`), the start screen's logo and the screen of a station without an iron (`fw/app/logo.c`)
   and the QR code of the phone app's address (`fw/app/qr.c`, `qr.h`) with `tools/mkfont.py` (from `vendor/fonts/`),
   `tools/mkdial.py`, `tools/mklogo.py` and `tools/mkqr.py`.
 - `make screens` draws the station's screens on this computer, no board needed: `tools/screens/harness.c` builds the
   firmware's drawing code with the host `cc`, and `tools/screens.py` writes every home screen in every test state (the
-  iron's telemetry built from a bench run, `tools/screens/bench.log`), the menu and the start screen (`logo.png`) into
+  iron's telemetry built from a bench run, `tools/screens/bench.log`), the menu, the start screen (`logo.png`) and the screen of a station without an iron (`noiron.png`) into
   `build/screens/`, in the panel's colours and 4 times the size, with the home screens and the menu on `sheet.png`.
 - `make pdtest` builds and runs the host test of `fw/app/pd_msg.c` (the PD messages, both rules for choosing a PDO, the
   CRC-32), no board needed.

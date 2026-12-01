@@ -47,13 +47,14 @@ another one.
 
 Seven home screens; the menu item Screen picks one, or hold B and turn the encoder.
 
-The yellow band on top names the phase: `NO LINK` (its iron not found, or none yet: put the iron in the dock), `OFF` (with `HOT` while the tip is still hot),
+The yellow band on top names the phase: `NO IRON` (no iron of its own: put the iron in the dock), `NO LINK` (its iron not found), `OFF` (with `HOT` while the tip is still hot),
 `DOCK 150` (in the dock, holding the preheat temperature), `IDLE 150` (the rest on a 5 V charger), `HEATING`,
 `COOLING`, `READY`; while the tip is at the setpoint the whole band turns solid yellow. On the right: a lightning sign
 while the supercapacitor charges, its voltage and level, and the Bluetooth sign, crossed out without a link.
 
 | Phase | |
 |---|---|
+| <img src="docs/screens/noiron.png" width="256"> | No iron of its own, in place of every home screen: put the iron in the dock. If the check finds no iron following the dock power, the picture comes back: take the iron out and put it in again |
 | <img src="docs/screens/classic_nolink.png" width="256"> | No link: the station searches for its iron |
 | <img src="docs/screens/classic_off.png" width="256"> | Heat off; `A: on` — button A turns it on |
 | <img src="docs/screens/classic_dock.png" width="256"> | In the dock: holding 150 °C, charging |
