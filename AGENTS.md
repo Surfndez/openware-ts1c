@@ -369,7 +369,11 @@
   `make web` — http://localhost:8000; на GitHub Pages его выкладывает `.github/workflows/pages.yml` при пуше в main. Проверка на живом
   паяльнике — Pixel 3 из Netmap (adb 10.31.41.11:5555): `adb reverse tcp:8000 tcp:8000`, Chrome на телефоне по http://localhost:8000,
   станцию на время — в загрузчик (`ts1c.py --board station reset --loader` на ВМ стенда, обратно — `reset`): пока станция на связи,
-  паяльник в эфире не виден (донгл ВМ за 8 с его не услышал, со станцией в загрузчике — услышал)
+  паяльник в эфире не виден (донгл ВМ за 8 с его не услышал, со станцией в загрузчике — услышал). Пока связи нет, под экраном —
+  строка с последней ошибкой подключения или чтения телеметрии и шагом, который идёт (`state.problem`, `state.step` в `link.js`):
+  по ней со скриншота владельца нашлось, что Bluefy на iPhone находит все 10 характеристик, но ни одна не совпадает с константами;
+  `webble.js` сравнивает UUID характеристик в нижнем регистре — после этого в Bluefy заработало (владелец: «ага, заработало»).
+  GitHub Pages отдаёт файлы с `max-age=600`: после выкладки телефон до 10 минут может держать старые модули
 - `tools/ts1c.py [--board station|iron]` — `info`, `read`, `reset`, `heat`, `input` (в том числе `dock-out|dock-in|dock-auto`, подмена датчика дока станции; у паяльника `button-down|button-up|tap|tapN` — кнопка на ручке), `flash FILE.hex`, `log [-f]`, `fault [--clear]`,
   `screen ADDR OUT.png` (кадр экрана станции в PNG) по USB; `tools/dump.py` — снимает флеш; `tools/mkhex.py` — переписывает hex от objcopy в форму
   родного файла (и склеивает несколько); `tools/mkfont.py`, `tools/mkdial.py`, `tools/mklogo.py` — генераторы `fonts.c`, `dial_ring.h` и `logo.c` (`make fonts`); `tools/screens.py` и
