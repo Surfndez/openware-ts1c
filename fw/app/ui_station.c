@@ -75,6 +75,11 @@
 #define MENU_TIMEOUT_TICKS  16000u      /* 10 s without input in the menu go home, except on the Mobile app page */
 #define ANIM_TICKS          400u        /* 250 ms: the redraw tick of an animated home screen */
 #define SHOW_TICKS          3200u       /* 2 s: with the heat off, the target shows this long after the last step */
+#define RESET_X0            30          /* the note after Reset: its frame, rows 22..53, below the yellow band */
+#define RESET_Y0            22
+#define RESET_X1            95
+#define RESET_Y1            53
+#define RESET_SHADOW        2
 #define LOGO_MS             2000u       /* the start screen shows the logo this long after the main loop starts */
 #define SAMPLE_TICKS        1600u       /* 1 s: the history takes one reading a second, however often the telemetry comes */
 #define ENC_TMR_CLK         (F_SYS_HZ / 1000u)  /* TMR2 period: the encoder is sampled at 1 kHz */
@@ -752,15 +757,18 @@ static void draw_waiting(void)
 }
 
 /*
- * After Reset: a framed note in place of the text of the home screen, which is then the dock screen (the iron is
- * forgotten); its picture stays on the left (the text starts at DOCK_TEXT_X 54 of tools/mklogo.py).
+ * After Reset: a modal note over the home screen, which is then the dock screen (the iron is forgotten). The screen under
+ * it is dimmed to half its pixels; the note is a frame with a shadow, a cleared pixel around both.
  */
 static void draw_reset_note(void)
 {
-    oled_rect(48, 17, OLED_WIDTH - 1, OLED_HEIGHT - 1, OLED_CLEAR);
-    oled_rrect(54, 24, 122, 56);
-    oled_text(&font_ter12b, 88, 31, "Settings", OLED_MID, OLED_TOP_CAP);
-    oled_text(&font_ter12b, 88, 43, "reset", OLED_MID, OLED_TOP_CAP);
+    oled_dither(0, 0, OLED_WIDTH - 1, OLED_HEIGHT - 1);
+    oled_rect(RESET_X0 - 1, RESET_Y0 - 1, RESET_X1 + RESET_SHADOW + 1, RESET_Y1 + RESET_SHADOW + 1, OLED_CLEAR);
+    oled_rect(RESET_X0 + RESET_SHADOW, RESET_Y0 + RESET_SHADOW, RESET_X1 + RESET_SHADOW, RESET_Y1 + RESET_SHADOW, OLED_FILL);
+    oled_rect(RESET_X0, RESET_Y0, RESET_X1, RESET_Y1, OLED_CLEAR);
+    oled_rrect(RESET_X0, RESET_Y0, RESET_X1, RESET_Y1);
+    oled_text(&font_ter12b, (RESET_X0 + RESET_X1) / 2, RESET_Y0 + 8, "Settings", OLED_MID, OLED_TOP_CAP);
+    oled_text(&font_ter12b, (RESET_X0 + RESET_X1) / 2, RESET_Y0 + 20, "reset", OLED_MID, OLED_TOP_CAP);
 }
 
 static void draw(const struct station_link *link)

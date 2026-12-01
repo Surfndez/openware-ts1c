@@ -16,7 +16,7 @@
  *
  * With the argument logo it reads nothing and writes the start screen, logo_frame copied into oled_fb as
  * ui_station_init() does; with noiron, the home screen of a station without an iron of its own; with noiron-wait, the
- * same while an iron in the dock is being checked; with reset, that screen with the note after Reset.
+ * same while an iron in the dock is being checked; with reset, that screen under the note after Reset.
  *
  * ui_station.c and settings_station.c are included, not linked: draw() and the menu's state are static there, and the
  * settings start from the firmware's defaults. What they call beyond the drawing is stubbed below. The Versions page

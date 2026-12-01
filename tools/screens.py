@@ -8,7 +8,7 @@ home_station.c, oled.c, fonts.c, logo.c and qr.c and writes the framebuffer. Eve
 Graph, Sources, Trend) is drawn in every state below, and the menu, in the list and in edit mode, with the PD page, the station's and the iron's, and the Mobile app page; each picture goes to
 OUT_DIR/<screen>_<state>.png in the panel's colours (rows 0..15 yellow, 16..63 cyan), 4 times the size, and all of
 them to OUT_DIR/sheet.png. The start screen, the logo, goes to OUT_DIR/logo.png and the home screen of a station without an
-iron of its own to OUT_DIR/noiron.png (noiron_wait.png while an iron in the dock is being checked, reset.png with the
+iron of its own to OUT_DIR/noiron.png (noiron_wait.png while an iron in the dock is being checked, reset.png under the
 note after Reset), not to the sheet.
 
 The states are the iron's telemetry as the station receives it, built from a bench run of the iron
