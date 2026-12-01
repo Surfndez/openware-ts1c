@@ -12,9 +12,6 @@ Written from scratch; how the stock firmware and the hardware work is in [docs/]
 OpenWare is a project to rewrite the bad firmware of Miniware's excellent hardware. Its other firmware:
 [openware-mhp50](https://github.com/vvzvlad/openware-mhp50) for the MHP50 mini hot plate.
 
-**Status: early.** It runs on the author's station and iron. Use it at your own risk ([LICENSE](LICENSE)). The stock
-firmware can always be put back: the Miniware updater sits in a part of the flash this firmware never writes.
-
 ## How it differs from the stock firmware
 
 The iron:
