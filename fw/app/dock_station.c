@@ -21,6 +21,12 @@
  * tick takes the power and the over-current interrupt as off; the power comes back as soon as PD allows, the 2.5 s
  * being over. An over-current above 5 V, or on the way there (pd_dock_hv()), asks PD for 5 V until the iron leaves
  * (pd_hv_block()).
+ *
+ * The pairing check (pair_station.c) reads the power state and how long it has held (dock_station_powered()) and cuts the
+ * power once (dock_station_cut()): as after an over-current, the power returns at least 2 s later through the same PD
+ * ladder, but without the ban on voltages above 5 V. It stays off while the check has not got the iron's unpowered
+ * reading (dock_station_cut_end()), CUT_MAX_MS at most, or until the iron leaves: an iron that charges from the dock may
+ * hold the contacts above 4 V for a while after the power is cut.
  */
 
 #if defined(BOARD_STATION)
@@ -47,6 +53,7 @@
 #define TICK_MS             100u
 #define POWER_AFTER_MS      2500u       /* the power comes on once the iron has been in the dock more than this */
 #define RETRY_FROM_MS       500u        /* after an over-current: 2 s more of waiting */
+#define CUT_MAX_MS          5000u       /* the longest the pairing check keeps the power off */
 #define HV_AFTER_MS         2000u       /* above 5 V once the power has been on this long: the stock asks 2 s after it */
 #define ILIMIT_PWM_DATA     104         /* the stock's HW 1.80 formula for 3000 mA (a 5 V 3 A PDO): 81 % of 128 */
 #define ILIMIT_PWM_DIV      25          /* 10 kHz with 128 clocks to a cycle */
@@ -60,6 +67,9 @@ static bool in_dock;
 static bool powered;
 static uint32_t dock_ms;                /* time in the dock */
 static uint32_t powered_ms;             /* time since the power came on */
+static uint32_t changed_ms;             /* time in the dock since PB9 last changed; does not count while the dock is empty */
+static bool cut_hold;                   /* dock_station_cut(): the power stays off until dock_station_cut_end() or CUT_MAX_MS */
+static uint32_t cut_hold_ms;            /* how long it has been held */
 static volatile bool overcurrent;       /* GPIO_IRQHandler: PB9 was cut */
 static volatile bool pd_cut;            /* dock_station_pd_cut(): PB9 was cut by a Hard Reset */
 
@@ -137,7 +147,11 @@ void dock_station_init(void)
 void dock_station_tick(void)
 {
     if (!iron_in_dock()) {
+        cut_hold = false;
         if (in_dock) {
+            if (powered) {
+                changed_ms = 0;
+            }
             overcurrent_disarm();
             R32_PB_CLR = PIN_DOCK_POWER;
             reference_off();
@@ -163,6 +177,7 @@ void dock_station_tick(void)
         overcurrent = false;
         powered = false;
         dock_ms = RETRY_FROM_MS;
+        changed_ms = 0;
         log_printf("dock: overcurrent, off\n");
         if (pd_dock_hv()) {
             pd_hv_block(true);
@@ -172,17 +187,24 @@ void dock_station_tick(void)
         pd_cut = false;
         overcurrent_disarm();
         powered = false;
+        changed_ms = 0;
     }
     dock_ms += TICK_MS;
+    changed_ms += TICK_MS;
+    if (cut_hold) {
+        cut_hold_ms += TICK_MS;
+        cut_hold = cut_hold_ms < CUT_MAX_MS;
+    }
     if (powered) {
         powered_ms += TICK_MS;
     }
-    if (!powered && dock_ms > POWER_AFTER_MS) {
+    if (!powered && !cut_hold && dock_ms > POWER_AFTER_MS) {
         uint32_t primask = irq_save();
 
         if (pd_dock_may_power()) {
             powered = true;
             powered_ms = 0;
+            changed_ms = 0;
             overcurrent_arm();          /* PA9 is low with the reference on: arming first loses no edge */
             R32_PB_OUT |= PIN_DOCK_POWER;
         }
@@ -203,6 +225,33 @@ void dock_station_force(uint8_t mode)
 bool dock_station_iron_in(void)
 {
     return in_dock;
+}
+
+bool dock_station_powered(uint32_t *stable_ms)
+{
+    *stable_ms = changed_ms;
+    return powered;
+}
+
+bool dock_station_cut(void)
+{
+    if (!powered) {
+        return false;
+    }
+    overcurrent_disarm();
+    R32_PB_CLR = PIN_DOCK_POWER;
+    powered = false;
+    changed_ms = 0;
+    dock_ms = RETRY_FROM_MS;
+    cut_hold = true;
+    cut_hold_ms = 0;
+    log_printf("dock: off for the pairing check\n");
+    return true;
+}
+
+void dock_station_cut_end(void)
+{
+    cut_hold = false;
 }
 
 #endif /* BOARD_STATION */

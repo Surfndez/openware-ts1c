@@ -9,7 +9,10 @@
  * request, between the reads, and the settings at every link. The dock sensor (dock_station_iron_in()) and the USB PD
  * contract (pd.c: its voltage and the dock's budget) are written to the iron's dock characteristic before the settings
  * at every link and, on the user interface's and pd_poll()'s request, at every change.
- * After a disconnect it scans again. No pairing.
+ * Which iron it connects to is decided by pair_station.c: the paired one, or, while an iron in the dock is looked for, any
+ * one not turned down; the iron that is not the paired one gets no writes and is disconnected on pair_station.c's request
+ * (ble_station_disconnect()).
+ * After a disconnect it scans again.
  */
 
 #if defined(BOARD_STATION)
@@ -22,6 +25,7 @@
 #include "ble_station.h"
 #include "dock_station.h"
 #include "ironos.h"
+#include "pair_station.h"
 #include "pd.h"
 #include "settings_station.h"
 #include "../common/log.h"
@@ -58,6 +62,7 @@ static tmosTaskID station_task;
 static bool found;                          /* the iron is known: connect when the scan ends */
 static bool searching_logged;               /* "scanning" is logged once per search */
 static uint8_t peer_addr[B_ADDR_LEN];
+static bool terminating;                    /* ble_station_disconnect() has ended this link; cleared when it is over */
 static uint8_t peer_addr_type;
 static int8_t peer_rssi;
 static uint16_t conn_handle = GAP_CONNHANDLE_INIT;
@@ -106,7 +111,7 @@ static void gatt_idle(void)
 {
     step = STEP_IDLE;
     first_pass = false;
-    if (link_state.linked) {
+    if (link_state.connected) {
         tmos_start_task(station_task, TEL_READ_EVT, TEL_PERIOD);
         if (write_pending || settings_pending || dock_pending) {
             tmos_set_event(station_task, WRITE_EVT);
@@ -218,8 +223,15 @@ static void log_tel(uint16_t len, uint8_t reads)
  */
 static void store_tel(void)
 {
+    if (terminating) {
+        return;                         /* the link is being ended: nothing of it is stored */
+    }
     for (unsigned i = 0; i < TS1C_TEL_COUNT; i++) {
         link_state.tel[i] = (int32_t)get_u32(&tel[i * 4u]);
+    }
+    link_state.tel_seq++;
+    if (!pair_station_ours(peer_addr)) {
+        return;                         /* a stranger under check (pair_station.c) is not shown */
     }
     if (write_done && !write_pending) {
         link_state.write_busy = false;
@@ -232,6 +244,9 @@ static void store_tel(void)
 /* Decodes pd into the iron's PD snapshot of the link for the user interface. */
 static void store_pd(void)
 {
+    if (!pair_station_ours(peer_addr)) {
+        return;
+    }
     for (unsigned i = 0; i < TS1C_PDW_COUNT; i++) {
         link_state.pd[i] = (int32_t)get_u32(&pd[i * 4u]);
     }
@@ -472,8 +487,8 @@ static void gatt_message(gattMsgEvent_t *msg)
         if (read_by_type_done) {
             if (settings_handle == 0) {
                 log_printf("ble: no settings characteristic, settings not sent\n");
-            } else {
-                settings_pending = true;        /* goes out when this pass of the link ends */
+            } else if (pair_station_ours(peer_addr)) {
+                settings_pending = true;        /* goes out when this pass of the link ends; an iron not yet paired gets it when it is */
             }
             dock_handle = 0;
             step = STEP_DOCK_HANDLE;
@@ -488,8 +503,8 @@ static void gatt_message(gattMsgEvent_t *msg)
         if (read_by_type_done) {
             if (dock_handle == 0) {
                 log_printf("ble: no dock characteristic, dock state not sent\n");
-            } else {
-                dock_pending = true;            /* before the settings */
+            } else if (pair_station_ours(peer_addr)) {
+                dock_pending = true;            /* before the settings; likewise */
             }
             start_read(READ_BULK);
         }
@@ -560,7 +575,7 @@ static void gatt_message(gattMsgEvent_t *msg)
         }
         if (error || (msg->method == ATT_READ_BLOB_RSP && msg->hdr.status != SUCCESS)) {
             if (read_len == r->size) {
-                if (!link_state.linked && r->log != NULL) {
+                if (first_pass && r->log != NULL) {
                     r->log(read_len, read_count);
                 }
                 if (r->store != NULL) {
@@ -587,7 +602,7 @@ static void central_event(gapRoleEvent_t *event)
         break;
 
     case GAP_DEVICE_INFO_EVENT:
-        if (!found && adv_has_bulk_service(&event->deviceInfo)) {
+        if (!found && adv_has_bulk_service(&event->deviceInfo) && pair_station_may_connect(event->deviceInfo.addr)) {
             found = true;
             tmos_memcpy(peer_addr, event->deviceInfo.addr, B_ADDR_LEN);
             peer_addr_type = event->deviceInfo.addrType;
@@ -616,6 +631,8 @@ static void central_event(gapRoleEvent_t *event)
             break;
         }
         conn_handle = event->linkCmpl.connectionHandle;
+        tmos_memcpy(link_state.addr, peer_addr, B_ADDR_LEN);
+        link_state.connected = true;
         searching_logged = false;
         log_printf("ble: connected, handle %u, interval %u x1.25 ms\n", (unsigned)conn_handle,
                    (unsigned)event->linkCmpl.connInterval);
@@ -631,6 +648,7 @@ static void central_event(gapRoleEvent_t *event)
     case GAP_LINK_TERMINATED_EVENT:
         log_printf("ble: disconnected, reason 0x%02x\n", (unsigned)event->linkTerminate.reason);
         conn_handle = GAP_CONNHANDLE_INIT;
+        terminating = false;
         step = STEP_IDLE;
         tmos_stop_task(station_task, TEL_READ_EVT);
         tel_handle = 0;
@@ -644,6 +662,7 @@ static void central_event(gapRoleEvent_t *event)
         dock_pending = false;
         write_done = false;
         link_state.write_busy = false;
+        link_state.connected = false;
         link_state.linked = false;
         link_state.pd_valid = false;
         link_state.seq++;
@@ -719,7 +738,7 @@ const struct station_link *ble_station_link(void)
 
 bool ble_station_set_temperature(uint16_t c)
 {
-    if (!link_state.linked || set_handle == 0) {
+    if (!link_state.linked || set_handle == 0 || !pair_station_ours(peer_addr)) {
         return false;
     }
     write_value = c;
@@ -732,7 +751,7 @@ bool ble_station_set_temperature(uint16_t c)
 
 bool ble_station_send_settings(void)
 {
-    if (!link_state.linked || settings_handle == 0) {
+    if (!link_state.connected || settings_handle == 0 || !pair_station_ours(peer_addr)) {
         return false;
     }
     settings_pending = true;
@@ -742,12 +761,25 @@ bool ble_station_send_settings(void)
 
 bool ble_station_send_dock(void)
 {
-    if (!link_state.linked || dock_handle == 0) {
+    if (!link_state.connected || dock_handle == 0 || !pair_station_ours(peer_addr)) {
         return false;
     }
     dock_pending = true;
     tmos_set_event(station_task, WRITE_EVT);
     return true;
+}
+
+void ble_station_disconnect(void)
+{
+    if (conn_handle == GAP_CONNHANDLE_INIT || terminating) {
+        return;
+    }
+    terminating = true;
+    log_printf("ble: disconnecting\n");
+    GAPRole_TerminateLink(conn_handle);
+    link_state.connected = false;
+    link_state.linked = false;
+    link_state.seq++;
 }
 
 void ble_role_init(void)

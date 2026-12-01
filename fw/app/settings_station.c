@@ -19,7 +19,7 @@ struct record {
     uint16_t crc;                               /* CRC-16/AUG-CCITT of settings: poly 0x1021, init 0x1D0F */
 } __attribute__((aligned(4)));
 
-_Static_assert(sizeof(struct record) == 16u, "settings record size");
+_Static_assert(sizeof(struct record) == 24u, "settings record size");
 
 struct station_settings station_settings;
 

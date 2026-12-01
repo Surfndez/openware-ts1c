@@ -1,7 +1,7 @@
 /*
  * The station's settings, those of the stock station's menu (docs/station.md 1.7): kept in the DataFlash page
- * 0x3E800 as a record with a CRC, the page erased and written 3 s after the last change. The iron gets
- * them over Bluetooth at every link (ble_station.c). Station only.
+ * 0x3E800 as a record with a CRC, the page erased and written 3 s after the last change, and the address of the paired
+ * iron. The iron gets the settings over Bluetooth at every link (ble_station.c). Station only.
  */
 
 #ifndef SETTINGS_STATION_H
@@ -34,6 +34,7 @@ struct station_settings {
     uint8_t backlight;          /* Back Light: the display contrast is 25 times this */
     uint8_t screen;             /* Screen: the home screen, enum screen in home_station.h, < SET_SCREEN_COUNT */
     uint8_t nopd_heat;          /* No-PD Heat: 1 = the heat may be turned on while the USB-C source offers no PD above 5 V */
+    uint8_t iron_addr[6];       /* the paired iron's BLE address as the scan reports it (pair_station.c); all zero = none */
 };
 
 /* The values in use; change them, then call settings_station_changed(). */

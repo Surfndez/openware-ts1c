@@ -33,6 +33,7 @@
 #include "heat.h"
 #include "ironos.h"
 #include "led_iron.h"
+#include "pair_station.h"
 #include "pd.h"
 #include "sense.h"
 #include "ui_station.h"
@@ -150,6 +151,7 @@ int main(void)
         pd_poll();
         power_hold_poll(ticks * (1000u / TICK_HZ));
 #else
+        pair_station_poll(ticks * (1000u / TICK_HZ));
         ui_station_poll(ticks * (1000u / TICK_HZ));
         pd_poll();
         power_poll(ticks * (1000u / TICK_HZ));

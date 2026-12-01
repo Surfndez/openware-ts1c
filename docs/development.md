@@ -23,7 +23,7 @@ Layout (flash and RAM constants are in `fw/common/ts1c.h`):
 | 0x6000-0xF9FF | application (`fw/app/`, the Bluetooth demo below): image id at 0x601C; the code and data of this repository, except the station's font and logo data, which sit after the BLE library |
 | 0xFA00-0xFBFF | left out of the image: the bench iron does not program this page (below) |
 | 0xFC00-0x3E7FF | application: the WCH BLE library (`.blelib`), then on the station the read-only data of the fonts and the logo (`.image_hi`) |
-| 0x3E800-0x3EFFF | DataFlash; the loader may write [0x6000, 0x3F000); the station application keeps its menu settings in the page 0x3E800 |
+| 0x3E800-0x3EFFF | DataFlash; the loader may write [0x6000, 0x3F000); the station application keeps its menu settings and its paired iron's address in the page 0x3E800 |
 | RAM 0x20000100-0x20006FFF | data and bss of both images; 0x20000000-0x200000FF belongs to the Miniware bootloader's vector table |
 | RAM 0x20007000-0x200077FF | NOINIT area (`struct noinit`), survives every reset except power-on; the stack is below 0x20008000 |
 
@@ -187,7 +187,16 @@ station and the phone app (`web/`, below) are its clients.
   (the telemetry then comes in one response), reads DeviceID, then BulkData and the telemetry (each a long
   read by offset), logs them once per link and keeps the link, reading the telemetry again 0.25 s after
   each read ends for its display (a new reading about every 0.4 s); after a disconnect it scans again.
-  The graphs take one reading a second.
+  The graphs take one reading a second. It connects only to its paired iron (`fw/app/pair_station.c`, the address kept
+  with the menu settings), and writes the dock word, the settings and SetTemperature only to it. While an iron sits in
+  its dock and has not been checked, it takes any iron it has not turned down there: the iron passes when its
+  telemetry shows the dock contacts unpowered while the dock is off (before the power comes on after the iron is put
+  in, or during a cut of 2 to 5 s the station makes when the link came with the power already on, held until the iron
+  reads the contacts unpowered) and powered after, and is then remembered. An iron that shows no power while the dock is
+  on, or does not pass in 15 s from the connection, is turned down; after 45 s the station gives up until the iron is
+  lifted. Until an iron passes, the screens show no link. Its paired iron that shows dock power for 2 s while
+  the station's dock is empty sits in another dock: the station forgets it and disconnects. Without a paired iron it
+  connects to none outside such a check.
 - The station's display (SSD1306 128×64 on SPI0, rows 0-15 yellow and 16-63 cyan; `fw/app/oled.c`, the pixel, line and
   rectangle routines ported from GyverOLED, MIT) shows one of seven home screens (`fw/app/home_station.c`), picked by the
   Screen item of the menu, Power flow by default: Classic, the tip temperature large with the setpoint and the power;

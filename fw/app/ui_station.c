@@ -49,6 +49,7 @@
 #include "icons.h"
 #include "logo.h"
 #include "oled.h"
+#include "pair_station.h"
 #include "pd.h"
 #include "settings_station.h"
 #include "ui_station.h"
@@ -87,6 +88,7 @@ static bool send_armed;                 /* the settings go to the iron at send_a
 static uint32_t send_at;
 static bool redraw;
 static bool iron_docked;                /* dock_station_iron_in() at the last poll */
+static bool iron_ours_docked;           /* pair_station_docked() at the last poll */
 static unsigned anim;                   /* the chevrons' phase of the home screen */
 static bool show_target;                /* heat off: the home screen shows Work Temp until show_until */
 static uint32_t show_until;
@@ -916,10 +918,11 @@ void ui_station_poll(uint32_t now_ms)
         ble_station_send_dock();                    /* the iron decides where to heat from by this word */
         redraw = true;                              /* the home screens show the sensor, also without a link */
     }
-    if (iron_docked && !dock_station_iron_in() && link->linked && !heat_on(link) && heat_may_start(now)) {
+    if (iron_ours_docked && !dock_station_iron_in() && link->linked && !heat_on(link) && heat_may_start(now)) {
         heat_write(station_settings.work_c);        /* taken out of the dock: soldering starts, the heat comes on */
     }
     iron_docked = dock_station_iron_in();
+    iron_ours_docked = pair_station_docked();
     if (write_armed && reached(now, write_at)) {
         write_armed = false;
         if (heat_on(link)) {

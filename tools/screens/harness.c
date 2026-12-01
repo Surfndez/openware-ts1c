@@ -37,6 +37,7 @@ bool ble_station_set_temperature(uint16_t c) { (void)c; return false; }
 bool ble_station_send_settings(void) { return false; }
 bool ble_station_send_dock(void) { return false; }
 bool dock_station_iron_in(void) { return docked; }
+bool pair_station_docked(void) { return docked; }
 void dock_station_force(uint8_t mode) { (void)mode; }
 /* The home screens' PD contract: none, as on the bench's USB port, so the dock gives what the iron takes from 5 V. */
 uint32_t pd_contract_mv(void) { return 0; }

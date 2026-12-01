@@ -34,7 +34,7 @@ The station:
 | Without USB PD | Shows `CONFIG` and only serves its settings disk over USB | Works on any USB-C source; without PD the dock gets 5 V. With No-PD Heat off it does not turn the heat on while neither the station's nor the iron's charger can give more than 5 V |
 | USB PD | Steps up to the highest fixed PDO (the manual asks for 20 V 45 W). A source with one or two PDOs makes it read past the end of the list, and PD can hang until a reboot | The highest fixed PDO up to 12 V with 3 A or more, else 5 V. The PD page of the menu shows the source's PDOs, the contract and what the dock may take |
 | Dock contacts | Keep the last PD voltage, up to 20 V, for up to 300 ms after the iron is lifted | Off within 100 ms. A docked iron gets 5 V first and the higher voltage 2 s later: 12 V switched on at once tripped the dock's over-current protection |
-| Finding the iron | Connects to the paired iron; its scan list takes the first 7 devices it hears, so in a busy room the iron may not get in | Connects to the first iron that advertises the IronOS service |
+| Finding the iron | Connects to the paired iron; its scan list takes the first 7 devices it hears, so in a busy room the iron may not get in | Connects only to its own iron: the one put in its dock. The station checks that the iron's contacts lose power while the dock is off (before the dock power comes on, or by switching it off for a few seconds) and remembers that iron; nothing to press. Another iron that passes the check in the dock replaces it. If its iron shows dock power while the station's own dock is empty, it sits in another station's dock: the station forgets it and lets it go. A station without an iron of its own connects to none until one is put in its dock |
 | Menu | With Language, sleep temperature and time, "Long press B to disconnect" | Without them; with Boost Temp, Screen, No-PD Heat and PD. B opens the list, the encoder moves, A edits, A or B go back, B again goes home. Idle Time is the time to the heat off |
 | Settings | `config.TXT` on a USB disk; its defaults are written as macro names instead of numbers; Back Light above 10 overflows the contrast | Kept in the flash with a checksum; Back Light 1-10 |
 
@@ -46,14 +46,14 @@ another one.
 
 Seven home screens; the menu item Screen picks one, or hold B and turn the encoder.
 
-The yellow band on top names the phase: `NO LINK` (no iron found), `OFF` (with `HOT` while the tip is still hot),
+The yellow band on top names the phase: `NO LINK` (its iron not found, or none yet: put the iron in the dock), `OFF` (with `HOT` while the tip is still hot),
 `DOCK 150` (in the dock, holding the preheat temperature), `IDLE 150` (the rest on a 5 V charger), `HEATING`,
 `COOLING`, `READY`; while the tip is at the setpoint the whole band turns solid yellow. On the right: a lightning sign
 while the supercapacitor charges, its voltage and level, and the Bluetooth sign, crossed out without a link.
 
 | Phase | |
 |---|---|
-| <img src="docs/screens/classic_nolink.png" width="256"> | No link: the station searches for the iron |
+| <img src="docs/screens/classic_nolink.png" width="256"> | No link: the station searches for its iron |
 | <img src="docs/screens/classic_off.png" width="256"> | Heat off; `A: on` — button A turns it on |
 | <img src="docs/screens/classic_dock.png" width="256"> | In the dock: holding 150 °C, charging |
 | <img src="docs/screens/classic_idle.png" width="256"> | The rest at 150 °C on a 5 V charger |
@@ -185,6 +185,8 @@ Iron:
 3. Copy `IRON.HEX` again. It becomes `IRON.RDY`. If the disk does not come back after a copy, unplug and replug the
    iron with the button held, and if the file does not read `.RDY`, copy it once more.
 4. Unplug the iron and plug it in again.
+
+Then put the iron in the station's dock: the station takes the iron it finds in its dock as its own.
 
 Copying:
 

@@ -82,6 +82,10 @@ bool ble_station_send_dock(void)
     return false;
 }
 
+void ble_station_disconnect(void)
+{
+}
+
 #endif
 
 /* The packet of the ring's bytes from tx_pos up to head, at most DATA_MAX; returns its length. */
