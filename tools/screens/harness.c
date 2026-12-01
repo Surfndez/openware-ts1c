@@ -26,7 +26,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "pd.h"
+#include "charger.h"
 #include "settings_station.c"
 #include "ui_station.c"
 
@@ -44,25 +44,13 @@ bool pair_station_docked(void) { return docked && link.linked; }   /* as the fir
 bool pair_station_paired(void) { return paired; }
 bool pair_station_checking(void) { return checking; }
 void dock_station_force(uint8_t mode) { (void)mode; }
-/* The home screens' PD contract: none, as on the bench's USB port, so the dock gives what the iron takes from 5 V. */
+/* The home screens' PD contract: none, as on the bench's USB port; the PD page's is the charger's (charger.h). */
 uint32_t pd_contract_mv(void) { return 0; }
 uint32_t pd_budget_ma(void) { return 0; }
 
-/* The PD page's source: the owner's charger, a 12 V 3 A contract out of 5, 9, 12, 15 V 3 A, 20 V 3.25 A and two PPS. */
-#define FIXED(mv, ma)           ((uint32_t)(mv) / 50u << 10 | (uint32_t)(ma) / 10u)
-#define PPS(min_mv, max_mv, ma) (3u << 30 | (uint32_t)(max_mv) / 100u << 17 | (uint32_t)(min_mv) / 100u << 8 | (uint32_t)(ma) / 50u)
-
 void pd_status_get(struct pd_status *out)
 {
-    struct pd_status st = {
-        .state = PD_ST_READY, .cc = 2, .bc_lvl = 3, .rev = 3, .pdo_count = 7,
-        .pdo = { FIXED(5000, 3000), FIXED(9000, 3000), FIXED(12000, 3000), FIXED(15000, 3000), FIXED(20000, 3250),
-                 PPS(3300, 11000, 3000), PPS(3300, 21000, 3000) },
-        .req_pos = 3, .req_mv = 12000, .req_ma = 3000, .contract_mv = 12000, .contract_ma = 3000, .budget_ma = 2800,
-        .longest_us = 187,
-    };
-
-    *out = st;
+    *out = charger;
 }
 
 /* The iron's PD page: the iron on a charger with a 12 V 3 A contract out of 5, 9, 12 V 3 A, 15 V 2.67 A and 20 V 2 A. */

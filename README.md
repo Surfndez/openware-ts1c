@@ -43,6 +43,14 @@ Both update over USB as well (`tools/ts1c.py flash`) and keep a log and a record
 USB. The station and the iron must run the same release: the station does not accept the iron's telemetry from
 another one.
 
+## Try the interface without a station
+
+[The emulator](https://openware-project.github.io/openware-ts1c/emulator/) is the station's firmware itself, built for
+WebAssembly and put inside a drawing of the station: the screen is drawn by the same C that drives the panel, the
+encoder and the buttons A and B are read the way the station reads them, and the iron, its supercapacitor and the link
+to it are a model, so nothing gets hot. It is one file, `web/emulator/index.html`, which opens from a disk as well:
+`make emulator` builds it with emscripten.
+
 ## Station screens
 
 Seven home screens; the menu item Screen picks one, or hold B and turn the encoder.

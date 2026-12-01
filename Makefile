@@ -57,7 +57,7 @@ unzip -j CH579EVT.ZIP EVT/EXAM/SRC/StdPeriphDriver/inc/CH579SFR.h -d vendor/wch
 missing: $(filter-out $(wildcard $(WCH_FILES)),$(WCH_FILES))
 endef
 
-ifneq ($(filter app loader flash dist screens,$(MAKECMDGOALS)),)
+ifneq ($(filter app loader flash dist screens emulator,$(MAKECMDGOALS)),)
 ifneq ($(words $(wildcard $(WCH_FILES))),$(words $(WCH_FILES)))
 $(error $(WCH_MISSING))
 endif
@@ -93,7 +93,7 @@ check_sections = $(OBJDUMP) -h $(1) | awk '/^ *[0-9]+ / { name = $$2; getline; \
 
 .DEFAULT_GOAL := help
 
-.PHONY: help loader app dist fonts screens pdtest web flash info heat input log log-follow btlog fault dump screen station-env clean FORCE
+.PHONY: help loader app dist fonts screens emulator pdtest web flash info heat input log log-follow btlog fault dump screen station-env clean FORCE
 
 help:
 	@echo "BOARD=station (default) or BOARD=iron selects the board for every target below, e.g. make loader BOARD=iron"
@@ -103,6 +103,7 @@ help:
 	@echo "make app      build $(APP_HEX)"
 	@echo "make fonts    regenerate fw/app/fonts.c and fonts.h from vendor/fonts/, fw/app/dial_ring.h, fw/app/logo.c and fw/app/qr.c"
 	@echo "make screens  draw the station's home screens in every test state, the menu and the start screen with the firmware's code on this computer (host cc, Pillow) into build/screens/"
+	@echo "make emulator build web/emulator/index.html with emscripten (emcc) on this computer: the station's interface, the firmware's own code in WebAssembly, in a drawing of the station with a model of the iron, one file for a browser"
 	@echo "make pdtest   build and run the host test of fw/app/pd_msg.c (the PD messages, the choice of a PDO by either rule, CRC-32) on this computer"
 	@echo "make web      serve the Web Bluetooth app (web/) at http://localhost:8000 on this computer (Ctrl-C to stop)"
 	@echo "make dist     build both boards and write dist/STATION.HEX, IRON.HEX (for the Miniware updater), openware-ts1c-<version>-<board>-app.hex and SHA256SUMS"
@@ -138,7 +139,7 @@ fonts:
 # -Wno-asm-operand-widths: board.h's Cortex-M inline assembly, in functions the host never calls.
 SCREENS_HARNESS := build/screens/harness
 
-$(SCREENS_HARNESS): tools/screens/harness.c fw/app/ui_station.c fw/app/settings_station.c fw/app/home_station.c \
+$(SCREENS_HARNESS): tools/screens/harness.c tools/screens/charger.h fw/app/ui_station.c fw/app/settings_station.c fw/app/home_station.c \
                     fw/app/oled.c fw/app/fonts.c fw/app/logo.c fw/app/qr.c fw/app/version.c $(wildcard fw/app/*.h fw/common/*.h)
 	mkdir -p $(@D)
 	cc -O1 -Wall -Wextra -Wno-asm-operand-widths -DBOARD_STATION -D__PACKED= -Ifw/app -Ivendor/wch -Ivendor/wch/ble \
@@ -146,6 +147,36 @@ $(SCREENS_HARNESS): tools/screens/harness.c fw/app/ui_station.c fw/app/settings_
 
 screens: $(SCREENS_HARNESS)
 	python3 tools/screens.py $< build/screens
+
+# The station's interface in a browser: the firmware's ui_station.c, settings_station.c, home_station.c, oled.c, fonts.c,
+# logo.c, qr.c and version.c built for WebAssembly over a model of the board and the iron (tools/emulator/proto.c),
+# into the one file web/emulator/index.html with the page of tools/emulator/shell.html; GitHub Pages serves it with web/.
+# The WCH register header is rewritten for it: every address 0x4000xxxx becomes offset xxxx of a buffer
+# (tools/emulator/overrides.h). EMCC is the emscripten compiler of this computer, not CROSS.
+EMCC       ?= emcc
+EMU_SFR_H  := build/emulator/CH579SFR.h
+EMU_VERSION := build/emulator/version
+EMU_SRC    := tools/emulator/proto.c fw/app/ui_station.c fw/app/settings_station.c fw/app/home_station.c fw/app/oled.c \
+              fw/app/fonts.c fw/app/logo.c fw/app/qr.c fw/app/version.c
+
+emulator: web/emulator/index.html
+
+$(EMU_SFR_H): vendor/wch/CH579SFR.h
+	mkdir -p $(@D)
+	sed -E 's/\(PUINT(8|16|32)V\)(0x4000([0-9A-Fa-f]{4})|\(0x4000([0-9A-Fa-f]{4})\))/(PUINT\1V)(proto_sfr + 0x\3\4)/' $< > $@
+
+# The version the page was last built with, rewritten only when $(VERSION) changes: a new one rebuilds the page.
+$(EMU_VERSION): FORCE
+	mkdir -p $(@D)
+	echo '$(VERSION)' | cmp -s - $@ || echo '$(VERSION)' > $@
+
+web/emulator/index.html: $(EMU_SRC) $(EMU_SFR_H) $(EMU_VERSION) tools/emulator/overrides.h tools/emulator/shell.html \
+                         tools/screens/charger.h $(wildcard fw/app/*.h fw/common/*.h)
+	mkdir -p $(@D)
+	$(EMCC) -O1 -Wall -Wextra -DBOARD_STATION -D__PACKED= '-DVERSION_STR="$(VERSION)"' -I$(dir $(EMU_SFR_H)) -Ifw/app \
+	    -Ivendor/wch/ble -include tools/emulator/overrides.h $(EMU_SRC) \
+	    -sENVIRONMENT=web -sSINGLE_FILE=1 -sEXPORTED_RUNTIME_METHODS=UTF8ToString,HEAPU8 \
+	    --shell-file tools/emulator/shell.html -o $@
 
 # The PD messages built for this computer (tools/pdtest/pd_msg_test.c and fw/app/pd_msg.c), run at once.
 PDTEST_BIN := build/pdtest/pd_msg_test

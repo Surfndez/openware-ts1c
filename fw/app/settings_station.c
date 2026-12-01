@@ -11,7 +11,9 @@
 #include "home_station.h"
 #include "settings_station.h"
 
+#ifndef RECORD_ADDR                             /* the browser emulator points it at a buffer (tools/emulator/overrides.h) */
 #define RECORD_ADDR         0x0003E800u         /* the first page of the DataFlash; the BLE library's SNV is not used (SNVAddr 0) */
+#endif
 #define SAVE_DELAY_TICKS    4800u               /* 3 s in ticks of 625 us, as the stock waits after a change */
 
 struct record {

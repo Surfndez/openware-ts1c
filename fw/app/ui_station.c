@@ -92,10 +92,14 @@
 #define LOGO_MS             2000u       /* the start screen shows the logo this long after the main loop starts */
 #define SAMPLE_TICKS        1600u       /* 1 s: the history takes one reading a second, however often the telemetry comes */
 #define ENC_TMR_CLK         (F_SYS_HZ / 1000u)  /* TMR2 period: the encoder is sampled at 1 kHz */
+#ifndef LOADER_VERSION_ADDR             /* the browser emulator points it and the NVIC registers at buffers (tools/emulator/overrides.h) */
 #define LOADER_VERSION_ADDR 0x1004u     /* the Miniware loader's version string, "1.80" */
+#endif
 
+#ifndef NVIC_ISER
 #define NVIC_ISER           (*(volatile uint32_t *)0xE000E100u)
 #define NVIC_ICPR           (*(volatile uint32_t *)0xE000E280u)
+#endif
 #define BACKLIGHT_CONTRAST  25          /* contrast = Back Light x 25 */
 
 #define LOW_VBAT_MV         2980        /* the iron's own low-charge threshold (REG_LOW_MV in heat.c): the Beep Low level */
