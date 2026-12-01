@@ -113,10 +113,40 @@ OpenWare — проект по переписыванию плохих прош�
 
 ## Приложение для телефона
 
-Веб-страница вместо станции: <https://vvzvlad.github.io/openware-ts1c/>. Откройте её в браузере с Web Bluetooth —
-Chrome на Android или на компьютере, [Bluefy](https://apps.apple.com/app/bluefy-web-ble-browser/id1492822055) на iPhone
-(в Safari Web Bluetooth нет) — и нажмите Connect; браузер покажет паяльник как `TS1C-XXXXXXXX`. Паяльник держит
-одну связь за раз, поэтому сначала выключите станцию: пока она работает, она держит паяльник, и телефон его не видит.
+Веб-страница вместо станции: <https://openware-project.github.io/openware-ts1c/>. Она говорит с паяльником по Bluetooth
+прямо из браузера (Web Bluetooth): на Android и на компьютере ничего ставить не нужно.
+
+| | | |
+|---|---|---|
+| <img src="docs/screens/app_flow_hold.png" width="200"> | <img src="docs/screens/app_dial_hold.png" width="200"> | <img src="docs/screens/app_graph_hold.png" width="200"> |
+| Power flow на уставке | Dial | Graph |
+| <img src="docs/screens/app_flow_charge.png" width="200"> | <img src="docs/screens/app_settings.png" width="200"> | <img src="docs/screens/app_pd.png" width="200"> |
+| Заряд от PD-зарядки на 12 V | Настройки | Страница PD паяльника |
+
+### Где работает
+
+| Устройство | Браузер | Что сделать |
+|---|---|---|
+| Android 6 и новее | Chrome | Ничего. Android может спросить, можно ли Chrome искать устройства поблизости (на старых версиях — использовать местоположение): разрешите |
+| iPhone, iPad | [Bluefy](https://apps.apple.com/app/bluefy-web-ble-browser/id1492822055), бесплатный | В Safari и во всех других браузерах на iOS Web Bluetooth нет: поставьте Bluefy и откройте страницу в нём |
+| Windows 10 1703 и новее | Chrome, Edge | Ничего |
+| macOS | Chrome, Edge | При первом нажатии Connect macOS спросит, можно ли браузеру Bluetooth: разрешите. Если отказали — включите браузер в «Системные настройки → Конфиденциальность и безопасность → Bluetooth». В Safari Web Bluetooth нет |
+| Linux | Chrome | Web Bluetooth там за флагом: откройте `chrome://flags/#enable-experimental-web-platform-features`, поставьте Enabled, перезапустите. Нужен BlueZ 5.41 или новее |
+| Любое | Brave | Web Bluetooth по умолчанию выключен: откройте `brave://flags/#brave-web-bluetooth-api`, поставьте Enabled, перезапустите |
+| Любое | Firefox | Web Bluetooth нет |
+
+Источники: [состояние реализации](https://github.com/WebBluetoothCG/web-bluetooth/blob/main/implementation-status.md)
+Web Bluetooth, задача Chromium про [разрешение Bluetooth в macOS](https://issues.chromium.org/issues/40148059), функция
+`brave-web-bluetooth-api` в brave-core (по умолчанию выключена на всех платформах).
+
+### Подключение
+
+Паяльник держит одну связь за раз, поэтому сначала выключите станцию: пока она работает, она держит паяльник, и телефон
+его не видит. Откройте страницу, нажмите Connect и выберите `TS1C-XXXXXXXX` в списке браузера. Пока связи нет, строка
+под экраном говорит почему: последняя ошибка Bluetooth и шаг, который идёт. После обновления браузер может до 10 минут
+держать старую версию страницы — обновите её.
+
+### Что умеет
 
 Приложение делает то же, что станция: семь главных экранов, разложенных под телефон (следующий — свайпом по экрану), − и
 + для рабочей температуры, кнопка включения и выключения нагрева, настройки Work Temp, Boost Temp, Idle Time, Temp Unit,
@@ -127,11 +157,12 @@ Temp Step и Screen, страница PD паяльника и его верси
 выключает нагрев, запущенный по Bluetooth, когда связь пропадает.
 
 `make web` запускает его на компьютере по адресу <http://localhost:8000>; `?demo=heat` (а также `off`, `hold`,
-`boost`, `idle`, `dock`, `charge`, `nolink`) показывает его на поддельном паяльнике.
+`boost`, `idle`, `dock`, `charge`, `nolink`) показывает его на поддельном паяльнике. Экраны выше — поддельный паяльник
+в состояниях `hold` и `charge`.
 
 ## Установка
 
-Скачайте `STATION.HEX` и `IRON.HEX` со страницы [релизов](https://github.com/vvzvlad/openware-ts1c/releases).
+Скачайте `STATION.HEX` и `IRON.HEX` со страницы [релизов](https://github.com/openware-project/openware-ts1c/releases).
 
 Обновлятор Miniware виден как USB-диск. Первый файл, скопированный на него после появления диска, он отвергает и
 переименовывает в `.ERR`, а следующий принимает и переименовывает в `.RDY`. Поэтому один и тот же файл копируется

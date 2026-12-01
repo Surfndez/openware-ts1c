@@ -2,7 +2,9 @@
 
 ## Структура проекта
 
-- Репозиторий публикуется как `openware-ts1c`: Gitea, оттуда зеркало на GitHub (решения — `docs/SPEC.md` §1, «Публикация»)
+- Репозиторий публикуется как `openware-ts1c`: Gitea `projects/openware-ts1c`, оттуда зеркало на GitHub в организацию
+  `openware-project` (решения — `docs/SPEC.md` §1, «Публикация»); зеркало Gitea пушит по старому адресу
+  `github.com/vvzvlad/openware-ts1c`, GitHub после переноса репозитория перенаправляет его на новый
 - `README.md`, `README.ru.md` — для пользователей: чем отличается от родной прошивки, экраны станции (картинки
   `docs/screens/*.png`, сняты `make screens`), установка, обновление, возврат на родную прошивку, сборка;
   `docs/development.md` — для разработчика: карта флеша, протокол USB, сервисы Bluetooth, отладка, версии и релизы;
@@ -366,7 +368,7 @@
   `web/devices/ts1c/` — паяльник: `protocol.js` — зеркало `ironos.h` (менять вместе), `link.js` — опрос и записи, как `ble_station.c`,
   `station.js` — логика `home_station.c` и `ui_station.c` без рисования, `settings.js` — настройки в localStorage (без Preheat, Back
   Light, No-PD Heat, дока и PD станции), `ui/` — экраны в SVG, `fake.js` — поддельный паяльник `?demo=heat|off|hold|boost|idle|dock|charge|nolink`.
-  `make web` — http://localhost:8000; на GitHub Pages его выкладывает `.github/workflows/pages.yml` при пуше в main. Проверка на живом
+  `make web` — http://localhost:8000; на GitHub Pages (https://openware-project.github.io/openware-ts1c/) его выкладывает `.github/workflows/pages.yml` при пуше в main. Проверка на живом
   паяльнике — Pixel 3 из Netmap (adb 10.31.41.11:5555): `adb reverse tcp:8000 tcp:8000`, Chrome на телефоне по http://localhost:8000,
   станцию на время — в загрузчик (`ts1c.py --board station reset --loader` на ВМ стенда, обратно — `reset`): пока станция на связи,
   паяльник в эфире не виден (донгл ВМ за 8 с его не услышал, со станцией в загрузчике — услышал). Пока связи нет, под экраном —

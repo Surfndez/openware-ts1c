@@ -115,11 +115,40 @@ and the iron's.
 
 ## Phone app
 
-A web page that takes the station's place: <https://vvzvlad.github.io/openware-ts1c/>. Open it in a browser with Web
-Bluetooth — Chrome on Android or on a computer, [Bluefy](https://apps.apple.com/app/bluefy-web-ble-browser/id1492822055)
-on an iPhone (Safari has no Web Bluetooth) — and press Connect; the browser lists the iron as `TS1C-XXXXXXXX`. The
-iron holds one link at a time, so switch the station off first: while it runs, it holds the iron and the phone does not
-see it.
+A web page that takes the station's place: <https://openware-project.github.io/openware-ts1c/>. It talks to the iron
+over Bluetooth from the browser (Web Bluetooth): nothing to install on Android or a computer.
+
+| | | |
+|---|---|---|
+| <img src="docs/screens/app_flow_hold.png" width="200"> | <img src="docs/screens/app_dial_hold.png" width="200"> | <img src="docs/screens/app_graph_hold.png" width="200"> |
+| Power flow at the setpoint | Dial | Graph |
+| <img src="docs/screens/app_flow_charge.png" width="200"> | <img src="docs/screens/app_settings.png" width="200"> | <img src="docs/screens/app_pd.png" width="200"> |
+| Charging from a 12 V PD charger | Settings | The iron's PD page |
+
+### Where it runs
+
+| Device | Browser | What to do |
+|---|---|---|
+| Android 6 or newer | Chrome | Nothing. Android may ask to let Chrome find nearby devices (on older versions, use the location): allow it |
+| iPhone, iPad | [Bluefy](https://apps.apple.com/app/bluefy-web-ble-browser/id1492822055), free | Safari and every other browser on iOS have no Web Bluetooth: install Bluefy and open the page in it |
+| Windows 10 1703 or newer | Chrome, Edge | Nothing |
+| macOS | Chrome, Edge | At the first Connect macOS asks whether the browser may use Bluetooth: allow it. If it was refused, turn the browser on in System Settings → Privacy & Security → Bluetooth. Safari has no Web Bluetooth |
+| Linux | Chrome | Web Bluetooth is behind a flag there: open `chrome://flags/#enable-experimental-web-platform-features`, set Enabled, relaunch. Needs BlueZ 5.41 or newer |
+| Any | Brave | Web Bluetooth is off by default: open `brave://flags/#brave-web-bluetooth-api`, set Enabled, relaunch |
+| Any | Firefox | No Web Bluetooth |
+
+Sources: the [implementation status](https://github.com/WebBluetoothCG/web-bluetooth/blob/main/implementation-status.md)
+of Web Bluetooth, the Chromium issue on the [macOS Bluetooth permission](https://issues.chromium.org/issues/40148059),
+the `brave-web-bluetooth-api` feature in brave-core (off by default on every platform).
+
+### Connecting
+
+The iron holds one link at a time, so switch the station off first: while it runs, it holds the iron and the phone does
+not see it. Open the page, press Connect and pick `TS1C-XXXXXXXX` in the browser's list. While there is no link, the
+line under the screen says why: the last Bluetooth error and the step under way. After an update the browser may keep
+the old version of the page for up to 10 minutes; reload it.
+
+### What it does
 
 It does what the station does: the seven home screens laid out for a phone (swipe across the screen for the next one),
 − and + for the working temperature, a button to turn the heat on and off, and the settings Work Temp, Boost Temp, Idle
@@ -131,11 +160,11 @@ working temperature and back. While the app is linked the phone's screen stays o
 over Bluetooth when the link is lost.
 
 `make web` serves it at <http://localhost:8000> on a computer; `?demo=heat` (also `off`, `hold`, `boost`, `idle`,
-`dock`, `charge`, `nolink`) runs it on a fake iron.
+`dock`, `charge`, `nolink`) runs it on a fake iron. The screens above are the fake iron's `hold` and `charge`.
 
 ## Install
 
-Download `STATION.HEX` and `IRON.HEX` from the [releases](https://github.com/vvzvlad/openware-ts1c/releases).
+Download `STATION.HEX` and `IRON.HEX` from the [releases](https://github.com/openware-project/openware-ts1c/releases).
 
 The Miniware updater shows up as a USB disk. It rejects the first file copied to it after it appears, renaming it to
 `.ERR`, and accepts the next one, renaming it to `.RDY`. So the same file is copied twice. Leave the `.ERR` file on
