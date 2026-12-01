@@ -2,8 +2,12 @@
 
 # openware-ts1c
 
+**[Попробуйте интерфейс в браузере, без прошивки!](https://openware-project.github.io/openware-ts1c/emulator/)**
+
+English version — [README.md](README.md)
+
 Альтернативная прошивка для беспроводной паяльной станции Miniware TS1C, и для базы, и для паяльника. Написана с
-нуля; как устроены родная прошивка и железо — в [docs/](docs/). English version — [README.md](README.md).
+нуля; как устроены родная прошивка и железо — в [docs/](docs/).
 
 OpenWare — проект по переписыванию плохих прошивок отличного железа Miniware. Вторая его прошивка —
 [openware-mhp50](https://github.com/vvzvlad/openware-mhp50) для мини-плитки MHP50.
@@ -239,7 +243,7 @@ unzip -j CH579EVT.ZIP EVT/EXAM/SRC/StdPeriphDriver/inc/CH579SFR.h -d vendor/wch
 Потом:
 
 ```sh
-make dist                  # обе платы: dist/openware-ts1c-<версия>-station.zip, -iron.zip, SHA256SUMS
+make dist                  # обе платы: dist/STATION.HEX, IRON.HEX, openware-ts1c-<версия>-*-app.hex, SHA256SUMS
 make app BOARD=iron        # один образ приложения
 make flash BOARD=station   # собрать и прошить по USB
 make help                  # остальное

@@ -2,9 +2,12 @@
 
 # openware-ts1c
 
+**[Try the interface in your browser, no flashing needed!](https://openware-project.github.io/openware-ts1c/emulator/)**
+
+Русская версия — [README.ru.md](README.ru.md)
+
 Alternative firmware for the Miniware TS1C cordless soldering station, for both the base station and the iron.
 Written from scratch; how the stock firmware and the hardware work is in [docs/](docs/) (in Russian).
-Русская версия — [README.ru.md](README.ru.md).
 
 OpenWare is a project to rewrite the bad firmware of Miniware's excellent hardware. Its other firmware:
 [openware-mhp50](https://github.com/vvzvlad/openware-mhp50) for the MHP50 mini hot plate.
@@ -243,7 +246,7 @@ unzip -j CH579EVT.ZIP EVT/EXAM/SRC/StdPeriphDriver/inc/CH579SFR.h -d vendor/wch
 Then:
 
 ```sh
-make dist                  # both boards: dist/openware-ts1c-<version>-station.zip, -iron.zip, SHA256SUMS
+make dist                  # both boards: dist/STATION.HEX, IRON.HEX, openware-ts1c-<version>-*-app.hex, SHA256SUMS
 make app BOARD=iron        # one application image
 make flash BOARD=station   # build and flash over USB
 make help                  # the rest
