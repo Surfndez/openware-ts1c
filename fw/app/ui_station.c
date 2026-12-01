@@ -44,8 +44,10 @@
 #include "CH57xBLE_LIB.H"
 
 #include "../common/board.h"
+#include "../common/log.h"
 #include "../common/ts1c.h"
 #include "ble_station.h"
+#include "buzzer_station.h"
 #include "dock_station.h"
 #include "fonts.h"
 #include "home_station.h"
@@ -79,6 +81,9 @@
 #define NVIC_ICPR           (*(volatile uint32_t *)0xE000E280u)
 #define BACKLIGHT_CONTRAST  25          /* contrast = Back Light x 25 */
 
+#define LOW_VBAT_MV         2980        /* the iron's own low-charge threshold (REG_LOW_MV in heat.c): the Beep Low level */
+#define LOW_REARM_MV        3080        /* the supercapacitor's average from this up arms Beep Low again */
+
 #define MENU_ROWS           4           /* rows of the menu list under the band, MENU_ROW_H pixels each from MENU_Y */
 #define MENU_Y              16          /* the first row under the yellow band (rows 0..15) */
 #define MENU_ROW_H          12
@@ -108,14 +113,15 @@ enum temp { TEMP_WORK, TEMP_PREHEAT, TEMP_BOOST, TEMP_COUNT };
 enum item {
     ITEM_HOME = -1,
     ITEM_WORK, ITEM_BOOST, ITEM_PREHEAT, ITEM_IDLE_TIME, ITEM_UNIT, ITEM_STEP,
-    ITEM_LIGHT, ITEM_SCREEN, ITEM_NOPD, ITEM_PD, ITEM_VERSIONS, ITEM_APP, ITEM_COUNT
+    ITEM_LIGHT, ITEM_SCREEN, ITEM_NOPD, ITEM_BEEP_START, ITEM_BEEP_READY, ITEM_BEEP_LOW, ITEM_PD, ITEM_VERSIONS, ITEM_APP, ITEM_COUNT
 };
 
 static const char *const item_label[ITEM_COUNT] = {
     [ITEM_WORK] = "Work Temp", [ITEM_BOOST] = "Boost Temp", [ITEM_PREHEAT] = "Preheat Temp",
     [ITEM_IDLE_TIME] = "Idle Time", [ITEM_UNIT] = "Temp Unit",
     [ITEM_STEP] = "Temp Step", [ITEM_LIGHT] = "Back Light", [ITEM_SCREEN] = "Screen",
-    [ITEM_NOPD] = "No-PD Heat", [ITEM_PD] = "PD", [ITEM_VERSIONS] = "Versions", [ITEM_APP] = "Mobile app",
+    [ITEM_NOPD] = "No-PD Heat", [ITEM_BEEP_START] = "Beep Start", [ITEM_BEEP_READY] = "Beep Ready",
+    [ITEM_BEEP_LOW] = "Beep Low", [ITEM_PD] = "PD", [ITEM_VERSIONS] = "Versions", [ITEM_APP] = "Mobile app",
 };
 
 static int menu_item = ITEM_HOME;       /* the selected item, ITEM_HOME outside the menu */
@@ -297,6 +303,21 @@ static int div_round(int a, int b)
     return (a + b / 2) / b;
 }
 
+/* The On/Off setting of the menu item: No-PD Heat and the beeps. */
+static uint8_t *item_flag(int item)
+{
+    switch (item) {
+    case ITEM_BEEP_START:
+        return &station_settings.beep_start;
+    case ITEM_BEEP_READY:
+        return &station_settings.beep_ready;
+    case ITEM_BEEP_LOW:
+        return &station_settings.beep_low;
+    default:
+        return &station_settings.nopd_heat;
+    }
+}
+
 /* How the value of a menu item is shown: a temperature (the degree sign and the unit after it), the unit itself, plain. */
 enum value_kind { VALUE_NONE, VALUE_DEGREE, VALUE_UNIT, VALUE_PLAIN };
 
@@ -333,7 +354,10 @@ static enum value_kind item_value(int item, char *text)
         put_str(text, home_station_names[set->screen]);
         return VALUE_PLAIN;
     case ITEM_NOPD:
-        put_str(text, set->nopd_heat ? "On" : "Off");
+    case ITEM_BEEP_START:
+    case ITEM_BEEP_READY:
+    case ITEM_BEEP_LOW:
+        put_str(text, *item_flag(item) ? "On" : "Off");
         return VALUE_PLAIN;
     default:
         *text = '\0';
@@ -750,7 +774,10 @@ static void menu_encoder_step(int dir, uint32_t now)
         iron = false;
         break;
     case ITEM_NOPD:
-        set->nopd_heat = dir > 0;
+    case ITEM_BEEP_START:
+    case ITEM_BEEP_READY:
+    case ITEM_BEEP_LOW:
+        *item_flag(menu_item) = dir > 0;
         iron = false;
         break;
     case ITEM_PD:
@@ -942,6 +969,52 @@ void ui_station_init(void)
     }
     oled_flush();
     logo_on = true;
+    if (station_settings.beep_start) {
+        log_printf("beep: start\n");
+        buzzer_beep(1);
+    }
+}
+
+/*
+ * The beeps that follow the iron, from each new reading of it: one when the heat-up ends, three when the supercapacitor
+ * is nearly empty. The ready beep comes once a heat-up: it is armed while the heat is off, the iron is docked or resting
+ * or not linked, or when the setpoint in force goes up (a new Work Temp, the boost), and disarmed by any reading at
+ * the setpoint or above it, so a joint that pulls the tip more than 5 deg C below the setpoint does not beep when the
+ * tip is back. The low-charge beep comes once a discharge,
+ * and is armed again by a charge or by the supercapacitor back well above the threshold.
+ */
+static void beeps_poll(const struct station_link *link)
+{
+    static enum phase last_phase = PH_NOLINK;
+    static bool ready_armed;
+    static int32_t last_sp;
+    static bool low_armed = true;
+    enum phase ph = home_station_phase(link, heat_on(link));
+    int32_t sp = link->linked ? link->tel[TS1C_TEL_REG_SP_C] : 0;
+    int vbat_mv = home_station_vbat_mv();
+
+    if (ph == PH_NOLINK || ph == PH_OFF || ph == PH_DOCK || ph == PH_IDLE || sp > last_sp) {
+        ready_armed = true;
+    }
+    last_sp = sp;
+    if (ph == PH_READY || ph == PH_COOL) {
+        if (ready_armed && last_phase == PH_HEAT && ph == PH_READY && station_settings.beep_ready) {
+            log_printf("beep: ready\n");
+            buzzer_beep(1);
+        }
+        ready_armed = false;            /* at the setpoint, by a heat-up or without one: the next beep needs a new one */
+    }
+    last_phase = ph;
+    if ((link->linked && link->tel[TS1C_TEL_CHARGE_STATE] == TS1C_TEL_CHARGE_ON) || vbat_mv >= LOW_REARM_MV) {
+        low_armed = true;
+    } else if (low_armed && link->linked && heat_on(link) && link->tel[TS1C_TEL_REG_SRC] == TS1C_TEL_SRC_CAP
+               && vbat_mv != 0 && vbat_mv < LOW_VBAT_MV) {
+        low_armed = false;
+        if (station_settings.beep_low) {
+            log_printf("beep: low supercap %dmV\n", vbat_mv);
+            buzzer_beep(3);
+        }
+    }
 }
 
 void ui_station_poll(uint32_t now_ms)
@@ -996,6 +1069,7 @@ void ui_station_poll(uint32_t now_ms)
             sample_at = reached(now, sample_at + SAMPLE_TICKS) ? now + SAMPLE_TICKS : sample_at + SAMPLE_TICKS;
             home_station_sample(link);
         }
+        beeps_poll(link);
     }
     if ((menu_item == ITEM_HOME ? home_station_animated(link) : menu_edit && menu_item == ITEM_PD) && reached(now, anim_at)) {
         anim_at = now + ANIM_TICKS;

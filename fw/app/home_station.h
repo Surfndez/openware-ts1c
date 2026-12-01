@@ -24,6 +24,13 @@ enum screen {
     SCREEN_COUNT
 };
 
+/*
+ * What the iron is doing, as the home screens show it in their band. PH_IDLE: the rest, reg holds the tip from the USB
+ * input (REG_SRC usb or to-usb) out of the dock (the station's sensor and the contacts of the same reading both say so)
+ * below the user's setpoint; on the 9-12 V wire it holds the user's and is heating or ready.
+ */
+enum phase { PH_NOLINK, PH_OFF, PH_DOCK, PH_IDLE, PH_HEAT, PH_COOL, PH_READY };
+
 /* The name of each, as the menu shows it. */
 extern const char *const home_station_names[];
 
@@ -32,6 +39,12 @@ extern const char *const home_station_names[];
  * and moves the average of the supercapacitor's voltage the screens show.
  */
 void home_station_sample(const struct station_link *link);
+
+/* The phase the home screens show for link now, whichever screen or menu is up; heat_on as for home_station_draw(). */
+enum phase home_station_phase(const struct station_link *link, bool heat_on);
+
+/* The average of the supercapacitor's voltage the screens show, in mV; 0 while there is no history. */
+int home_station_vbat_mv(void);
 
 /* The link is gone: the history and that average are emptied, the battery level shown is forgotten. */
 void home_station_clear(void);

@@ -29,6 +29,7 @@
 #include "../common/usb.h"
 #include "ble.h"
 #include "charge.h"
+#include "buzzer_station.h"
 #include "dock_station.h"
 #include "heat.h"
 #include "ironos.h"
@@ -115,6 +116,7 @@ int main(void)
     led_init();
 #else
     dock_station_init();
+    buzzer_init();
     ui_station_init();
 #endif
     pd_init();
@@ -152,6 +154,7 @@ int main(void)
         power_hold_poll(ticks * (1000u / TICK_HZ));
 #else
         pair_station_poll(ticks * (1000u / TICK_HZ));
+        buzzer_poll(ticks * (1000u / TICK_HZ));
         ui_station_poll(ticks * (1000u / TICK_HZ));
         pd_poll();
         power_poll(ticks * (1000u / TICK_HZ));

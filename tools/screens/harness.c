@@ -81,6 +81,7 @@ static void iron_snapshot(void)
     link.pd_valid = true;
 }
 
+void buzzer_beep(unsigned count) { (void)count; }
 bool pd_source_hv(void) { return true; }
 bool flash_erase_page(uint32_t addr) { (void)addr; return false; }
 bool flash_write(uint32_t addr, const uint8_t *data, uint16_t len) { (void)addr; (void)data; (void)len; return false; }

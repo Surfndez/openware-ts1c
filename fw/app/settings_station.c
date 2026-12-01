@@ -29,7 +29,7 @@ static uint32_t save_at;
 static const struct station_settings defaults = {
     .work_c = 300, .boost_c = 400, .preheat_c = 250, .idle_s = 2400,
     .fahrenheit = 0, .step = 1, .backlight = 5, .screen = SCREEN_FLOW,
-    .nopd_heat = 0,
+    .nopd_heat = 0, .beep_start = 1, .beep_ready = 1, .beep_low = 1,
 };
 
 /* The image has no memcpy: structures are copied by hand. */
@@ -74,7 +74,10 @@ static bool valid(const struct record *r)
            && in_range(s->step, SET_STEP_MIN, SET_STEP_MAX)
            && in_range(s->backlight, SET_LIGHT_MIN, SET_LIGHT_MAX)
            && s->screen < SET_SCREEN_COUNT
-           && s->nopd_heat <= 1u;
+           && s->nopd_heat <= 1u
+           && s->beep_start <= 1u
+           && s->beep_ready <= 1u
+           && s->beep_low <= 1u;
 }
 
 void settings_station_init(void)

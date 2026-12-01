@@ -26,14 +26,26 @@ from PIL import Image, ImageDraw
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BENCH_LOG = os.path.join(ROOT, 'tools', 'screens', 'bench.log')
 IRONOS_H = os.path.join(ROOT, 'fw', 'app', 'ironos.h')
+UI_STATION_C = os.path.join(ROOT, 'fw', 'app', 'ui_station.c')
+
+
+def menu_items():
+    """The menu items by name (WORK, PD, ...) to their index, in the order of enum item in ui_station.c."""
+    text = open(UI_STATION_C).read()
+    body = text[text.index('enum item {'):]
+    body = body[body.index('ITEM_HOME = -1,') + len('ITEM_HOME = -1,'):body.index('ITEM_COUNT')]
+    return {n: i for i, n in enumerate(re.findall(r'ITEM_(\w+)', body))}
+
+
+ITEM = menu_items()
 
 SCREENS = ['classic', 'budget', 'flow', 'dial', 'graph', 'sources', 'trend']     # enum screen in home_station.h
 STATES = ['heat', 'hold', 'dock', 'idle', 'off', 'nolink']
 # name, item, edit, saved, capped
-MENU = [('menu_list', 0, 0, 0, 0), ('menu_list_end', 11, 0, 0, 0), ('menu_work', 0, 1, 0, 0),
-        ('menu_limit', 2, 1, 0, 1), ('menu_saved', 0, 1, 1, 0), ('menu_time', 3, 1, 0, 0),
-        ('menu_nopd', 8, 1, 0, 0), ('menu_pd', 9, 1, 0, 0),
-        ('menu_pd_iron', 9, 1, 0, 0), ('menu_app', 11, 1, 0, 0)]
+MENU = [('menu_list', ITEM['WORK'], 0, 0, 0), ('menu_list_end', ITEM['APP'], 0, 0, 0), ('menu_work', ITEM['WORK'], 1, 0, 0),
+        ('menu_limit', ITEM['PREHEAT'], 1, 0, 1), ('menu_saved', ITEM['WORK'], 1, 1, 0), ('menu_time', ITEM['IDLE_TIME'], 1, 0, 0),
+        ('menu_nopd', ITEM['NOPD'], 1, 0, 0), ('menu_pd', ITEM['PD'], 1, 0, 0),
+        ('menu_pd_iron', ITEM['PD'], 1, 0, 0), ('menu_app', ITEM['APP'], 1, 0, 0)]
 IRON_PD_VIEW = {'menu_pd_iron'}                         # the PD page on the iron's view (its snapshot is in the harness)
 WORK_C = 300                                            # Work Temp of the firmware's default settings
 HEATER_OHM = 4.19

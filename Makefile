@@ -71,11 +71,11 @@ CFLAGS  := -mcpu=cortex-m0 -mthumb -Os -Wall -Wextra -ffreestanding -MMD -MP \
 
 LOADER_OBJ := $(addprefix $(BUILD)/loader/,main.o flash.o board.o usb.o startup.o)
 # ble_iron.c, sense.c, charge.c, led_iron.c, ble_station.c, oled.c, fonts.c, logo.c, qr.c, home_station.c, ui_station.c,
-# settings_station.c, dock_station.c and pair_station.c compile to nothing on the other board (BOARD_IRON, BOARD_STATION);
+# settings_station.c, dock_station.c, pair_station.c and buzzer_station.c compile to nothing on the other board (BOARD_IRON, BOARD_STATION);
 # i2c.c, pd.c and pd_msg.c are both's.
 APP_OBJ    := $(addprefix $(BUILD)/app/,main.o fault.o log.o board.o usb.o flash.o mem.o settings_station.o \
                 ble.o $(BLE_ROLE_OBJ) adc.o sense.o i2c.o charge.o heat.o led_iron.o oled.o fonts.o logo.o qr.o home_station.o \
-                ui_station.o dock_station.o pair_station.o pd.o pd_msg.o version.o startup.o)
+                ui_station.o dock_station.o pair_station.o buzzer_station.o pd.o pd_msg.o version.o startup.o)
 
 APP_HEX    := $(BUILD)/app/ts1c_app.hex
 INSTALL_HEX := $(BUILD)/ts1c_install.hex

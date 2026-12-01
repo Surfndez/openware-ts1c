@@ -32,7 +32,8 @@ STRINGS = {
                'NO PD', 'Off', 'On',                            # NO PD in place of OFF; the No-PD Heat item's values
                'Classic', 'Budget', 'Power flow', 'Dial', 'Graph', 'Sources', 'Trend',  # the Screen item's values
                'HW / FW', 'S: 1.80', 'P: --',                  # the Versions rows; the loader's version is "1.80"
-               'Mobile app'],                                   # the last menu item, the title of its QR page
+               'Mobile app',                                    # the last menu item, the title of its QR page
+               'Beep Start', 'Beep Ready', 'Beep Low'],         # the beep items
     'x5x7': [DIGITS, '.:+-mVW', '---',
              'A: on', 'search', 'searching', 'DOCK ', 'IDLE ', 'COOLING', 'COLD', 'HEATING', 'READY',
              'NO LINK',

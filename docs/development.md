@@ -20,9 +20,9 @@ Layout (flash and RAM constants are in `fw/common/ts1c.h`):
 |---|---|
 | 0x0000-0x3FFF | Miniware bootloader, never touched |
 | 0x4000-0x5FFF | loader (`fw/loader/`): vectors at 0x4000, the string at 0x4300 that makes the Miniware bootloader start it (`TS1C Pedestal APP` on the station, `TS1C Controler APP` on the iron), at most 8 KB |
-| 0x6000-0xF9FF | application (`fw/app/`, the Bluetooth demo below): image id at 0x601C; the code and data of this repository, except the station's font and logo data, which sit after the BLE library |
+| 0x6000-0xF9FF | application (`fw/app/`, the Bluetooth demo below): image id at 0x601C; the code and data of this repository, except what of the station sits after the BLE library |
 | 0xFA00-0xFBFF | left out of the image: the bench iron does not program this page (below) |
-| 0xFC00-0x3E7FF | application: the WCH BLE library (`.blelib`), then on the station the read-only data of the fonts and the logo (`.image_hi`) |
+| 0xFC00-0x3E7FF | application: the WCH BLE library (`.blelib`), then on the station `.image_hi`: the fonts', logo's and QR code's read-only data and the code of the home screens, the pairing and the buzzer |
 | 0x3E800-0x3EFFF | DataFlash; the loader may write [0x6000, 0x3F000); the station application keeps its menu settings and its paired iron's address in the page 0x3E800 |
 | RAM 0x20000100-0x20006FFF | data and bss of both images; 0x20000000-0x200000FF belongs to the Miniware bootloader's vector table |
 | RAM 0x20007000-0x200077FF | NOINIT area (`struct noinit`), survives every reset except power-on; the stack is below 0x20008000 |
@@ -226,8 +226,8 @@ station and the phone app (`web/`, below) are its clients.
   At home, while B is held, the encoder goes round the home screens (saved as the Screen item is) and leaves the
   target alone; that B's release opens no menu.
   B opens the menu with the stock station's items (V1.60) without Language and the disconnect, with Boost Temp,
-  Screen, No-PD Heat, PD and Mobile app items: Work Temp, Boost Temp, Preheat Temp, Idle Time (the time to the heat off, 30-2400 s), Temp Unit, Temp Step (1-25), Back Light
-  (1-10), Screen (Classic, Budget, Power flow, Dial, Graph, Sources, Trend), No-PD Heat (Off, On; Off by default), PD (the state of the USB-C power source: its PD state, the CC and its Type-C current, the contract and the dock's budget, the source's PDOs, the 5 V-only block, the longest service of the PD interrupt; redrawn every 250 ms while open), Versions (the Miniware loader's version and the station's,
+  Screen, No-PD Heat, Beep Start, Beep Ready, Beep Low, PD and Mobile app items: Work Temp, Boost Temp, Preheat Temp, Idle Time (the time to the heat off, 30-2400 s), Temp Unit, Temp Step (1-25), Back Light
+  (1-10), Screen (Classic, Budget, Power flow, Dial, Graph, Sources, Trend), No-PD Heat (Off, On; Off by default), Beep Start, Beep Ready, Beep Low (Off, On; On by default: the buzzer beeps once at start, once when a heat-up reaches the setpoint, three times when the supercapacitor falls below 2.98 V while the iron heats from it), PD (the state of the USB-C power source: its PD state, the CC and its Type-C current, the contract and the dock's budget, the source's PDOs, the 5 V-only block, the longest service of the PD interrupt; redrawn every 250 ms while open), Versions (the Miniware loader's version and the station's,
   `S: 1.80 vX.Y.Z`, and the iron's, `P: vX.Y.Z`, while linked; `+` after a build that is not exactly a tag), Mobile app (a QR code of
   the phone app's address, https://openware-project.github.io/openware-ts1c/, over the whole screen; the menu's 10 s
   timeout does not apply to it). It is a list of four rows with their values: a caret on the
@@ -396,7 +396,8 @@ The flash row 0xFA00-0xFAFF of the bench iron does not program: written word by 
 64 words take, at other places on every try, while the row 0xFB00-0xFBFF takes all 64 and erasing
 works. So the application leaves the page 0xFA00-0xFBFF out on both boards (`fw/app/link.ld`): its
 own code and data go below 0xFA00 (about 39 KB, the link fails when they outgrow it), the library
-from 0xFC00. The station's font and logo data (`fonts.o` and `logo.o` read-only data, `.image_hi`) sits after the library to leave room below.
+from 0xFC00. On the station `.image_hi` after the library holds the read-only data of `fonts.o`, `logo.o` and `qr.o` and the code
+of `home_station.o`, `pair_station.o` and `buzzer_station.o`, to leave room below (about 11.4 KB free there).
 
 ## Versions and releases
 

@@ -4,8 +4,8 @@
  * The flash row 0xFA00-0xFAFF of the bench iron does not program: word by word, 2 to 4 of its 64
  * words take, at other places on every try, while the row 0xFB00-0xFBFF takes all 64. The image
  * leaves the page 0xFA00-0xFBFF out on both boards: the code and data of this repository go below
- * it, the WCH BLE library above it, and after the library the station's font, logo and QR code data and pairing code
- * (.image_hi).
+ * it, the WCH BLE library above it, and after the library the station's font, logo and QR code data, pairing code,
+ * home screens and buzzer (.image_hi).
  */
 
 FLASH_ORIGIN = 0x00006000;
@@ -27,14 +27,16 @@ SECTIONS
         . = ALIGN(4);
     } > FLASH_LIB =0xFF
 
-    /* The station's fonts, start screen, QR code and pairing, which no longer fit below 0xFA00; empty on the iron (fonts.c,
-     * logo.c, qr.c and pair_station.c compile to nothing there). */
+    /* The station's fonts, start screen, QR code, pairing, home screens and buzzer, which no longer fit below 0xFA00; empty on
+     * the iron (fonts.c, logo.c, qr.c, pair_station.c, home_station.c and buzzer_station.c compile to nothing there). */
     .image_hi :
     {
         *fonts.o(.rodata*)
         *logo.o(.rodata*)
         *qr.o(.rodata*)
         *pair_station.o(.text* .rodata*)
+        *home_station.o(.text* .rodata*)
+        *buzzer_station.o(.text* .rodata*)
         . = ALIGN(4);
     } > FLASH_LIB =0xFF
 }

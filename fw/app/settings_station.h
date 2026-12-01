@@ -35,6 +35,9 @@ struct station_settings {
     uint8_t screen;             /* Screen: the home screen, enum screen in home_station.h, < SET_SCREEN_COUNT */
     uint8_t nopd_heat;          /* No-PD Heat: 1 = the heat may be turned on while the USB-C source offers no PD above 5 V */
     uint8_t iron_addr[6];       /* the paired iron's BLE address as the scan reports it (pair_station.c); all zero = none */
+    uint8_t beep_start;         /* Beep Start: 1 = one beep when the station starts */
+    uint8_t beep_ready;         /* Beep Ready: 1 = one beep when the heat-up ends (the home screen's HEATING to READY) */
+    uint8_t beep_low;           /* Beep Low: 1 = three beeps when the iron's supercapacitor is nearly empty */
 };
 
 /* The values in use; change them, then call settings_station_changed(). */

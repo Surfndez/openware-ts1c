@@ -255,13 +255,6 @@ static char *put_time(char *s, int secs)
 
 /* ---- the state, as the station derives it from the telemetry ---------------------------------------------------- */
 
-/*
- * PH_IDLE: the rest, reg holds the tip from the USB input (REG_SRC usb or to-usb) out of the dock (the station's
- * sensor and the contacts of the same reading both say so) below the user's setpoint; on the 9-12 V wire it holds the
- * user's and is heating or ready.
- */
-enum phase { PH_NOLINK, PH_OFF, PH_DOCK, PH_IDLE, PH_HEAT, PH_COOL, PH_READY };
-
 static const char *const phase_word[] = {
     [PH_NOLINK] = "NO LINK", [PH_OFF] = "OFF", [PH_DOCK] = "DOCK", [PH_IDLE] = "IDLE",
     [PH_HEAT] = "HEATING", [PH_COOL] = "COOLING", [PH_READY] = "READY",
@@ -338,7 +331,7 @@ static void state(struct st *st, const struct station_link *link, bool heat_on, 
     st->sc_ok = tel[TS1C_TEL_SC_OK] != 0;
     st->power_dw = tel[TS1C_TEL_POWER_DW];
     st->duty = tel[TS1C_TEL_DUTY_PERMILLE];
-    st->vbat_mv = hist_count != 0 ? div_round(vbat_avg, CAP_AVG_K) : (int)tel[TS1C_TEL_VBAT_MV];
+    st->vbat_mv = hist_count != 0 ? home_station_vbat_mv() : (int)tel[TS1C_TEL_VBAT_MV];
     st->vbus_mv = tel[TS1C_TEL_VBUS_MV];
     st->ibat_ma = ibat_charge ? div_round(ibat_avg, CAP_AVG_K) : (int)tel[TS1C_TEL_IBAT_MA];
     st->ibus_ma = tel[TS1C_TEL_IBUS_MA];
@@ -375,6 +368,19 @@ static void state(struct st *st, const struct station_link *link, bool heat_on, 
     }
     st->p_cap_avg_dw = n != 0 ? div_round(sum, (int)n) : 0;
     st->ph = phase(st);
+}
+
+enum phase home_station_phase(const struct station_link *link, bool heat_on)
+{
+    struct st st;
+
+    state(&st, link, heat_on, 0, false, false);
+    return st.ph;
+}
+
+int home_station_vbat_mv(void)
+{
+    return hist_count != 0 ? div_round(vbat_avg, CAP_AVG_K) : 0;
 }
 
 static bool off_or_nolink(const struct st *st)
