@@ -24,10 +24,11 @@ import {
 const TEL_PERIOD_MS = 250;      /* the telemetry is read again 0.25 s after a read ends */
 const PD_PERIOD_MS = 1000;      /* the PD snapshot is read again after a telemetry read, 1 s after its last read began */
 const RECONNECT_MS = 1000;      /* a connect that failed is tried again this long after */
+const IRON_OFF_S = 2400;        /* the iron's off timer out of the dock, s: 40 min, the station's constant (fw/app/ble_station.c), not a setting */
 
 /*
- * transport as above; appSettings() returns the app's side of the iron's settings, { offS, boostC }, read when the
- * write starts.
+ * transport as above; appSettings() returns the app's side of the iron's settings, { boostC }, read when the write
+ * starts.
  */
 export function createLink(transport, appSettings) {
     /* What the user interface reads, struct station_link (fw/app/ble_station.h). */
@@ -181,7 +182,7 @@ export function createLink(transport, appSettings) {
         const words = [];
 
         words[SET.PREHEAT_C] = preheat;
-        words[SET.OFF_S] = app.offS;
+        words[SET.OFF_S] = IRON_OFF_S;
         words[SET.BOOST_C] = app.boostC;
         await attempt(() => transport.write(SETTINGS, encodeSettings(words)), 'settings write');
     }

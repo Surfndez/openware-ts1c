@@ -586,10 +586,6 @@ export function createStation(link, settings) {
             settings.stepTemp('boostC', dir);
             settingsTouched(now, true);
         },
-        editIdle(dir, now) {
-            settings.stepIdle(dir);
-            settingsTouched(now, true);
-        },
         setFahrenheit(on, now) {
             settings.setFahrenheit(on);
             settingsTouched(now, false);

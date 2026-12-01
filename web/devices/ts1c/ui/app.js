@@ -74,7 +74,7 @@ export function mountApp(container, transport, store, demo = {}) {
     if (Number.isInteger(demo.screen) && SCREEN_NAMES[demo.screen]) {
         settings.setScreen(demo.screen);
     }
-    const link = createLink(transport, () => ({ offS: settings.values.idleS, boostC: settings.values.boostC }));
+    const link = createLink(transport, () => ({ boostC: settings.values.boostC }));
     const station = createStation(link, settings);
     const pages = createPages(container);
     const pd = pdPage(link);

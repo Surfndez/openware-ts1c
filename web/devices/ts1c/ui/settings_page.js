@@ -1,13 +1,12 @@
 /*
- * The station's menu as a phone list (fw/app/ui_station.c): Work Temp, Boost Temp, Idle Time (here the iron's off time,
- * settings.js), Temp Unit, Temp Step, Screen, and the PD and Versions pages of the iron. A change takes effect at once as the station's encoder
- * step does (station.js); the iron's side goes to it 0.5 s after the last change.
+ * The station's menu as a phone list (fw/app/ui_station.c): Work Temp, Boost Temp, Temp Unit, Temp Step, Screen, and
+ * the PD and Versions pages of the iron. A change takes effect at once as the station's encoder step does (station.js);
+ * the iron's side goes to it 0.5 s after the last change.
  */
 
 import {
     PDW, TEL, PD_STATE, PD_STATE_NAMES, PDW_PDOS, formatMilli, formatPdo, formatVersion, pdBudgetOf,
 } from '../protocol.js';
-import { idleText } from '../settings.js';
 import { SCREEN_NAMES } from '../station.js';
 import { h } from './dom.js';
 
@@ -43,7 +42,6 @@ export function settingsPage(station, settings, open, pdPage, versionsPage) {
     const value = () => h('span', { className: 'value' });
     const work = value();
     const boost = value();
-    const idle = value();
     const step = value();
     let page = null;
     const render = () => page.render();
@@ -67,7 +65,6 @@ export function settingsPage(station, settings, open, pdPage, versionsPage) {
     const list = h('ul', { className: 'list' },
         row('Work Temp', ...stepper(edit(station.editWork), work)),
         row('Boost Temp', ...stepper(edit(station.editBoost), boost)),
-        row('Idle Time', ...stepper(edit(station.editIdle), idle)),
         row('Temp Unit', unit.element),
         row('Temp Step', ...stepper(edit(station.editStep), step)),
         row('Screen', screen),
@@ -82,7 +79,6 @@ export function settingsPage(station, settings, open, pdPage, versionsPage) {
 
             work.textContent = `${settings.shownTemp('workC')}${u}`;
             boost.textContent = `${settings.shownTemp('boostC')}${u}`;
-            idle.textContent = idleText(v.idleS);
             step.textContent = `${v.step}${u}`;
             unit.render(v.fahrenheit ? 1 : 0);
             screen.value = String(v.screen);
