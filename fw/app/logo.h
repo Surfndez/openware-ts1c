@@ -14,6 +14,7 @@
 
 extern const uint8_t logo_frame[OLED_WIDTH * OLED_HEIGHT / 8];
 extern const uint8_t dock_frame[OLED_WIDTH * OLED_HEIGHT / 8];   /* NO PAIRED IRON: put the iron in the dock */
+extern const uint8_t dock_arrow[4];     /* the box of dock_frame's arrow: x0, y0, x1, y1, inclusive */
 
 #endif
 

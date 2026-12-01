@@ -226,9 +226,13 @@
   (`LOGO_MS`, время SysTick: идёт и без Bluetooth, TMOS — нет), ввод и связь в это время обрабатываются, рисуется — после логотипа. Там же
   `dock_frame` — экран станции без своего паяльника (`NO PAIRED IRON` в жёлтой полосе; станция сбоку, как на обложке родного
   руководства, с шахматной заливкой и молнией, паяльник над её пазом и стрелка вдоль паза; `Put the iron` / `in the dock`
-  шрифтом Terminus Bold 12): `draw()` в `ui_station.c` выводит его вместо любого главного экрана, пока своего паяльника нет
-  (`pair_station_paired()`), кроме времени проверки паяльника в доке (`pair_station_checking()`, там главный экран); проверка этого
-  захода кончилась без привязки — снова картинка, паяльник надо поставить заново; энкодер под картинкой ни уставку, ни вид не меняет
+  шрифтом Terminus Bold 12; `dock_arrow` — рамка стрелки): `draw()` в `ui_station.c` выводит его вместо любого главного экрана, пока
+  своего паяльника нет (`pair_station_paired()`), и после привязки в этот заход в док, пока от паяльника не пришло первое чтение
+  (`pair_wait` в `ui_station_poll()`: взводится без своего паяльника, снимается чтением, обрывом связи или снятием с дока —
+  переподключение уже привязанного паяльника её не взводит); пока паяльник в доке проверяется или прошёл проверку (`pair_station_checking()`,
+  `pair_station_docked()`), на месте стрелки — значок ожидания (8 точек по кругу, 3 из них крупные, сдвиг на одну раз в 250 мс,
+  `draw_waiting()`); на стенде: значок всю проверку (~8 с), потом сразу главный экран со связью; проверка этого захода кончилась
+  без привязки — снова стрелка, паяльник надо поставить заново; энкодер под картинкой ни уставку, ни вид не меняет
 - `fw/app/home_station.c` (только станция) — главные экраны по утверждённым макетам (`docs/SPEC.md` §1, картинки `home_*.png`,
   `graph_*.png`; в макетах — буквами, имена по `docs/SPEC.md` «Имена главных экранов»): Classic (жало крупно, уставка, мощность), Budget (Classic с полосой бюджета: сколько может дать активный вход против трат
   жала и ионистора), Power flow («приборка Приуса»: USB-C и док через свои ключи `TS1C_TEL_SWITCHES` сходятся в узле, к жалу — только
@@ -272,7 +276,7 @@
   форсаж (`iron_boosting()`: при связи вне дока по датчику станции `REG_SP_C` не 0, равна Boost Temp и не равна `SETPOINT_C`
   паяльника) — Boost Temp в той же единице. На главном экране, пока B зажата, энкодер листает виды
   главного экрана по кругу (пункт Screen, сохраняется, как из меню), уставку не трогает, и отпускание этой B меню не открывает. B — меню: пункты стока
-  V1.60 без Language и «Long press B to disconnect», с пунктами Boost Temp, Screen, No-PD Heat, Beep Start, Beep Ready, Beep Low, PD и Mobile app: Work Temp, Boost Temp, Preheat Temp, Idle Time, Temp Unit, Temp Step, Back Light, Screen (Classic, Budget, Power flow, Dial, Graph, Sources, Trend), No-PD Heat (Off, On; Off по умолчанию), Beep Start, Beep Ready, Beep Low (Off, On; On по умолчанию, энкодер + это On), PD, Versions, Mobile app, Reset (No/Yes: энкодер + это Yes; выход из правки на Yes — `settings_station_reset()`, все настройки по умолчанию и паяльник забыт, станция рвёт с ним связь и ждёт паяльник в доке; таймаут меню правку на Yes отменяет); навигация своя (`menu_edit`): B с
+  V1.60 без Language и «Long press B to disconnect», с пунктами Boost Temp, Screen, No-PD Heat, Beep Start, Beep Ready, Beep Low, PD и Mobile app: Work Temp, Boost Temp, Preheat Temp, Idle Time, Temp Unit, Temp Step, Back Light, Screen (Classic, Budget, Power flow, Dial, Graph, Sources, Trend), No-PD Heat (Off, On; Off по умолчанию), Beep Start, Beep Ready, Beep Low (Off, On; On по умолчанию, энкодер + это On), PD, Versions, Mobile app, Reset (No/Yes: энкодер + это Yes; выход из правки на Yes — `settings_station_reset()`, все настройки по умолчанию и паяльник забыт, станция рвёт с ним связь и ждёт паяльник в доке, меню уходит на главный экран, и там 2 с вместо текста картинки дока — рамка `Settings` / `reset` (`draw_reset_note()`); таймаут меню правку на Yes отменяет); навигация своя (`menu_edit`): B с
   главного экрана — список на первом пункте; в списке энкодер двигает выбор (упирается в края), A — правка выбранного, B —
   домой; в правке энкодер меняет значение сразу, A или B — обратно в список; на Versions, PD и Mobile app A показывает страницу; 10 с без
   ввода — домой (кроме страницы Mobile app). Температуры 100–400 °C (212–752 °F): Preheat ≤ Work (повышение упирается в Work,
@@ -428,7 +432,7 @@
   родного файла (и склеивает несколько); `tools/mkfont.py`, `tools/mkdial.py`, `tools/mklogo.py`, `tools/mkqr.py` — генераторы `fonts.c`, `dial_ring.h`, `logo.c` и `qr.c` (`make fonts`; `mkqr.py` нужен `segno`); `tools/screens.py` и
   `tools/screens/harness.c` — экраны станции на компьютере (`make screens`): код отрисовки прошивки (`ui_station.c`,
   `home_station.c`, `oled.c`, `fonts.c`), собранный хостовым `cc`, рисует все главные экраны в тестовых состояниях (телеметрия из
-  прогона паяльника `tools/screens/bench.log`), меню, стартовый экран (`logo.png`) и экран без своего паяльника (`noiron.png`, аргумент `noiron` харнесса) в `build/screens/` в цветах панели; `tools/btlog.py [--board station|iron]` —
+  прогона паяльника `tools/screens/bench.log`), меню, стартовый экран (`logo.png`) и экран без своего паяльника (`noiron.png`, `noiron_wait.png` со значком ожидания, `reset.png` с рамкой после Reset; аргументы харнесса `noiron`, `noiron-wait`, `reset`) в `build/screens/` в цветах панели; `tools/btlog.py [--board station|iron]` —
   приёмник лога сборки BTLOG=1 (`make btlog`), идёт на ВМ стенда системным python3 от root: сырой сокет HCI на `hci0`, пассивное
   сканирование без фильтра повторов (bleak не годится: в BlueZ ВМ нет AdvertisementMonitor, а ядро сканирует с фильтром
   повторов), поток склеивается по pos: пропуск — `[lost N bytes]` (`: ring overflow`, если стоит бит 7); назад на другой pos, чем у

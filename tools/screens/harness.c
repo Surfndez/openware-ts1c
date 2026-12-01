@@ -15,7 +15,8 @@
  * Every frame starts from an empty history.
  *
  * With the argument logo it reads nothing and writes the start screen, logo_frame copied into oled_fb as
- * ui_station_init() does; with noiron, the home screen of a station without an iron of its own.
+ * ui_station_init() does; with noiron, the home screen of a station without an iron of its own; with noiron-wait, the
+ * same while an iron in the dock is being checked; with reset, that screen with the note after Reset.
  *
  * ui_station.c and settings_station.c are included, not linked: draw() and the menu's state are static there, and the
  * settings start from the firmware's defaults. What they call beyond the drawing is stubbed below. The Versions page
@@ -32,15 +33,16 @@
 static struct station_link link;
 static bool docked;
 static bool paired = true;
+static bool checking;
 
 const struct station_link *ble_station_link(void) { return &link; }
 bool ble_station_set_temperature(uint16_t c) { (void)c; return false; }
 bool ble_station_send_settings(void) { return false; }
 bool ble_station_send_dock(void) { return false; }
 bool dock_station_iron_in(void) { return docked; }
-bool pair_station_docked(void) { return docked; }
+bool pair_station_docked(void) { return docked && link.linked; }   /* as the firmware's: only an iron on the link */
 bool pair_station_paired(void) { return paired; }
-bool pair_station_checking(void) { return false; }
+bool pair_station_checking(void) { return checking; }
 void dock_station_force(uint8_t mode) { (void)mode; }
 /* The home screens' PD contract: none, as on the bench's USB port, so the dock gives what the iron takes from 5 V. */
 uint32_t pd_contract_mv(void) { return 0; }
@@ -161,8 +163,10 @@ int main(int argc, char **argv)
     for (unsigned i = 0; i < TEMP_COUNT; i++) {
         temp_f[i] = c_to_f(*temp_c[i]);
     }
-    if (argc > 1 && strcmp(argv[1], "noiron") == 0) {
+    if (argc > 1 && (strcmp(argv[1], "noiron") == 0 || strcmp(argv[1], "noiron-wait") == 0 || strcmp(argv[1], "reset") == 0)) {
         paired = false;
+        checking = strcmp(argv[1], "noiron-wait") == 0;
+        show_reset = strcmp(argv[1], "reset") == 0;
         menu_item = ITEM_HOME;
         draw(&link);
         fwrite(oled_fb, 1, sizeof(oled_fb), stdout);

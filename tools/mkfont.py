@@ -34,7 +34,7 @@ STRINGS = {
                'HW / FW', 'S: 1.80', 'P: --',                  # the Versions rows; the loader's version is "1.80"
                'Mobile app',                                    # a menu item, the title of its QR page
                'Beep Start', 'Beep Ready', 'Beep Low',          # the beep items
-               'Reset', 'No', 'Yes'],                           # the last item and its values
+               'Reset', 'No', 'Yes', 'Settings', 'reset'],      # the last item, its values and the note after it
     'x5x7': [DIGITS, '.:+-mVW', '---',
              'A: on', 'search', 'searching', 'DOCK ', 'IDLE ', 'COOLING', 'COLD', 'HEATING', 'READY',
              'NO LINK',

@@ -1,8 +1,9 @@
 /*
  * The station's user interface: the home screen (home_station.c, one of seven layouts picked by the Screen item), the
  * menu, and the encoder and the buttons. At start the panel shows the OpenWare logo (logo.c) until 2 s after the main
- * loop starts. A station without an iron of its own shows the dock screen (logo.c) in place of the home screen, except
- * while an iron in its dock is being checked.
+ * loop starts. A station without an iron of its own shows the dock screen (logo.c) in place of the home screen; an iron
+ * put in the dock turns its arrow into a waiting sign, and the home screen comes once the iron has passed the check and
+ * its first reading is in.
  *
  * The controls, after the stock station's (docs/station.md 3.4): the encoder moves the target temperature (Work Temp
  * of the settings) by Temp Step a step, in the unit of Temp Unit; 0.5 s after the last step, if the iron is heating,
@@ -100,12 +101,15 @@ static uint32_t send_at;
 static bool redraw;
 static bool iron_docked;                /* dock_station_iron_in() at the last poll */
 static bool iron_ours_docked;           /* pair_station_docked() at the last poll */
-static bool no_iron_up;                 /* no_iron() at the last poll */
+static unsigned dock_shown;             /* dock_state() at the last poll */
+static bool pair_wait;                  /* the iron was paired in this stay in the dock and no reading of it came yet */
 static unsigned anim;                   /* the chevrons' phase of the home screen */
 static bool show_target;                /* heat off: the home screen shows Work Temp until show_until */
 static uint32_t show_until;
 static bool show_nopd;                  /* heat off: the home screen shows NO PD until nopd_until */
 static uint32_t nopd_until;
+static bool show_reset;                 /* after Reset: the home screen shows "Settings reset" until reset_until */
+static uint32_t reset_until;
 static uint32_t anim_at;                /* the next redraw tick */
 static bool logo_on;                    /* the start screen is up, from ui_station_init() until LOGO_MS */
 
@@ -707,26 +711,78 @@ static void draw_menu(const struct station_link *link)
 }
 
 /*
- * The home screen gives way to the dock screen: no iron of its own, and no check of an iron in the dock running (the
- * dock empty, or the check of this stay over without a pairing: the iron has to be put in again).
+ * The home screen gives way to the dock screen while the station has no iron of its own, and after the iron put in the
+ * dock has been paired until its first reading comes (pair_wait), so that the home screen comes with the link.
  */
-static bool no_iron(void)
+static bool dock_screen(void)
 {
-    return !pair_station_paired() && !pair_station_checking();
+    return !pair_station_paired() || pair_wait;
+}
+
+/* The dock screen shows the waiting sign in place of its arrow: an iron in the dock is being checked, or has passed. */
+static bool dock_waiting(void)
+{
+    return pair_station_checking() || pair_station_docked();
+}
+
+/* 0: the home screen; 1: the dock screen; 2: the dock screen with the waiting sign. */
+static unsigned dock_state(void)
+{
+    return dock_screen() ? (dock_waiting() ? 2u : 1u) : 0u;
+}
+
+/* The waiting sign: eight dots on a ring in the arrow's box, three of them bigger, going round by one each anim step. */
+static void draw_waiting(void)
+{
+    static const int8_t ring[8][2] = { { 0, -5 }, { 4, -4 }, { 5, 0 }, { 4, 4 }, { 0, 5 }, { -4, 4 }, { -5, 0 }, { -4, -4 } };
+    int cx = (dock_arrow[0] + dock_arrow[2]) / 2;
+    int cy = (dock_arrow[1] + dock_arrow[3]) / 2;
+
+    oled_rect(dock_arrow[0], dock_arrow[1], dock_arrow[2], dock_arrow[3], OLED_CLEAR);
+    for (unsigned i = 0; i < 8u; i++) {
+        int x = cx + ring[i][0];
+        int y = cy + ring[i][1];
+
+        if (((anim + 8u - i) & 7u) < 3u) {
+            oled_rect(x - 1, y - 1, x, y, OLED_FILL);   /* the head and the two behind it */
+        } else {
+            oled_dot(x, y, OLED_FILL);
+        }
+    }
+}
+
+/*
+ * After Reset: a framed note in place of the text of the home screen, which is then the dock screen (the iron is
+ * forgotten); its picture stays on the left (the text starts at DOCK_TEXT_X 54 of tools/mklogo.py).
+ */
+static void draw_reset_note(void)
+{
+    oled_rect(48, 17, OLED_WIDTH - 1, OLED_HEIGHT - 1, OLED_CLEAR);
+    oled_rrect(54, 24, 122, 56);
+    oled_text(&font_ter12b, 88, 31, "Settings", OLED_MID, OLED_TOP_CAP);
+    oled_text(&font_ter12b, 88, 43, "reset", OLED_MID, OLED_TOP_CAP);
 }
 
 static void draw(const struct station_link *link)
 {
     oled_clear();
-    if (menu_item == ITEM_HOME && no_iron()) {
+    if (menu_item != ITEM_HOME) {
+        draw_menu(link);
+        return;
+    }
+    if (dock_screen()) {
         for (unsigned i = 0; i < sizeof(oled_fb); i++) {
             oled_fb[i] = dock_frame[i];         /* the image has no memcpy */
         }
-    } else if (menu_item == ITEM_HOME) {
+        if (dock_waiting()) {
+            draw_waiting();
+        }
+    } else {
         home_station_draw(link, heat_on(link), temp_shown(iron_boosting(link) ? TEMP_BOOST : TEMP_WORK), show_target,
                           show_nopd, anim);
-    } else {
-        draw_menu(link);
+    }
+    if (show_reset) {
+        draw_reset_note();
     }
 }
 
@@ -751,7 +807,8 @@ static void settings_touched(uint32_t now, bool iron)
 
 /*
  * The Reset item left on Yes: every setting back to its default and the paired iron forgotten (the station drops the
- * link and takes the iron put in its dock next); the deg F copies and the contrast follow the defaults.
+ * link and takes the iron put in its dock next); the deg F copies and the contrast follow the defaults. The menu goes
+ * home, which shows "Settings reset" for SHOW_TICKS.
  */
 static void factory_reset(uint32_t now)
 {
@@ -760,6 +817,9 @@ static void factory_reset(uint32_t now)
         temp_f[i] = c_to_f(*temp_c[i]);
     }
     oled_contrast((uint8_t)(station_settings.backlight * BACKLIGHT_CONTRAST));
+    menu_item = ITEM_HOME;
+    show_reset = true;
+    reset_until = now + SHOW_TICKS;
     redraw = true;
 }
 
@@ -851,7 +911,7 @@ static void encoder_step(int dir, uint32_t now)
         }
         return;
     }
-    if (no_iron()) {
+    if (dock_screen()) {
         return;                                     /* the dock screen shows neither the target nor the home screen picked */
     }
     if (keys[KEY_B].pressed) {
@@ -1078,9 +1138,14 @@ void ui_station_poll(uint32_t now_ms)
     }
     iron_docked = dock_station_iron_in();
     iron_ours_docked = pair_station_docked();
-    if (no_iron() != no_iron_up) {
-        no_iron_up = !no_iron_up;
-        redraw = true;                              /* the dock screen comes or goes */
+    if (!pair_station_paired()) {
+        pair_wait = true;                           /* a pairing now ends in the dock, held until the iron's reading */
+    } else if (link->linked || !pair_station_docked()) {
+        pair_wait = false;                          /* read, or the paired iron left the dock or the link */
+    }
+    if (dock_state() != dock_shown) {
+        dock_shown = dock_state();
+        redraw = true;                              /* the dock screen or its waiting sign comes or goes */
     }
     if (write_armed && reached(now, write_at)) {
         write_armed = false;
@@ -1106,6 +1171,10 @@ void ui_station_poll(uint32_t now_ms)
         show_nopd = false;
         redraw = true;
     }
+    if (show_reset && reached(now, reset_until)) {
+        show_reset = false;
+        redraw = true;
+    }
     if (settings_station_poll(now) && menu_item != ITEM_HOME) {
         menu_saved = true;
         redraw = true;
@@ -1121,7 +1190,8 @@ void ui_station_poll(uint32_t now_ms)
         }
         beeps_poll(link);
     }
-    if ((menu_item == ITEM_HOME ? home_station_animated(link) : menu_edit && menu_item == ITEM_PD) && reached(now, anim_at)) {
+    if ((menu_item == ITEM_HOME ? (dock_screen() ? dock_waiting() : home_station_animated(link))
+                                : menu_edit && menu_item == ITEM_PD) && reached(now, anim_at)) {
         anim_at = now + ANIM_TICKS;
         anim++;
         redraw = true;
