@@ -71,6 +71,20 @@ static inline void wdog_feed(void)
     R8_WDOG_COUNT = 0;
 }
 
+/*
+ * The RTC count (32768 Hz), read until two reads agree, as RTC_GetCycle32k() of the SDK: the counter runs on its own
+ * clock, and a single read can catch a carry half done (seen on the station as jumps of exactly 2048 and 4096 counts).
+ */
+static inline uint32_t rtc_count(void)
+{
+    uint32_t v;
+
+    do {
+        v = R32_RTC_CNT_32K;
+    } while (v != R32_RTC_CNT_32K);
+    return v;
+}
+
 /* From now on a watchdog overflow (about 1 s without wdog_feed) resets the chip. */
 void wdog_reset_enable(void);
 

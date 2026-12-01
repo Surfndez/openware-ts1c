@@ -6,7 +6,8 @@
  *   - SysTick and the system clock are left as board_init() and main() set them (CH57X_BLEInit there
  *     reprograms SysTick);
  *   - no sleep, no LED and key tasks, no bonding storage (SNVAddr 0), the chip's own MAC;
- *   - errors go to the log and leave Bluetooth off instead of hanging in while (1).
+ *   - errors go to the log and leave Bluetooth off instead of hanging in while (1);
+ *   - cfg.WindowWidening is BLE_WINDOW_WIDENING instead of 0 (the library then takes 2), see there.
  */
 
 #include <stdint.h>
@@ -24,6 +25,14 @@
 #define BLE_HEAP_SIZE       (8u * 1024u)
 #define BLE_BUF_NUMBER      7u      /* stock firmware */
 #define BLE_TX_NUM_EVENT    5u      /* stock firmware */
+/*
+ * Added to the receive window of a peripheral (the iron) around the anchor it expects, RTC counts (the library default is
+ * 2: a window of about +-6 counts, its early side growing by at most four times that over missed events). The library
+ * takes the anchor from the time of a packet received: on the bench an anchor once came 29 counts (0.9 ms, one packet and
+ * reply of the station) late, the iron listened too late for the station ever after, and the link ended by its
+ * supervision timeout. 128 counts (3.9 ms) cover four such rounds of packets in an event.
+ */
+#define BLE_WINDOW_WIDENING 128u
 
 #if defined(BOARD_IRON)
 #define BLE_CONNECT_NUMBER  0x01u           /* one link as peripheral */
@@ -73,8 +82,8 @@ static int32_t lse_start(void)
     uint32_t start;
 
     safe_write8(&R8_CK32K_CONFIG, R8_CK32K_CONFIG | RB_CLK_OSC32K_XT | RB_CLK_INT32K_PON | RB_CLK_XT32K_PON);
-    start = R32_RTC_CNT_32K;
-    while (R32_RTC_CNT_32K - start < LSE_RUN_COUNTS) {
+    start = rtc_count();
+    while (rtc_count() - start < LSE_RUN_COUNTS) {
         wdog_feed();
         usb_poll();
         cycles += systick_elapsed(&last);
@@ -180,6 +189,7 @@ bool ble_init(void)
     cfg.TxNumEvent = BLE_TX_NUM_EVENT;
     cfg.TxPower = LL_TX_POWEER_0_DBM;
     cfg.ConnectNumber = BLE_CONNECT_NUMBER;
+    cfg.WindowWidening = BLE_WINDOW_WIDENING;
     cfg.srandCB = random_seed;
     cfg.tsCB = chip_temperature_raw;
     status = BLE_LibInit(&cfg);
