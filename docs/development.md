@@ -109,8 +109,8 @@ release has these images ready in its zips: `STATION1.HEX`/`STATION2.HEX` and `I
 targets need neither.
 
 On the host `tools/ts1c.py` also does `read ADDR LEN [-o FILE]`, `reset [--loader]`,
-`screen ADDR OUT.png`, on the station `input enc+N|enc-N|a|b|dock-out|dock-in|dock-auto` (`make input KEY=...`: the encoder's steps or a
-short press of A or B, as if on the board) and, on the iron,
+`screen ADDR OUT.png`, on the station `input enc+N|enc-N|a|b|a-holdN|b-holdN|dock-out|dock-in|dock-auto` (`make input KEY=...`: the encoder's steps, a
+short press of A or B, or A or B held down N ms, as if on the board) and, on the iron,
 `heat off|rtip|otg|pulse`, `heat reg TEMP` (heating steps 1 to 3 below) and `input button-down|button-up|tap|tapN` (the
 handle's button held down, given back to its pin, or one or N short presses).
 
@@ -224,6 +224,9 @@ station and the phone app (`web/`, below) are its clients.
   show the new target for 2 s where they show `OFF`. The encoder is decoded in a 1 kHz timer interrupt (TMR2), so a
   fast turn loses no steps while a frame is drawn.
   A short press of A (released before 525 ms) turns the heat off (writes 0) or on (writes the target); taking the iron out of the dock turns the heat on with the target if it is off.
+  A or B held past 525 ms steps as the encoder, A down and B up, at once and every 500 ms after, for the first stations,
+  whose encoders lose steps; the steps of a held B do not go round the home screens, and a press of B in which the
+  encoder turns the home screen makes none (those before the turn are undone).
   Neither turns the heat on while neither the station's USB-C source nor the iron's (its telemetry, while linked) can
   give more than 5 V by PD and the No-PD Heat item is Off: the home screen shows `NO PD` for 2 s where it shows `OFF`.
   In the dock the station counts from the docking and again from every input at it: after Idle Time it sends the iron

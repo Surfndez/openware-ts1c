@@ -13,10 +13,13 @@
  * PD above 5 V and No-PD Heat is Off: the home screen shows NO PD for 2 s where it shows OFF.
  *
  * The encoder is decoded in the TMR2 interrupt, 1 kHz, so that no step is lost while the main loop draws a frame; the
- * main loop takes the steps it has counted. The buttons are polled from the main loop.
+ * main loop takes the steps it has counted. The buttons are polled from the main loop. A button held past the long
+ * press steps as the encoder, A down and B up, at once and every 500 ms after, for the first stations, whose encoders
+ * lose steps; the steps of a held B do not go round the home screens, and a press that woke the station makes none.
+ * A press of B in which the encoder turns the home screen makes no hold steps: those made before the turn are undone.
  *
  * At home, while B is held, the encoder goes round the home screens (the Screen item, saved as from the menu) and leaves
- * the target alone; that B's release opens no menu.
+ * the target alone, the hold's steps of that B included; that B's release opens no menu.
  *
  * Button B opens the menu: the stock station's items (docs/station.md 1.7) without Language and the disconnect, with
  * the Boost Temp, Screen, No-PD Heat, Beep Start, Beep Ready, Beep Low, PD, Mobile app and Reset items added; the navigation is not the stock's. The menu has two modes. In the list the encoder moves the
@@ -76,6 +79,7 @@
 
 #define DEBOUNCE_TICKS      32u         /* TMOS_GetSystemClock() ticks of 625 us: 20 ms */
 #define LONG_PRESS_TICKS    840u        /* 525 ms: the stock's threshold of a long press */
+#define HOLD_STEP_TICKS     800u        /* 500 ms: a button held past LONG_PRESS_TICKS steps as the encoder this often */
 #define WRITE_DELAY_TICKS   800u        /* 0.5 s after the last encoder step */
 #define MENU_TIMEOUT_TICKS  16000u      /* 10 s without input in the menu go home, except on the Mobile app page */
 #define ANIM_TICKS          400u        /* 250 ms: the redraw tick of an animated home screen */
@@ -167,7 +171,10 @@ struct key {
     bool raw;                           /* the last reading */
     uint32_t raw_since;
     uint32_t pressed_since;
-    bool woke;                          /* this press woke the sleeping station: its release does nothing */
+    bool woke;                          /* this press woke the sleeping station: its release does nothing, nor does its hold */
+    uint32_t step_at;                   /* held: TMOS ticks of its next hold step, as the encoder's, A -1, B +1 */
+    bool forced;                        /* REQ_INPUT holds it down until forced_until, whatever the pin reads */
+    uint32_t forced_until;
 };
 
 static struct key keys[KEY_COUNT] = { [KEY_A] = { .pin = PIN_KEY_A }, [KEY_B] = { .pin = PIN_KEY_B } };
@@ -176,6 +183,9 @@ static int enc_count;                   /* transitions since the last detent, + 
 static volatile int32_t enc_steps;      /* steps counted by TMR2_IRQHandler, + clockwise; only it writes */
 static int32_t enc_taken;               /* the part of enc_steps the main loop has acted on */
 static bool b_turned;                   /* the encoder changed the home screen while B was held: its release opens no menu */
+static bool hold_step;                  /* encoder_step() runs for a held button, not for the encoder */
+static uint16_t b_work_c;               /* Work Temp at B's press: back to it if the encoder turns the home screen in that press */
+static int b_work_f;
 
 /* True once the time now is at or past t (ticks of TMOS_GetSystemClock(), wrap-safe). */
 static bool reached(uint32_t now, uint32_t t)
@@ -937,8 +947,9 @@ static bool input_wakes(void)
 
 /*
  * One encoder step, +1 or -1: in the menu list it moves the selection, editing it changes the value of the item; at home
- * it moves the target, shown for 2 s, or with B held the next or the previous home screen, round. While the station
- * sleeps it only wakes it.
+ * it moves the target, shown for 2 s, or with B held (the encoder's own steps, not a held button's) the next or the
+ * previous home screen, round; the first such turn in a press of B undoes the target steps of that B's hold. While the
+ * station sleeps it only wakes it.
  */
 static void encoder_step(int dir, uint32_t now)
 {
@@ -957,7 +968,13 @@ static void encoder_step(int dir, uint32_t now)
     if (dock_screen()) {
         return;                                     /* the dock screen shows neither the target nor the home screen picked */
     }
-    if (keys[KEY_B].pressed) {
+    if (keys[KEY_B].pressed && !hold_step) {
+        if (!b_turned && (station_settings.work_c != b_work_c || temp_f[TEMP_WORK] != b_work_f)) {
+            station_settings.work_c = b_work_c;     /* B is held to pick the screen: its hold's steps are undone */
+            temp_f[TEMP_WORK] = b_work_f;
+            show_target = false;
+            work_changed(now);
+        }
         station_settings.screen = (uint8_t)((station_settings.screen + SET_SCREEN_COUNT + dir) % SET_SCREEN_COUNT);
         b_turned = true;
         settings_touched(now, false);
@@ -1075,8 +1092,10 @@ static void keys_poll(uint32_t now)
 
     for (unsigned i = 0; i < KEY_COUNT; i++) {
         struct key *k = &keys[i];
-        bool raw = (pins & k->pin) == 0;
+        bool forced = k->forced && !reached(now, k->forced_until);
+        bool raw = (pins & k->pin) == 0 || forced;
 
+        k->forced = forced;                         /* the hold ran out: the pin again */
         if (raw != k->raw) {
             k->raw = raw;
             k->raw_since = now;
@@ -1084,9 +1103,12 @@ static void keys_poll(uint32_t now)
             k->pressed = raw;
             if (raw) {
                 k->pressed_since = now;
+                k->step_at = now + LONG_PRESS_TICKS;
                 k->woke = input_wakes();            /* asleep, the press itself wakes, a long one too */
                 if (i == KEY_B) {
                     b_turned = false;
+                    b_work_c = station_settings.work_c;
+                    b_work_f = temp_f[TEMP_WORK];
                 }
             } else if (k->woke) {
                 k->woke = false;
@@ -1095,6 +1117,12 @@ static void keys_poll(uint32_t now)
             } else if (now - k->pressed_since < LONG_PRESS_TICKS) {
                 key_pressed(i, now);
             }
+        }
+        if (k->pressed && !k->woke && !(i == KEY_B && b_turned) && reached(now, k->step_at)) {
+            k->step_at += HOLD_STEP_TICKS;          /* held: A steps as the encoder turned down, B as turned up */
+            hold_step = true;
+            encoder_step(i == KEY_A ? -1 : 1, now);
+            hold_step = false;
         }
     }
 }
@@ -1338,8 +1366,13 @@ bool ui_station_usb_out(const struct usb_setup *req, const uint8_t *data, uint16
         for (; steps < 0; steps++) {
             encoder_step(-1, now);
         }
-    } else {
+    } else if (req->wIndex == 0) {
         key_pressed(req->wValue == INPUT_A ? KEY_A : KEY_B, now);
+    } else {
+        struct key *k = &keys[req->wValue == INPUT_A ? KEY_A : KEY_B];
+
+        k->forced = true;                           /* held down wIndex ms, through keys_poll() as the pin */
+        k->forced_until = now + (uint32_t)req->wIndex * 8u / 5u;
     }
     return true;
 }

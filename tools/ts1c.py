@@ -9,7 +9,8 @@
   ts1c.py screen ADDR OUT.png        station app: read the 1024-byte display framebuffer at ADDR (oled_fb) into a 128x64 PNG
   ts1c.py heat {off,rtip,otg,pulse}  iron app: heating off, tip resistance, SC8815 reverse 12 V, one 100 ms heater pulse (in otg only)
   ts1c.py heat reg TEMP              iron app: hold the tip at TEMP deg C (1..400) from the reverse 12 V; heat off stops it
-  ts1c.py input KEY                  station app: feed the user interface a control, KEY enc+N or enc-N (N encoder steps), a or b (a short press);
+  ts1c.py input KEY                  station app: feed the user interface a control, KEY enc+N or enc-N (N encoder steps), a or b (a short press),
+                                     a-holdN or b-holdN (held down N ms);
                                      dock-out, dock-in or dock-auto forces the dock sensor out, in, or back to the real one;
                                      iron app: button-down holds the handle's button, button-up gives it back to its pin,
                                      tap or tapN is one or N short presses (TAP_S down, TAP_S up)
@@ -380,6 +381,7 @@ def cmd_heat(args):
 def cmd_input(args):
     steps = None
     taps = None
+    hold_ms = None
     if args.key.startswith("enc"):
         try:
             steps = int(args.key[3:])
@@ -391,8 +393,12 @@ def cmd_input(args):
         taps = 1 if args.key == "tap" else int(args.key[3:]) if args.key[3:].isdigit() else 0
         if taps < 1:
             sys.exit("input tap needs a count of 1 or more: tap or tapN")
+    elif args.key[:6] in ("a-hold", "b-hold"):
+        hold_ms = int(args.key[6:]) if args.key[6:].isdigit() else 0
+        if not 1 <= hold_ms <= 65535:
+            sys.exit("input a-hold and b-hold need a time of 1..65535 ms: a-holdN or b-holdN")
     elif args.key not in INPUT_KEYS and args.key not in INPUT_DOCK_KEYS and args.key not in INPUT_BUTTON_KEYS:
-        sys.exit("input KEY is enc+N, enc-N, a, b, dock-out, dock-in, dock-auto (station), "
+        sys.exit("input KEY is enc+N, enc-N, a, b, a-holdN, b-holdN, dock-out, dock-in, dock-auto (station), "
                  "button-down, button-up, tap or tapN (iron)")
     dev = require_device()
     if args.key in INPUT_DOCK_KEYS:
@@ -407,6 +413,8 @@ def cmd_input(args):
             dev.ctrl_transfer(BMREQ_VENDOR_OUT, REQ_INPUT, INPUT_BUTTON, INPUT_BUTTON_KEYS["button-down"], None)
             time.sleep(TAP_S)
             dev.ctrl_transfer(BMREQ_VENDOR_OUT, REQ_INPUT, INPUT_BUTTON, INPUT_BUTTON_KEYS["button-up"], None)
+    elif hold_ms is not None:
+        dev.ctrl_transfer(BMREQ_VENDOR_OUT, REQ_INPUT, INPUT_KEYS[args.key[0]], hold_ms, None)
     elif steps is None:
         dev.ctrl_transfer(BMREQ_VENDOR_OUT, REQ_INPUT, INPUT_KEYS[args.key], 0, None)
     else:
@@ -530,7 +538,7 @@ def main():
     heat.add_argument("temp", nargs="?", type=int, help="setpoint in deg C, for reg only")
     heat.set_defaults(func=cmd_heat)
     inp = sub.add_parser("input")
-    inp.add_argument("key", help="station: enc+N, enc-N, a, b, dock-out, dock-in or dock-auto; "
+    inp.add_argument("key", help="station: enc+N, enc-N, a, b, a-holdN, b-holdN, dock-out, dock-in or dock-auto; "
                                  "iron: button-down, button-up, tap or tapN")
     inp.set_defaults(func=cmd_input)
     flash = sub.add_parser("flash")

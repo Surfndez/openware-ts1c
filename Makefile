@@ -110,7 +110,7 @@ help:
 	@echo "make flash    build the app and flash it over USB"
 	@echo "make info     print what the board reports over USB (loader or app, image id, reset reason)"
 	@echo "make heat     iron only: MODE=off (default), rtip, otg, pulse or reg switches the heating (tip resistance, SC8815 reverse 12 V, one 100 ms heater pulse in otg, hold TEMP=1..400 deg C in reg)"
-	@echo "make input    station: KEY=enc+N or enc-N (N encoder steps), a or b (a short press) feeds the user interface; dock-out, dock-in, dock-auto forces the dock sensor"
+	@echo "make input    station: KEY=enc+N or enc-N (N encoder steps), a or b (a short press), a-holdN or b-holdN (held N ms) feeds the user interface; dock-out, dock-in, dock-auto forces the dock sensor"
 	@echo "              iron: KEY=button-down holds the handle's button, button-up lets it go, tap or tapN gives one or N short presses"
 	@echo "make log      print the application log kept in the board RAM"
 	@echo "make log-follow  follow the application log over USB (Ctrl-C to stop)"
