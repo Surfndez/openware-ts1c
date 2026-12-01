@@ -47,7 +47,7 @@ another one.
 
 Seven home screens; the menu item Screen picks one, or hold B and turn the encoder.
 
-The yellow band on top names the phase: `NO IRON` (no iron of its own: put the iron in the dock), `NO LINK` (its iron not found), `OFF` (with `HOT` while the tip is still hot),
+The yellow band on top names the phase: `NO PAIRED IRON` (no iron of its own: put the iron in the dock), `NO LINK` (its iron not found), `OFF` (with `HOT` while the tip is still hot),
 `DOCK 150` (in the dock, holding the preheat temperature), `IDLE 150` (the rest on a 5 V charger), `HEATING`,
 `COOLING`, `READY`; while the tip is at the setpoint the whole band turns solid yellow. On the right: a lightning sign
 while the supercapacitor charges, its voltage and level, and the Bluetooth sign, crossed out without a link.

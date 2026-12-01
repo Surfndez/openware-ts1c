@@ -13,7 +13,7 @@
 #include "oled.h"
 
 extern const uint8_t logo_frame[OLED_WIDTH * OLED_HEIGHT / 8];
-extern const uint8_t dock_frame[OLED_WIDTH * OLED_HEIGHT / 8];   /* NO IRON: put the iron in the dock */
+extern const uint8_t dock_frame[OLED_WIDTH * OLED_HEIGHT / 8];   /* NO PAIRED IRON: put the iron in the dock */
 
 #endif
 
