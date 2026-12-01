@@ -22,7 +22,7 @@ The iron:
 | USB PD | Takes the highest fixed PDO | Takes up to 12 V, the PDO with the most power, so 9 V 2 A and 12 V 1.5 A count too. At 9-12 V it heats straight from the cable and charges between the pulses |
 | Low charge | Below 30 % the boost is off until a charge from PD or the dock | Heating from the supercapacitor below 2.98 V (the stock's 30 %), the boost is off and the iron holds the working temperature. Any charge, 5 V too, lifts it until the supercapacitor reads below 2.98 V again. Heating stops at 2.6 V |
 | Phone | Talks only to its station, over Miniware's own radio protocol | The [phone app](#phone-app) takes the station's place: the same screens and settings, the heat goes off when the phone disconnects. All telemetry goes out over Bluetooth |
-| Rest | Sleep temperature and sleep time, set on the station | No sleep: the accelerometer does not answer on the author's iron. On a 5 V charger out of the dock, with the station not linked, a short press of the button switches between the working temperature and a rest at 150 °C, in which it charges. The heat goes off after Idle Time (40 min by default) from the start or the last press |
+| Rest | Sleep temperature and sleep time, set on the station | In the dock the iron holds Preheat Temp, after Idle Time there (10 min by default) Idle Temp if it is lower (150 °C by default), after Sleep Time (30 min by default) it sleeps: the heat off, the station's display and the iron's LED dark, the dock still charges. A press or an encoder click on the station only wakes it; lifting the iron wakes it and turns the heat on. The count starts at docking and again at any input on the station. Out of the dock there is no sleep: the accelerometer does not answer on the author's iron. On a 5 V charger out of the dock, with the station not linked, a short press of the button switches between the working temperature and a rest at 150 °C, in which it charges. Out of the dock the heat goes off 40 min after the start, the last press or the lift (with the phone, after the app's Idle Time) |
 | Button | Held out of the dock: 400 °C. Three short presses: off | Held for longer than 0.5 s out of the dock: Boost Temp (400 °C by default). Three short presses: off. One press: on at the last temperature. While the station is linked, one press and three presses do nothing: the heat is the station's |
 | LED | Lit while it works; blinks 100 ms on, 100 ms off at a low charge, 1 s on, 1 s off in the dock or on a PD charge | Shows the supercapacitor's charge every 0.5 s: lit all the time on an empty one, the fuller, the shorter the flash |
 | Supercapacitor overheat | Its protection never fires: the second pair of thresholds overwrites the flag | The charge stops above 50 °C on the supercapacitor and when its sensor is open |
@@ -36,7 +36,7 @@ The station:
 | Dock contacts | Keep the last PD voltage, up to 20 V, for up to 300 ms after the iron is lifted | Off within 100 ms. A docked iron gets 5 V first and the higher voltage 2 s later: 12 V switched on at once tripped the dock's over-current protection |
 | Finding the iron | Connects to the paired iron; its scan list takes the first 7 devices it hears, so in a busy room the iron may not get in | Connects only to its own iron: the one put in its dock. The station checks that the iron's contacts lose power while the dock is off (before the dock power comes on, or by switching it off for a few seconds) and remembers that iron; nothing to press. Another iron that passes the check in the dock replaces it. If its iron shows dock power while the station's own dock is empty, it sits in another station's dock: the station forgets it and lets it go. A station without an iron of its own connects to none until one is put in its dock |
 | Buzzer | Beeps only while linked: once when the supercapacitor is low, three times when the heat stops on an empty one | One beep at start, one when a heat-up reaches the setpoint, three when the supercapacitor runs low (below 2.98 V while the iron heats from it), once a discharge; each has its menu item |
-| Menu | With Language, sleep temperature and time, "Long press B to disconnect" | Without them; with Boost Temp, Screen, No-PD Heat, Beep Start, Beep Ready, Beep Low, PD, Mobile app and Reset (turned to Yes and left, it puts every setting back to its default, forgets the paired iron and goes home showing `Settings reset` for 2 s). B opens the list, the encoder moves, A edits, A or B go back, B again goes home. Idle Time is the time to the heat off |
+| Menu | With Language, sleep temperature and time, "Long press B to disconnect" | Without Language and "Long press B to disconnect"; Idle Temp instead of the sleep temperature; with Boost Temp, Screen, No-PD Heat, Beep Start, Beep Ready, Beep Low, PD, Mobile app and Reset (turned to Yes and left, it puts every setting back to its default, forgets the paired iron and goes home showing `Settings reset` for 2 s). B opens the list, the encoder moves, A edits, A or B go back, B again goes home. Idle Time and Sleep Time are counted in the dock |
 | Settings | `config.TXT` on a USB disk; its defaults are written as macro names instead of numbers; Back Light above 10 overflows the contrast | Kept in the flash with a checksum; Back Light 1-10 |
 
 Both update over USB as well (`tools/ts1c.py flash`) and keep a log and a record of the last crash, readable over
@@ -105,7 +105,7 @@ dashed, the power below.
 
 <img src="docs/screens/trend_heat.png" width="256">
 
-The menu: four rows with their values, a scroll bar, `N/16` in the band; the item being edited has its value between
+The menu: four rows with their values, a scroll bar, `N/18` in the band; the item being edited has its value between
 ◂ ▸. The PD page shows the PD state, the CC line and its Type-C current, the contract and the dock's budget, the
 source's PDOs and the longest service of the PD interrupt; turning the encoder switches it between the station's USB-C
 and the iron's.
@@ -156,7 +156,7 @@ address.
 
 It does what the station does: the seven home screens laid out for a phone (swipe across the screen for the next one),
 − and + for the working temperature, a button to turn the heat on and off, and the settings Work Temp, Boost Temp, Idle
-Time, Temp Unit, Temp Step and Screen, the iron's PD page and its version. The settings are kept in the browser and
+Time (here the time to the heat off, 40 min by default), Temp Unit, Temp Step and Screen, the iron's PD page and its version. The settings are kept in the browser and
 written to the iron at every link. What belongs to the station's own hardware is not there: the dock, Preheat Temp,
 Back Light, the station's PD. There is no No-PD Heat either: with a phone the iron heats from any 5 V. On a 5 V
 charger out of the dock the heat button starts the rest at 150 °C; a press of the handle's button switches to the

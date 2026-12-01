@@ -80,7 +80,7 @@ export const SRC = Object.freeze({ CAP: 0, TO_USB: 1, USB: 2, TO_CAP: 3 });
 /* Words of the settings characteristic, enum ts1c_set, u16 LE each; the iron keeps them in RAM, factory values after a reset. */
 const SET_NAMES = [
     'PREHEAT_C',        /* the setpoint in the dock, deg C */
-    'OFF_S',            /* this long after the start of reg or the last press of the button: the heat off; 0 never */
+    'OFF_S',            /* this long after the start of reg, the lift or the last press of the button, not counting the time in the dock with the station linked: the heat off; 0 never */
     'BOOST_C',          /* the setpoint while the button is held out of the dock, deg C */
 ];
 export const SET = enumOf(SET_NAMES);

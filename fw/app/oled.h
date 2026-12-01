@@ -51,6 +51,9 @@ void oled_flush(void);
 /* 0..255. */
 void oled_contrast(uint8_t value);
 
+/* The panel on or off (the framebuffer and the contrast stay); a flush while it is off still writes the frame. */
+void oled_display(bool on);
+
 /* The drawing below changes the framebuffer only; coordinates outside the screen are clipped. */
 void oled_clear(void);
 void oled_dot(int x, int y, uint8_t colour);

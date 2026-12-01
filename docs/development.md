@@ -176,8 +176,9 @@ station and the phone app (`web/`, below) are its clients.
   with units is `enum ts1c_tel` in `fw/app/ironos.h`; the TS1C settings `9eae1101-9d0d-48c5-aa55-33e27f9bc533`,
   ours, read and write, three u16 (`enum ts1c_set`: the dock preheat setpoint in °C, the shutdown time in s, the boost
   setpoint in °C), written whole; and the TS1C dock word `9eae1102-9d0d-48c5-aa55-33e27f9bc533`, ours, read and
-  write, one u16 (1 while the station's dock sensor sees the iron in the dock), written by the station at every link and
-  every change and forgotten at the disconnect; and the iron's USB PD snapshot `9eae1103-9d0d-48c5-aa55-33e27f9bc533`,
+  write, four u16 (`enum ts1c_dockw`: 1 while the station's dock sensor sees the iron in the dock, the station's PD
+  contract in mV and the dock's budget in mA, 0 and 0 without PD, 1 while the station sleeps), written by the station at
+  every link and every change and forgotten at the disconnect; and the iron's USB PD snapshot `9eae1103-9d0d-48c5-aa55-33e27f9bc533`,
   ours, read only, 17 words of 4 bytes little-endian, read by offset (`enum ts1c_pdw`: PD state, the CC taken and its
   BC_LVL, the PD revision, the PDO count and the 7 raw source PDOs, the request and the contract in mV and mA, the longest
   service of the PD interrupt in µs), for a phone application and the station (the iron's view of its PD page, and
@@ -225,10 +226,14 @@ station and the phone app (`web/`, below) are its clients.
   A short press of A (released before 525 ms) turns the heat off (writes 0) or on (writes the target); taking the iron out of the dock turns the heat on with the target if it is off.
   Neither turns the heat on while neither the station's USB-C source nor the iron's (its telemetry, while linked) can
   give more than 5 V by PD and the No-PD Heat item is Off: the home screen shows `NO PD` for 2 s where it shows `OFF`.
+  In the dock the station counts from the docking and again from every input at it: after Idle Time it sends the iron
+  Idle Temp in place of Preheat Temp when it is lower (`ui: Ns in the dock, Idle Temp N C`), after Sleep Time it sleeps:
+  the heat off, the display off and the iron's tail LED off (`ui: Ns in the dock, asleep`). Asleep, a press or a turn
+  only wakes it (`ui: awake`); taking the iron out of the dock wakes it and turns the heat on.
   At home, while B is held, the encoder goes round the home screens (saved as the Screen item is) and leaves the
   target alone; that B's release opens no menu.
   B opens the menu with the stock station's items (V1.60) without Language and the disconnect, with Boost Temp,
-  Screen, No-PD Heat, Beep Start, Beep Ready, Beep Low, PD, Mobile app and Reset items: Work Temp, Boost Temp, Preheat Temp, Idle Time (the time to the heat off, 30-2400 s), Temp Unit, Temp Step (1-25), Back Light
+  Screen, No-PD Heat, Beep Start, Beep Ready, Beep Low, PD, Mobile app and Reset items: Work Temp, Boost Temp, Preheat Temp, Idle Time (the time in the dock to Idle Temp, 30-2400 s), Idle Temp (held in the dock after Idle Time when lower than Preheat Temp), Sleep Time (the time in the dock to the sleep, 30-2400 s), Temp Unit, Temp Step (1-25), Back Light
   (1-10), Screen (Classic, Budget, Power flow, Dial, Graph, Sources, Trend), No-PD Heat (Off, On; Off by default), Beep Start, Beep Ready, Beep Low (Off, On; On by default: the buzzer beeps once at start, once when a heat-up reaches the setpoint, three times when the supercapacitor falls below 2.98 V while the iron heats from it), PD (the state of the USB-C power source: its PD state, the CC and its Type-C current, the contract and the dock's budget, the source's PDOs, the 5 V-only block, the longest service of the PD interrupt; redrawn every 250 ms while open), Versions (the Miniware loader's version and the station's,
   `S: 1.80 vX.Y.Z`, and the iron's, `P: vX.Y.Z`, while linked; `+` after a build that is not exactly a tag), Mobile app (a QR code of
   the phone app's address, https://openware-project.github.io/openware-ts1c/, over the whole screen; the menu's 10 s
@@ -359,14 +364,16 @@ station and the phone app (`web/`, below) are its clients.
   in place, 0 is `off`, a larger value is refused with an ATT error; when the link is lost the heat
   stops if its last command (a start or a setpoint) came over Bluetooth, not after a USB command.
   Reading SetTemperature gives the setpoint held now, 0 unless `reg` runs.
-  Shutdown, no sleep: the shutdown time (2400 s at the factory) counts from the start of `reg` or the last press of the
-  handle's button, nothing else; then the heat is off (`heat: off at ...: ... since the start or the button`) until a
+  Shutdown, no sleep of its own: the shutdown time (2400 s at the factory, and from the station) counts from the start of
+  `reg`, the lift out of the dock or the last press of the handle's button, nothing else, and does not count the time in
+  the dock with the station linked, where the station's sleep turns the heat off; then the heat is off (`heat: off at
+  ...: ... since the start, the lift or the button`) until a
   press of the button with no station linked (it starts `reg` at the last setpoint, in work), SetTemperature or the
   station's lift. While the station is linked a single press and the three-press series do nothing (`heat: button, the
   station is linked: nothing` for the single one): the station controls the heat; the hold for the boost and the
   restart of the shutdown time stay. The tail LED (PB12, `led_iron.c`) shows the supercap's level: every 500 ms it is
   lit for a share that shrinks with the energy between 2.6 and 4.1 V, the whole period on an empty one, 25 ms on a full
-  one, all the time while the SC8815 does not answer. In the dock
+  one, all the time while the SC8815 does not answer, never while the station sleeps (its dock word). In the dock
   the setpoint is at most the preheat setting (250 °C at the factory, and at most 150 °C on USB). The settings are in the
   iron's RAM and are factory values after a reset: the station writes them at every link; a phone can change the
   shutdown time (0..60 min, 0 never) with the standard IronOS setting until the next reset or station link; values out

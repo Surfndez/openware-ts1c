@@ -19,7 +19,7 @@ struct record {
     uint16_t crc;                               /* CRC-16/AUG-CCITT of settings: poly 0x1021, init 0x1D0F */
 } __attribute__((aligned(4)));
 
-_Static_assert(sizeof(struct record) == 24u, "settings record size");
+_Static_assert(sizeof(struct record) == 28u, "settings record size");
 
 struct station_settings station_settings;
 
@@ -27,7 +27,7 @@ static bool save_armed;
 static uint32_t save_at;
 
 static const struct station_settings defaults = {
-    .work_c = 300, .boost_c = 400, .preheat_c = 250, .idle_s = 2400,
+    .work_c = 300, .boost_c = 400, .preheat_c = 250, .idle_s = 600, .idle_c = 150, .sleep_s = 1800,
     .fahrenheit = 0, .step = 1, .backlight = 5, .screen = SCREEN_FLOW,
     .nopd_heat = 0, .beep_start = 1, .beep_ready = 1, .beep_low = 1,
 };
@@ -70,6 +70,8 @@ static bool valid(const struct record *r)
            && in_range(s->boost_c, SET_TEMP_MIN_C, SET_TEMP_MAX_C)
            && in_range(s->preheat_c, SET_TEMP_MIN_C, s->work_c)
            && in_range(s->idle_s, SET_IDLE_MIN_S, SET_IDLE_MAX_S)
+           && in_range(s->idle_c, SET_TEMP_MIN_C, SET_TEMP_MAX_C)
+           && in_range(s->sleep_s, SET_IDLE_MIN_S, SET_IDLE_MAX_S)
            && s->fahrenheit <= 1u
            && in_range(s->step, SET_STEP_MIN, SET_STEP_MAX)
            && in_range(s->backlight, SET_LIGHT_MIN, SET_LIGHT_MAX)

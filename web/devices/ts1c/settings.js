@@ -1,8 +1,9 @@
 /*
  * The app's settings, those of the station's menu (fw/app/settings_station.c, the stepping of fw/app/ui_station.c) that
- * are not the station's hardware: Work Temp, Boost Temp, Idle Time, Temp Unit, Temp Step, Screen (no No-PD Heat: with a
- * phone the iron heats from any 5 V, docs/SPEC.md). Preheat Temp stays the iron's own (link.js writes back the value it
- * reads). The defaults and the ranges are the station's; a stored record with anything out of range gives the defaults,
+ * are not the station's hardware: Work Temp, Boost Temp, Temp Unit, Temp Step, Screen (no No-PD Heat: with a phone the
+ * iron heats from any 5 V, docs/SPEC.md), and Idle Time, which is not the station's item of that name: here it is the
+ * iron's off time (TS1C_SET_OFF_S), which the station keeps at a constant 40 min. Preheat Temp stays the iron's own
+ * (link.js writes back the value it reads). The defaults and the ranges are the station's, Idle Time's are the off time's; a stored record with anything out of range gives the defaults,
  * as the station's CRC or range check does.
  *
  * The store is injected: { load(key) -> object or null, save(key, object) } (shell/storage.js). No DOM, no navigator.
@@ -24,7 +25,7 @@ const KEY = 'ts1c.settings';
 const DEFAULTS = Object.freeze({
     workC: 300,             /* Work Temp: the home screen's setpoint, deg C */
     boostC: 400,            /* Boost Temp: the setpoint while the iron's button is held out of the dock, deg C */
-    idleS: 2400,            /* Idle Time: from the start of the heat or the last press of the iron's button to the heat off */
+    idleS: 2400,            /* Idle Time: from the start of the heat, the lift or the last press of the iron's button to the heat off */
     fahrenheit: false,      /* Temp Unit: deg F; the temperatures above stay in deg C */
     step: 1,                /* Temp Step, in the shown unit */
     screen: SCREEN.FLOW,    /* Screen: the home screen */

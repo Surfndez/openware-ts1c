@@ -103,6 +103,11 @@ void oled_contrast(uint8_t value)
     command(value);
 }
 
+void oled_display(bool on)
+{
+    command(on ? 0xAFu : 0xAEu);
+}
+
 void oled_init(void)
 {
     /* Idle levels first, then outputs at 20 mA as the stock firmware drives them. */

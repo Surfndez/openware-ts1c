@@ -6,8 +6,8 @@
  * first two; then it keeps the link and reads the telemetry again, 0.25 s after each read ends, without a log line, for
  * the user interface (ble_station.h), and the PD snapshot after a telemetry read when a second has passed since its last
  * read began. SetTemperature and the settings (settings_station.h) are written on the user interface's
- * request, between the reads, and the settings at every link. The dock sensor (dock_station_iron_in()) and the USB PD
- * contract (pd.c: its voltage and the dock's budget) are written to the iron's dock characteristic before the settings
+ * request, between the reads, and the settings at every link. The dock sensor (dock_station_iron_in()), the USB PD
+ * contract (pd.c: its voltage and the dock's budget) and the station's sleep are written to the iron's dock characteristic before the settings
  * at every link and, on the user interface's and pd_poll()'s request, at every change.
  * Which iron it connects to is decided by pair_station.c: the paired one, or, while an iron in the dock is looked for, any
  * one not turned down; the iron that is not the paired one gets no writes and is disconnected on pair_station.c's request
@@ -28,6 +28,7 @@
 #include "pair_station.h"
 #include "pd.h"
 #include "settings_station.h"
+#include "ui_station.h"
 #include "../common/log.h"
 
 #define SCAN_DURATION       2400u       /* 625 us units: 1.5 s per scan */
@@ -36,6 +37,7 @@
 #define CONN_TIMEOUT        100u        /* 10 ms units: 1 s */
 #define LINK_TIMEOUT        3200u       /* 625 us units: give up connecting after 2 s */
 #define TEL_PERIOD          400u        /* 625 us units: the telemetry is read again 0.25 s after a read ends */
+#define IRON_OFF_S          2400u       /* the iron's off timer out of the dock, s: 40 min from the start, the lift or a press of its button, not a setting */
 #define PD_PERIOD           1600u       /* 625 us units: the PD snapshot is read again after a telemetry read, 1 s after its last read began */
 
 #define START_DEVICE_EVT    0x0001u
@@ -348,9 +350,11 @@ static void settings_words(uint8_t out[TS1C_SET_SIZE])
 {
     uint16_t w[TS1C_SET_COUNT];
 
-    w[TS1C_SET_PREHEAT_C] = station_settings.preheat_c;
+    /* after Idle Time in the dock the iron holds the lower of Preheat Temp and Idle Temp */
+    w[TS1C_SET_PREHEAT_C] = ui_station_dock_idle() && station_settings.idle_c < station_settings.preheat_c
+                            ? station_settings.idle_c : station_settings.preheat_c;
     w[TS1C_SET_BOOST_C] = station_settings.boost_c;
-    w[TS1C_SET_OFF_S] = station_settings.idle_s;
+    w[TS1C_SET_OFF_S] = IRON_OFF_S;
     for (unsigned i = 0; i < TS1C_SET_COUNT; i++) {
         out[2u * i] = w[i] & 0xFFu;
         out[2u * i + 1u] = w[i] >> 8;
@@ -373,6 +377,7 @@ static void write_start(void)
         w[TS1C_DOCKW_IN] = dock_station_iron_in() ? 1u : 0u;
         w[TS1C_DOCKW_MV] = (uint16_t)pd_contract_mv();
         w[TS1C_DOCKW_BUDGET_MA] = (uint16_t)pd_budget_ma();
+        w[TS1C_DOCKW_SLEEP] = ui_station_asleep() ? 1u : 0u;
         for (unsigned i = 0; i < TS1C_DOCKW_COUNT; i++) {
             value[2u * i] = w[i] & 0xFFu;
             value[2u * i + 1u] = w[i] >> 8;

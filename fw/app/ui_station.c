@@ -25,8 +25,8 @@
  * selected; Versions, PD and Mobile app have no value, A shows their page instead. Reset shows No or Yes (+ Yes, - No):
  * leaving it with A or B on Yes sets every setting to its default and forgets the paired iron. 10 s without input go
  * home from either mode, except on the Mobile app page, and leave Reset as it was. Every change
- * is saved (settings_station.c); a change of the iron's settings (the temperatures and times) is also sent to the iron
- * 0.5 s after the last one (ble_station_send_settings()). The temperatures are kept in deg C; in deg F the encoder steps
+ * is saved (settings_station.c); a change of Preheat Temp or Boost Temp is also sent to the iron 0.5 s after the last one
+ * (ble_station_send_settings()); Idle Time, Idle Temp and Sleep Time stay on the station, which counts them (below). The temperatures are kept in deg C; in deg F the encoder steps
  * a deg F copy of each, so that a step of 1 deg F is not lost in the rounding. The menu is a list of four rows with
  * their values, a caret on the selected one and a scroll bar; the row being edited has its value between turn marks
  * and a dotted underline; "saved" in the band once a change is saved, and the ceiling named in place of the next row
@@ -37,6 +37,11 @@
  * (pd_status_get()), or of the iron's (the snapshot of its PD that the link carries); it redraws every 250 ms while open.
  * The Mobile app page is the whole screen: the QR code of the phone app's address (qr.c) on the left, the title and a hint
  * on the right; it stays until A or B, so that there is time to aim the phone.
+ *
+ * In the dock the station counts from the docking and again from every input at it: after Idle Time it sends the iron
+ * Idle Temp in place of Preheat Temp when it is lower, after Sleep Time it sleeps: the heat off, the display off and the
+ * sleep in the dock word, so the iron's LED goes out. Asleep, a press or a click only wakes it; the lift wakes it and,
+ * as always, turns the heat on.
  */
 
 #if defined(BOARD_STATION)
@@ -117,20 +122,25 @@ static bool show_reset;                 /* after Reset: the home screen shows "S
 static uint32_t reset_until;
 static uint32_t anim_at;                /* the next redraw tick */
 static bool logo_on;                    /* the start screen is up, from ui_station_init() until LOGO_MS */
+static uint32_t dock_since_ms;          /* SysTick ms of the docking or of the last input at the station while docked: the count of Idle Time and Sleep Time */
+static bool dock_idle;                  /* docked and Idle Time is up, asleep too: the iron holds Idle Temp if it is the lower */
+static bool asleep;                     /* docked and Sleep Time is up: the heat and the display are off, until an input or the lift */
+static bool input_seen;                 /* an input at the station since the last poll */
 
-/* The first TEMP_CHAIN temperatures, in this order, are each at most the one before; Boost stands apart from them. */
-enum temp { TEMP_WORK, TEMP_PREHEAT, TEMP_BOOST, TEMP_COUNT };
+/* The first TEMP_CHAIN temperatures, in this order, are each at most the one before; Boost and Idle stand apart from them. */
+enum temp { TEMP_WORK, TEMP_PREHEAT, TEMP_BOOST, TEMP_IDLE, TEMP_COUNT };
 #define TEMP_CHAIN          TEMP_BOOST
 
 enum item {
     ITEM_HOME = -1,
-    ITEM_WORK, ITEM_BOOST, ITEM_PREHEAT, ITEM_IDLE_TIME, ITEM_UNIT, ITEM_STEP,
+    ITEM_WORK, ITEM_BOOST, ITEM_PREHEAT, ITEM_IDLE_TIME, ITEM_IDLE_TEMP, ITEM_SLEEP_TIME, ITEM_UNIT, ITEM_STEP,
     ITEM_LIGHT, ITEM_SCREEN, ITEM_NOPD, ITEM_BEEP_START, ITEM_BEEP_READY, ITEM_BEEP_LOW, ITEM_PD, ITEM_VERSIONS, ITEM_APP, ITEM_RESET, ITEM_COUNT
 };
 
 static const char *const item_label[ITEM_COUNT] = {
     [ITEM_WORK] = "Work Temp", [ITEM_BOOST] = "Boost Temp", [ITEM_PREHEAT] = "Preheat Temp",
-    [ITEM_IDLE_TIME] = "Idle Time", [ITEM_UNIT] = "Temp Unit",
+    [ITEM_IDLE_TIME] = "Idle Time", [ITEM_IDLE_TEMP] = "Idle Temp", [ITEM_SLEEP_TIME] = "Sleep Time",
+    [ITEM_UNIT] = "Temp Unit",
     [ITEM_STEP] = "Temp Step", [ITEM_LIGHT] = "Back Light", [ITEM_SCREEN] = "Screen",
     [ITEM_NOPD] = "No-PD Heat", [ITEM_BEEP_START] = "Beep Start", [ITEM_BEEP_READY] = "Beep Ready",
     [ITEM_BEEP_LOW] = "Beep Low", [ITEM_PD] = "PD", [ITEM_VERSIONS] = "Versions", [ITEM_APP] = "Mobile app",
@@ -145,7 +155,7 @@ static uint32_t menu_until;             /* home at this time */
 static bool menu_saved;                 /* the last change has been saved, no input since */
 static bool menu_capped;                /* the last Preheat Temp step stopped at Work Temp, no input since */
 static uint16_t *const temp_c[TEMP_COUNT] = {
-    &station_settings.work_c, &station_settings.preheat_c, &station_settings.boost_c,
+    &station_settings.work_c, &station_settings.preheat_c, &station_settings.boost_c, &station_settings.idle_c,
 };
 static int temp_f[TEMP_COUNT];          /* the temperatures in deg F; the one the encoder steps while Temp Unit is deg F */
 
@@ -157,6 +167,7 @@ struct key {
     bool raw;                           /* the last reading */
     uint32_t raw_since;
     uint32_t pressed_since;
+    bool woke;                          /* this press woke the sleeping station: its release does nothing */
 };
 
 static struct key keys[KEY_COUNT] = { [KEY_A] = { .pin = PIN_KEY_A }, [KEY_B] = { .pin = PIN_KEY_B } };
@@ -201,6 +212,8 @@ static enum temp item_temp(int item)
         return TEMP_BOOST;
     case ITEM_PREHEAT:
         return TEMP_PREHEAT;
+    case ITEM_IDLE_TEMP:
+        return TEMP_IDLE;
     default:
         return TEMP_WORK;
     }
@@ -214,7 +227,7 @@ static int temp_shown(enum temp i)
 
 /*
  * Moves the temperature i one Temp Step up or down in the shown unit, within the stock's limits; raising stops at the
- * temperature above it, lowering takes the ones below down with it (Boost has neither). Then the unit that was not stepped is brought in line.
+ * temperature above it, lowering takes the ones below down with it (Boost and Idle have neither). Then the unit that was not stepped is brought in line.
  * true if raising stopped at the temperature above.
  */
 static bool temp_step(enum temp i, int dir)
@@ -345,10 +358,12 @@ static enum value_kind item_value(int item, char *text)
     case ITEM_WORK:
     case ITEM_BOOST:
     case ITEM_PREHEAT:
+    case ITEM_IDLE_TEMP:
         put_uint(text, (unsigned)temp_shown(item_temp(item)));
         return VALUE_DEGREE;
     case ITEM_IDLE_TIME:
-        v = set->idle_s;
+    case ITEM_SLEEP_TIME:
+        v = item == ITEM_IDLE_TIME ? set->idle_s : set->sleep_s;
         text = put_uint(text, v / 60u);
         *text++ = ':';
         *text++ = (char)('0' + v % 60u / 10u);
@@ -858,6 +873,15 @@ static void menu_encoder_step(int dir, uint32_t now)
         break;
     case ITEM_IDLE_TIME:
         set->idle_s = (uint16_t)clamp_int(set->idle_s + dir * SET_TIME_STEP_S, SET_IDLE_MIN_S, SET_IDLE_MAX_S);
+        iron = false;
+        break;
+    case ITEM_IDLE_TEMP:
+        temp_step(TEMP_IDLE, dir);
+        iron = false;
+        break;
+    case ITEM_SLEEP_TIME:
+        set->sleep_s = (uint16_t)clamp_int(set->sleep_s + dir * SET_TIME_STEP_S, SET_IDLE_MIN_S, SET_IDLE_MAX_S);
+        iron = false;
         break;
     case ITEM_UNIT:
         set->fahrenheit = dir < 0;                  /* + sets deg C, - sets deg F */
@@ -904,12 +928,23 @@ static void menu_input(uint32_t now)
     redraw = true;
 }
 
+/* An input at the station: while the station sleeps it only wakes it, and true is returned; the dock count starts again in ui_station_poll(). */
+static bool input_wakes(void)
+{
+    input_seen = true;
+    return asleep;
+}
+
 /*
  * One encoder step, +1 or -1: in the menu list it moves the selection, editing it changes the value of the item; at home
- * it moves the target, shown for 2 s, or with B held the next or the previous home screen, round.
+ * it moves the target, shown for 2 s, or with B held the next or the previous home screen, round. While the station
+ * sleeps it only wakes it.
  */
 static void encoder_step(int dir, uint32_t now)
 {
+    if (input_wakes()) {
+        return;
+    }
     if (menu_item != ITEM_HOME) {
         menu_input(now);
         if (menu_edit) {
@@ -948,12 +983,15 @@ static void heat_write(uint16_t c)
 /*
  * A short press and release of a button. At home B opens the menu on its first item, and A turns the heat off, or on
  * with the target. In the menu list A starts editing
- * the selected item and B goes home; while editing A and B go back to the list.
+ * the selected item and B goes home; while editing A and B go back to the list. While the station sleeps a press only wakes it.
  */
 static void key_pressed(unsigned key, uint32_t now)
 {
     const struct station_link *link = ble_station_link();
 
+    if (input_wakes()) {
+        return;
+    }
     if (menu_item != ITEM_HOME) {
         menu_input(now);
         if (menu_edit) {
@@ -1046,9 +1084,12 @@ static void keys_poll(uint32_t now)
             k->pressed = raw;
             if (raw) {
                 k->pressed_since = now;
+                k->woke = input_wakes();            /* asleep, the press itself wakes, a long one too */
                 if (i == KEY_B) {
                     b_turned = false;
                 }
+            } else if (k->woke) {
+                k->woke = false;
             } else if (i == KEY_B && b_turned) {
                 b_turned = false;
             } else if (now - k->pressed_since < LONG_PRESS_TICKS) {
@@ -1086,6 +1127,60 @@ void ui_station_init(void)
         log_printf("beep: start\n");
         buzzer_beep(1);
     }
+}
+
+/* The dock count starts at now_ms; Idle Time's Idle Temp and the sleep end, the iron and the display are told. */
+static void dock_count_restart(uint32_t now_ms)
+{
+    bool was_idle = dock_idle;
+    bool was_asleep = asleep;
+
+    dock_since_ms = now_ms;
+    dock_idle = false;
+    asleep = false;
+    if (was_asleep) {
+        log_printf("ui: awake\n");
+        oled_display(true);
+        ble_station_send_dock();                    /* the iron's LED comes on */
+        redraw = true;
+    }
+    if (was_idle) {
+        ble_station_send_settings();                /* Preheat Temp again */
+    }
+}
+
+/* Idle Time and Sleep Time in the dock: after Idle Time Idle Temp goes to the iron, after Sleep Time the heat and the display go off. */
+static void dock_timers_poll(const struct station_link *link, uint32_t now_ms)
+{
+    uint32_t held = now_ms - dock_since_ms;
+
+    if (!iron_docked || asleep) {
+        return;
+    }
+    if (!dock_idle && held >= (uint32_t)station_settings.idle_s * 1000u) {
+        dock_idle = true;
+        log_printf("ui: %lus in the dock, Idle Temp %u C\n", (unsigned long)(held / 1000u), (unsigned)station_settings.idle_c);
+        ble_station_send_settings();
+    }
+    if (held >= (uint32_t)station_settings.sleep_s * 1000u) {
+        asleep = true;
+        log_printf("ui: %lus in the dock, asleep\n", (unsigned long)(held / 1000u));
+        if (heat_on(link)) {
+            heat_write(0);
+        }
+        oled_display(false);
+        ble_station_send_dock();                    /* the iron's LED goes out */
+    }
+}
+
+bool ui_station_asleep(void)
+{
+    return asleep;
+}
+
+bool ui_station_dock_idle(void)
+{
+    return dock_idle;
 }
 
 /*
@@ -1137,7 +1232,13 @@ void ui_station_poll(uint32_t now_ms)
 
     encoder_poll(now);
     keys_poll(now);
-    if (dock_station_iron_in() != iron_docked) {
+    bool moved = dock_station_iron_in() != iron_docked;
+
+    if (input_seen || moved) {
+        dock_count_restart(now_ms);                 /* an input, the docking or the lift: the dock count starts again, the sleep ends */
+        input_seen = false;
+    }
+    if (moved) {
         ble_station_send_dock();                    /* the iron decides where to heat from by this word */
         redraw = true;                              /* the home screens show the sensor, also without a link */
     }
@@ -1146,6 +1247,7 @@ void ui_station_poll(uint32_t now_ms)
     }
     iron_docked = dock_station_iron_in();
     iron_ours_docked = pair_station_docked();
+    dock_timers_poll(link, now_ms);
     if (!pair_station_paired()) {
         pair_wait = true;                           /* a pairing now ends in the dock, held until the iron's reading */
     } else if (link->linked || !pair_station_docked()) {

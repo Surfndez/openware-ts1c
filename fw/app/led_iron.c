@@ -4,7 +4,7 @@
  * it is lit for a share of the period that shrinks as the level grows, the whole period on an empty supercapacitor
  * (LED_VBAT_EMPTY_MV) down to LED_MIN_ON_TICKS on a full one (LED_VBAT_FULL_MV, the charge's target). The level is by
  * energy (V^2), as the station's battery sign; while the SC8815 does not answer the voltage is not known and the LED
- * stays lit, as on an empty one.
+ * stays lit, as on an empty one. While the station sleeps (its dock word, charge_dock_word_sleep()) the LED stays out.
  */
 
 #if defined(BOARD_IRON)
@@ -14,6 +14,7 @@
 
 #include "CH57xBLE_LIB.H"
 #include "CH579SFR.h"
+#include "charge.h"
 #include "led_iron.h"
 #include "sense.h"
 #include "../common/board.h"
@@ -70,7 +71,7 @@ static uint32_t lit_ticks(void)
 
 void led_poll(void)
 {
-    bool on = TMOS_GetSystemClock() % LED_PERIOD_TICKS < lit_ticks();
+    bool on = !charge_dock_word_sleep() && TMOS_GetSystemClock() % LED_PERIOD_TICKS < lit_ticks();
 
     if (on != lit) {
         led_set(on);

@@ -64,8 +64,10 @@
  *     station pauses the dock power now and then (2.5 s after docking, 2 s after an over-current): the word does not follow
  *     it, so while the link holds the iron stays docked through the pause. A station reset drops the link (~1 s supervision
  *     timeout): the word is forgotten, the contacts decide, and its ~4 s power pause is a lift.
- *   - the off timer: TS1C_SET_OFF_S (not 0) seconds after the start of reg or the last press of the handle's button,
- *     whichever is later, the heat is turned off (on_ticks, 100 ms ticks); a press with no station linked starts reg again.
+ *   - the off timer: TS1C_SET_OFF_S (not 0) seconds after the start of reg, the lift out of the dock or the last press of
+ *     the handle's button, whichever is latest, the heat is turned off (on_ticks, 100 ms ticks); the time in the dock with
+ *     the station linked does not count, the station's sleep turns the heat off there; a press with no station linked
+ *     starts reg again.
  *   - the button (PA0, or held down over USB: REQ_INPUT INPUT_BUTTON, button.forced; button_poll()): held out of the dock
  *     past BUTTON_TAP_TICKS, the setpoint is TS1C_SET_BOOST_C (a tap
  *     gives no boost pulse; nor does a hold while the charge is low); out of the dock three
@@ -278,7 +280,7 @@ static struct {
 static bool reg_otg_asked;          /* reg's first cycle has asked charge.c for the reverse mode */
 /* a cycle on cap read the supercapacitor below REG_LOW_MV: no boost until a charge from any input runs (heat_tick()) */
 static bool low_charge;
-static uint32_t on_ticks;           /* 100 ms ticks since the start of reg or the last press of the button */
+static uint32_t on_ticks;           /* 100 ms ticks since the start of reg, the lift or the last press of the button, not in the dock with the station linked */
 static bool rest;                   /* out of the dock the iron is wanted on USB at the rest setpoint, charging */
 static const char *cap_why = "";    /* why the rest was cleared since reg_to_usb(): the reason of the way back to cap */
 
@@ -1227,14 +1229,17 @@ static void reg_tick(uint32_t ticks, bool reading)
     if (reg.dock_prev && !dock) {
         rest = false;
         cap_why = "out of the dock";
+        on_ticks = 0;                   /* the off timer starts again at the lift */
     }
     reg.dock_prev = dock;
     want_usb = no_rev || rest;
-    on_ticks++;
-    if (setting[TS1C_SET_OFF_S] != 0 && on_ticks >= setting[TS1C_SET_OFF_S] * 10u) {
-        log_printf("heat: off at %lus: %lus since the start or the button\n", tick_s, on_ticks / 10u);
-        heat_off();
-        return;
+    if (!dock || !charge_dock_word_valid()) {   /* in the dock the station's sleep turns the heat off, if it is linked */
+        on_ticks++;
+        if (setting[TS1C_SET_OFF_S] != 0 && on_ticks >= setting[TS1C_SET_OFF_S] * 10u) {
+            log_printf("heat: off at %lus: %lus since the start, the lift or the button\n", tick_s, on_ticks / 10u);
+            heat_off();
+            return;
+        }
     }
     switch (reg.src) {
     case HEAT_SRC_CAP:

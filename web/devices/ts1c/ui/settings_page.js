@@ -1,6 +1,6 @@
 /*
- * The station's menu as a phone list (fw/app/ui_station.c): Work Temp, Boost Temp, Idle Time, Temp Unit, Temp Step,
- * Screen, and the PD and Versions pages of the iron. A change takes effect at once as the station's encoder
+ * The station's menu as a phone list (fw/app/ui_station.c): Work Temp, Boost Temp, Idle Time (here the iron's off time,
+ * settings.js), Temp Unit, Temp Step, Screen, and the PD and Versions pages of the iron. A change takes effect at once as the station's encoder
  * step does (station.js); the iron's side goes to it 0.5 s after the last change.
  */
 

@@ -25,7 +25,7 @@
 #define IRONOS_BULK_DEVICE_ID       0x9eae1004u     /* read: u64 LE, the MAC in IronOS */
 #define IRONOS_BULK_TELEMETRY       0x9eae1100u     /* read: TS1C_TEL_COUNT x 4 bytes LE, TS1C only (enum ts1c_tel) */
 #define IRONOS_BULK_SETTINGS        0x9eae1101u     /* read, write: TS1C_SET_COUNT x u16 LE, TS1C only (enum ts1c_set) */
-/* read, write: TS1C_DOCKW_COUNT x u16 LE, TS1C only (enum ts1c_dockw): the station's dock sensor and its PD contract */
+/* read, write: TS1C_DOCKW_COUNT x u16 LE, TS1C only (enum ts1c_dockw): the station's dock sensor, its PD contract and its sleep */
 #define IRONOS_BULK_DOCK            0x9eae1102u
 /* read: TS1C_PDW_COUNT x 4 bytes LE, TS1C iron only (enum ts1c_pdw): the iron's USB PD snapshot, for the phone application */
 #define IRONOS_BULK_PD              0x9eae1103u
@@ -113,8 +113,8 @@ enum ts1c_tel {
  * change.
  */
 enum ts1c_set {
-    TS1C_SET_PREHEAT_C,             /* the setpoint in the dock, deg C (from 5 V at most 150) */
-    TS1C_SET_OFF_S,                 /* this long after the start of reg or the last press of the button: the heat off; 0 never */
+    TS1C_SET_PREHEAT_C,             /* the setpoint in the dock, deg C (from 5 V at most 150); the station sends Idle Temp here when it is lower, after Idle Time in the dock */
+    TS1C_SET_OFF_S,                 /* this long after the start of reg, the lift or the last press of the button, not counting the time in the dock with the station linked: the heat off; 0 never */
     TS1C_SET_BOOST_C,               /* the setpoint while the button is held out of the dock, deg C */
     TS1C_SET_COUNT
 };
@@ -123,13 +123,14 @@ enum ts1c_set {
 
 /*
  * Words of the dock characteristic IRONOS_BULK_DOCK: not IronOS, the TS1C firmware's own, u16 LE each, written whole by
- * the station at every link, at every change of its dock sensor and of its USB PD contract (pd.c); the iron forgets them
+ * the station at every link, at every change of its dock sensor, of its USB PD contract (pd.c) and of its sleep; the iron forgets them
  * at the link's end.
  */
 enum ts1c_dockw {
     TS1C_DOCKW_IN,                  /* 1 while the station's dock sensor sees the iron in the dock, 0 while not */
     TS1C_DOCKW_MV,                  /* the station's PD contract, mV; 0 without PD or while not known */
     TS1C_DOCKW_BUDGET_MA,           /* what the dock may take, mA: the contract's current less 200; 0 without PD */
+    TS1C_DOCKW_SLEEP,               /* 1 while the station sleeps: the iron's tail LED is off; 0 while not */
     TS1C_DOCKW_COUNT
 };
 

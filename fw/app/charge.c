@@ -205,6 +205,7 @@ static bool dock_word_valid;        /* the station's word arrived during the cur
 static bool dock_word;              /* ... and says: in the dock */
 static uint16_t dock_word_mv;       /* ... its PD contract, 0 none */
 static uint16_t dock_word_budget_ma;
+static bool dock_word_sleep;        /* ... and whether the station sleeps */
 static bool share_wanted;           /* charge_dock_share() */
 static bool share_set;              /* IBUS_LIM holds the heater's share, read back */
 static bool mismatch_logged;        /* the dock word's mismatch, once a charge */
@@ -796,12 +797,13 @@ bool charge_input_can_start(void)
     return back == OFF && (s->bc_lvl != 0 || dock_can_charge(s)) && ntc_ok(s) && !pdtest_hold(s);
 }
 
-void charge_dock_word_set(bool in, uint16_t mv, uint16_t budget_ma)
+void charge_dock_word_set(bool in, uint16_t mv, uint16_t budget_ma, bool sleep)
 {
     dock_word_valid = true;
     dock_word = in;
     dock_word_mv = mv;
     dock_word_budget_ma = budget_ma;
+    dock_word_sleep = sleep;
 }
 
 void charge_dock_word_clear(void)
@@ -809,6 +811,7 @@ void charge_dock_word_clear(void)
     dock_word_valid = false;
     dock_word_mv = 0;
     dock_word_budget_ma = 0;
+    dock_word_sleep = false;
 }
 
 uint16_t charge_dock_word_mv(void)
@@ -819,6 +822,11 @@ uint16_t charge_dock_word_mv(void)
 uint16_t charge_dock_word_budget_ma(void)
 {
     return dock_word_budget_ma;
+}
+
+bool charge_dock_word_sleep(void)
+{
+    return dock_word_sleep;
 }
 
 bool charge_dock_hv(void)

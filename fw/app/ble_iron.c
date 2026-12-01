@@ -6,9 +6,9 @@
  *     in IronOS units), Build, DeviceID, and the TS1C's own read-only Telemetry (TS1C_TEL_COUNT words, long
  *     reads by offset: every voltage, current, temperature, the charge and heat state; see ironos.h);
  *     the TS1C's own Settings characteristic (TS1C_SET_COUNT u16, whole writes only; see ironos.h); and its Dock
- *     characteristic (TS1C_DOCKW_COUNT u16, whole writes only: the station's dock sensor 0 or 1, its PD contract's mV and
- *     the dock's budget in mA, written by the station at every link and at every change, handed to charge.c, forgotten
- *     at the disconnect; read: charge_docked() and the word's mV and budget); and its read-only PD characteristic
+ *     characteristic (TS1C_DOCKW_COUNT u16, whole writes only: the station's dock sensor 0 or 1, its PD contract's mV,
+ *     the dock's budget in mA and its sleep 0 or 1, written by the station at every link and at every change, handed to
+ *     charge.c, forgotten at the disconnect; read: charge_docked() and the word's mV, budget and sleep); and its read-only PD characteristic
  *     (TS1C_PDW_COUNT words, long reads by offset: the snapshot of the PD sink, see ironos.h);
  *   - Settings: SetTemperature (written: a setpoint for heat.c, 0 stops the heat, 1..400 deg C holds the tip
  *     there, anything else is refused, and a lost link stops the heat whose last command came from here;
@@ -308,6 +308,7 @@ static uint8_t read_attr(uint16_t conn_handle, gattAttribute_t *attr, uint8_t *v
         put_u16(&dock[TS1C_DOCKW_IN * 2u], charge_docked() ? 1u : 0u);
         put_u16(&dock[TS1C_DOCKW_MV * 2u], charge_dock_word_mv());
         put_u16(&dock[TS1C_DOCKW_BUDGET_MA * 2u], charge_dock_word_budget_ma());
+        put_u16(&dock[TS1C_DOCKW_SLEEP * 2u], charge_dock_word_sleep() ? 1u : 0u);
         size = sizeof(dock);
     } else if (src == save) {
         size = sizeof(save);
@@ -372,13 +373,14 @@ static uint8_t write_attr(uint16_t conn_handle, gattAttribute_t *attr, uint8_t *
     } else if (dst == dock) {
         uint16_t mv = get_u16(&value[TS1C_DOCKW_MV * 2u]);
         uint16_t budget = get_u16(&value[TS1C_DOCKW_BUDGET_MA * 2u]);
+        uint16_t sleep = get_u16(&value[TS1C_DOCKW_SLEEP * 2u]);
 
-        if (v > 1u) {
-            log_printf("ble: dock %u refused\n", (unsigned)v);
+        if (v > 1u || sleep > 1u) {
+            log_printf("ble: dock %u sleep %u refused\n", (unsigned)v, (unsigned)sleep);
             return ATT_ERR_INVALID_VALUE;
         }
-        charge_dock_word_set(v != 0, mv, budget);
-        log_printf("ble: dock %u %umV %umA\n", (unsigned)v, (unsigned)mv, (unsigned)budget);
+        charge_dock_word_set(v != 0, mv, budget, sleep != 0);
+        log_printf("ble: dock %u %umV %umA sleep %u\n", (unsigned)v, (unsigned)mv, (unsigned)budget, (unsigned)sleep);
     } else {
         log_printf("ble: save %u, nothing to store\n", (unsigned)v);
     }

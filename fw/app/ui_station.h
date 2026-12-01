@@ -34,6 +34,16 @@ void ui_station_poll(uint32_t now_ms);
  */
 bool ui_station_usb_out(const struct usb_setup *req, const uint8_t *data, uint16_t len);
 
+/*
+ * The station sleeps: the iron has stood in the dock for Sleep Time with no input at the station. The heat is off, the
+ * display is off, the dock word tells the iron to put its LED out. Any input at the station or taking the iron out of
+ * the dock wakes it.
+ */
+bool ui_station_asleep(void);
+
+/* The iron has stood in the dock for Idle Time with no input at the station: it holds Idle Temp if that is lower than Preheat Temp. */
+bool ui_station_dock_idle(void);
+
 #endif
 
 #endif

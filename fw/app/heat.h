@@ -21,8 +21,8 @@
  * and the charge is not low),
  * also while USB-C still charges. Out of the dock three short presses of the button turn the heat off, a single one
  * with the heat off starts reg at the last setpoint; with the station linked (charge_dock_word_valid()) a single press and
- * the three do nothing; heat_init() sets the button's pin up. TS1C_SET_OFF_S after the
- * start of reg or the last press of the button the heat is turned off; the setpoint in the dock is at most the preheat
+ * the three do nothing; heat_init() sets the button's pin up. TS1C_SET_OFF_S after the start of reg, the lift
+ * or the last press of the button, not counting the time in the dock with the station linked, the heat is turned off; the setpoint in the dock is at most the preheat
  * setting. The setpoint also comes over
  * Bluetooth (SetTemperature, ble_iron.c): it starts or changes the reg mode in place and, at 0, turns the heat
  * off; the loss of the link stops the heat whose last command came over Bluetooth. Nothing of it runs until

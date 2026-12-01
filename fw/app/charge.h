@@ -90,10 +90,11 @@ bool charge_input_can_start(void);
 bool charge_docked(void);
 
 /*
- * The station's dock word, written over Bluetooth (ble_iron.c, enum ts1c_dockw): its dock sensor, its PD contract's voltage
- * and the dock's budget (0 and 0 without PD); forgotten by charge_dock_word_clear() at the link's end.
+ * The station's dock word, written over Bluetooth (ble_iron.c, enum ts1c_dockw): its dock sensor, its PD contract's voltage,
+ * the dock's budget (0 and 0 without PD) and whether the station sleeps; forgotten by charge_dock_word_clear() at the
+ * link's end.
  */
-void charge_dock_word_set(bool in, uint16_t mv, uint16_t budget_ma);
+void charge_dock_word_set(bool in, uint16_t mv, uint16_t budget_ma, bool sleep);
 void charge_dock_word_clear(void);
 
 /* A station's word arrived during the current link: the link is the station's, not a phone's. */
@@ -102,6 +103,9 @@ bool charge_dock_word_valid(void);
 /* The word's voltage and budget; 0 without a word. */
 uint16_t charge_dock_word_mv(void);
 uint16_t charge_dock_word_budget_ma(void);
+
+/* The station sleeps (the word's sleep); false without a word. */
+bool charge_dock_word_sleep(void);
 
 /*
  * An "HV dock with a budget": the charge runs from the dock, the word has come with TS1C_DOCK_HV_MV or more and a budget

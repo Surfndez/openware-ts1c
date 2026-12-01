@@ -28,7 +28,7 @@ STRINGS = {
     'ter12b': [DIGITS, ':/W', 'CF', 'v+',                       # the Versions rows' "vX.Y.Z" and the mark of a dev build
                'NO LINK', 'OFF  HOT', 'DOCK ', 'IDLE ', 'HEATING', 'COOLING', 'READY', 'waiting for data',
                'SETTINGS', 'STATION PD', 'IRON PD', 'Work Temp', 'Boost Temp', 'Preheat Temp',
-               'Idle Time', 'Temp Unit', 'Temp Step', 'Back Light', 'Screen', 'No-PD Heat', 'PD', 'Versions',
+               'Idle Time', 'Idle Temp', 'Sleep Time', 'Temp Unit', 'Temp Step', 'Back Light', 'Screen', 'No-PD Heat', 'PD', 'Versions',
                'NO PD', 'Off', 'On',                            # NO PD in place of OFF; the No-PD Heat item's values
                'Classic', 'Budget', 'Power flow', 'Dial', 'Graph', 'Sources', 'Trend',  # the Screen item's values
                'HW / FW', 'S: 1.80', 'P: --',                  # the Versions rows; the loader's version is "1.80"

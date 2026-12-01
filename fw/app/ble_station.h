@@ -56,7 +56,8 @@ const struct station_link *ble_station_link(void);
 bool ble_station_set_temperature(uint16_t c);
 
 /*
- * Writes the station's settings (station_settings: preheat and boost temperatures, off time)
+ * Writes the station's settings (station_settings: the preheat temperature, Idle Temp in its place when lower after Idle Time
+ * in the dock, the boost temperature, and the iron's constant off time)
  * to the iron's TS1C settings characteristic, as they are when the write starts; also done by itself at every link.
  * false if not connected, the iron is not the paired one or it has no such characteristic; otherwise queued like
  * SetTemperature (one waiting settings write at most).
@@ -64,8 +65,8 @@ bool ble_station_set_temperature(uint16_t c);
 bool ble_station_send_settings(void);
 
 /*
- * Writes the station's dock sensor (dock_station_iron_in()) and its USB PD contract (pd_contract_mv(), pd_budget_ma()), as
- * they are when the write starts, to the iron's TS1C dock characteristic (enum ts1c_dockw); also done by itself at every
+ * Writes the station's dock sensor (dock_station_iron_in()), its USB PD contract (pd_contract_mv(), pd_budget_ma()) and
+ * its sleep (ui_station_asleep()), as they are when the write starts, to the iron's TS1C dock characteristic (enum ts1c_dockw); also done by itself at every
  * link, before the settings. false if not connected, the iron is not the paired one or it has no such characteristic;
  * otherwise queued like the settings (one waiting dock write at most).
  */
