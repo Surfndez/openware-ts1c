@@ -124,6 +124,20 @@ void cmd_sys_mem_write(struct scpi *s)
     }
 }
 
+void cmd_sys_crash(struct scpi *s)
+{
+    (void)s;
+    __asm__ volatile("udf #0");
+}
+
+void cmd_sys_hang(struct scpi *s)
+{
+    (void)s;
+    __asm__ volatile("cpsid i" ::: "memory");
+    for (;;) {
+    }
+}
+
 /* [addr, addr + len) lies inside the window of :FLAS, [FLAS_START, FLAS_END). */
 static bool flash_window(uint32_t addr, uint32_t len)
 {

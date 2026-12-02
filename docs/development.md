@@ -164,8 +164,17 @@ Both boards, the application and the loader, `fw/common/cmd_sys.c`:
   (8 hex digits each); `:SYST:FAUL:CLE` forgets it.
 
 The application only: `:MEM:WRIT <addr>,<block>`, RAM or the peripheral registers, not the flash controller (-222
-there and elsewhere). Both, each on the flash of the other image (`fw/common/cmd_sys.c`; never the Miniware bootloader or the
-image itself, -222 outside the window): in the loader [0x6000, 0x3F000), the application and the station's settings
+there and elsewhere); `:SYST:CRAS` and `:SYST:HANG` (the names of the MHP50 plate's) take the paths of a broken
+application on purpose and reply nothing, the port goes with the chip: `:SYST:CRAS` runs an undefined instruction, the
+fault handler records it and resets into the loader (`ts1c.py fault` shows a HardFault at the command's address; the
+`BTLOG=1` build starts the application again, the record stays);
+`:SYST:HANG` turns the interrupts off and stops feeding the watchdog, which resets the chip; a host that opens the port
+or writes within the loader's 5 s keeps it in the loader (last reset: watchdog, no fault recorded), else the application
+starts again; on the iron a heater pulse under way stays on until the watchdog reset, up to about 1 s (its end is
+TMR1's interrupt). Both checked on both boards.
+
+The application and the loader, each on the flash of the other image (`fw/common/cmd_sys.c`; never the Miniware
+bootloader or the image itself, -222 outside the window): in the loader [0x6000, 0x3F000), the application and the station's settings
 page above it; in the application [0x4000, 0x6000), the loader, not the settings page:
 
 - `:FLAS:ERAS <addr>`: the 512-byte page at addr (a multiple of 512).

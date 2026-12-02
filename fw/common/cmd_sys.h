@@ -13,7 +13,7 @@
 #define CMD_READ_MAX        1024u                   /* the longest :MEM:READ?, the log ring's size too */
 #define CMD_REPLY_SIZE      (CMD_READ_MAX + 64u)    /* a transport's reply text: that block, its header, ;:SYST:ERR? and the LF */
 
-/* The table entries, in the order the table wants them; the loader has all but CMD_SYS_MEM_WRIT. */
+/* The table entries, in the order the table wants them; the loader has all but CMD_SYS_MEM_WRIT and CMD_SYS_TEST. */
 #define CMD_SYS_FLAS        { "FLAS:WRIT", cmd_sys_flash_write, 0 }, \
                             { "FLAS:ERAS", cmd_sys_flash_erase, 0 }
 #define CMD_SYS_IDN         { "*IDN?", cmd_sys_idn, 0 }
@@ -26,6 +26,8 @@
                             { "SYST:FAUL?", cmd_sys_fault, 0 }, \
                             { "SYST:FAUL:CLE", cmd_sys_fault_clear, 0 }
 #define CMD_SYS_MEM_WRIT    { "MEM:WRIT", cmd_sys_mem_write, 0 }
+#define CMD_SYS_TEST        { "SYST:CRAS", cmd_sys_crash, 0 }, \
+                            { "SYST:HANG", cmd_sys_hang, 0 }
 
 /*
  * *IDN?: OpenWare,TS1C-IRON or TS1C-STATION (the loader: TS1C-IRON-LOADER, TS1C-STATION-LOADER),<the MAC, 12 hex
@@ -47,6 +49,18 @@ void cmd_sys_mem_read(struct scpi *s);
 
 /* :MEM:WRIT <addr>,<block>: RAM or peripheral registers but the flash controller (board_poke()), -222 elsewhere. */
 void cmd_sys_mem_write(struct scpi *s);
+
+/*
+ * The paths a broken application takes, on purpose, to test them; no reply, the port goes with the chip (the names are
+ * the MHP50 plate's).
+ * :SYST:CRAS: an undefined instruction: the fault handler (fw/app/fault.c) records the fault and resets into the loader
+ * (the BTLOG=1 build: the application starts again, the record stays).
+ * :SYST:HANG: interrupts off and no wdog_feed(): the watchdog resets the chip in about 1 s, and the loader waits 5 s
+ * for the host before it starts the application again. On the iron a heater pulse under way stays on until then: its
+ * end is TMR1's interrupt.
+ */
+void cmd_sys_crash(struct scpi *s);
+void cmd_sys_hang(struct scpi *s);
 
 /*
  * The flash of the other image, in the window of the build: the loader's [APP_BASE, FLASH_WRITE_END), the application,
