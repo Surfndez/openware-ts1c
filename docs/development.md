@@ -341,8 +341,8 @@ Service, and the station polls it with them.
   on PA5, the dock on PA12 and the BC_LVL of the CC line the PD sink took (below); every 200 ms the SC8815 ADC (VBUS,
   VBAT, IBUS, IBAT; the charger is enabled by PB15 = 0 with PSTOP = PB14 held at 1, and only AD_START is written);
   once a second the rest of the CH579 ADC (cold-junction NTC PA4, thermocouple PA15, supercap NTC PA8, the chip's
-  temperature sensor). The charge decides on every 100 ms tick. The accelerometer on the sensor bus is
-  not polled: none answers on the bench iron. A `sense:` log line once a minute
+  temperature sensor). The charge decides on every 100 ms tick. The iron has no accelerometer (the stock
+  firmware polls one on the sensor bus; none answers on the bench iron): nothing polls it. A `sense:` log line once a minute
   carries every value with its raw reading; it replaces `alive` on the iron. The measurements never
   drive the heater, PWM or dock pins (PA3, PB1, PA6, PB0, PA2, PB8).
 - Both boards are USB PD sinks on their own USB-C (`fw/app/pd.c`, messages in `fw/app/pd_msg.c`, host test `make pdtest`):
