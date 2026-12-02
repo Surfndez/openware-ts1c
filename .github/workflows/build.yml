@@ -57,6 +57,9 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: build
     runs-on: ubuntu-24.04
+    # The Gitea mirror may push a tag twice (its sync on push and the manual sync after it run at once), which starts this
+    # workflow twice: one release job per tag at a time, and the second finds the release made.
+    concurrency: release-${{ github.ref }}
     permissions:
       contents: write
     steps:
@@ -71,6 +74,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            echo "the release $GITHUB_REF_NAME is made already: this run is the mirror's second push of the tag"
+            exit 0
+          fi
           test -f "dist/openware-ts1c-$GITHUB_REF_NAME-station-app.hex"   # the version in the files is the tag
           gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --title "$GITHUB_REF_NAME" \
             --notes-file .github/release-notes.md --generate-notes
