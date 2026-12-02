@@ -3,7 +3,8 @@
  * power pins only PSTOP (PB14, set to 1 here, released by charge.c) and /CE (PB15) are driven, and
  * of the SC8815 registers only AD_START in CTRL3 is written (charge.c writes the rest). Formulas and
  * constants are the stock firmware's (docs/iron.md 4.2, 1.2, 4.5; addresses there). The sensor bus (PB9, PA7) is the PD
- * interrupt's alone (pd.c); the iron has no accelerometer on it (the stock firmware polls one, docs/iron.md 4.5).
+ * interrupt's alone (pd.c); the stock firmware polls an accelerometer on it, but the iron seems to have none (nothing
+ * answers, docs/iron.md 4.5), so it is not polled.
  *
  * Measured on every main loop tick (100 ms): USB-C VBUS, the dock contacts and the BC_LVL of the CC the PD sink took; on
  * the odd ticks the SC8815's ADC (200 ms); once a second (tick % 10 == 1) the cold junction, the thermocouple, the
