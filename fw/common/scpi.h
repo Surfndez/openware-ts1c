@@ -26,6 +26,7 @@
 #define SCPI_ERR_UNDEFINED_HEADER   (-113)
 #define SCPI_ERR_SETTINGS_CONFLICT  (-221)  /* a valid command the device cannot do in its state now */
 #define SCPI_ERR_DATA_RANGE         (-222)  /* also a parameter that is not a number or a boolean where one is wanted */
+#define SCPI_ERR_MEMORY             (-311)  /* the flash did not take an erase or a write, or read back otherwise */
 #define SCPI_ERR_OVERRUN            (-363)
 
 /* ---- Text out ------------------------------------------------------------- */

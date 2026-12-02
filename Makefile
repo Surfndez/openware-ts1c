@@ -69,7 +69,7 @@ CFLAGS  := -mcpu=cortex-m0 -mthumb -Os -Wall -Wextra -ffreestanding -MMD -MP \
            -ffunction-sections -fdata-sections \
            -Ivendor/wch -D__PACKED= -DBOARD_$(if $(filter iron,$(BOARD)),IRON,STATION) $(BTLOG_DEF) $(PDTEST_DEF)
 
-LOADER_OBJ := $(addprefix $(BUILD)/loader/,main.o flash.o board.o usb.o startup.o)
+LOADER_OBJ := $(addprefix $(BUILD)/loader/,main.o flash.o board.o cdc.o scpi.o cmd_sys.o startup.o)
 # ble_iron.c, cmd_iron.c, sense.c, charge.c, led_iron.c, ble_station.c, cmd_station.c, oled.c, fonts.c, logo.c, qr.c, home_station.c,
 # ui_station.c, settings_station.c, dock_station.c, pair_station.c and buzzer_station.c compile to nothing on the other board
 # (BOARD_IRON, BOARD_STATION); i2c.c, pd.c, pd_msg.c, cdc.c, cmd_sys.c and scpi.c are both's.
@@ -113,7 +113,7 @@ help:
 	@echo "make heat     iron only: MODE=off (default), rtip, otg, pulse or reg switches the heating (tip resistance, SC8815 reverse 12 V, one 100 ms heater pulse in otg, hold TEMP=1..400 deg C in reg)"
 	@echo "make input    station: KEY=enc+N or enc-N (N encoder steps), a or b (a short press), a-holdN or b-holdN (held N ms) feeds the user interface; dock-out, dock-in, dock-auto forces the dock sensor"
 	@echo "              iron: KEY=button-down holds the handle's button, button-up lets it go, tap or tapN gives one or N short presses"
-	@echo "make scpi     LINE='*IDN?' sends a line of text commands to the application over its USB serial port and prints the reply and the errors"
+	@echo "make scpi     LINE='*IDN?' sends a line of text commands to the board, the application or the loader, over its USB serial port and prints the reply and the errors"
 	@echo "make log      print the application log kept in the board RAM"
 	@echo "make log-follow  follow the application log over USB (Ctrl-C to stop)"
 	@echo "make btlog    follow the log a BTLOG=1 build broadcasts, with the Bluetooth adapter of this computer or STATION_HOST (Ctrl-C to stop)"
@@ -237,6 +237,12 @@ $(foreach image,loader app,$(eval $(call image_rules,$(image))))
 # The application includes the BLE library header.
 $(BUILD)/app/%.o: CFLAGS += -Ivendor/wch/ble
 
+# The loader's build of the shared code (cdc.c, cmd_sys.c: its product string, *IDN? and :SYST:INFO?); its version
+# string is compiled into cmd_sys.o: rebuild it on every make, as the application's startup.o.
+$(BUILD)/loader/%.o: CFLAGS += -DTS1C_LOADER
+$(BUILD)/loader/cmd_sys.o: CFLAGS += '-DVERSION_STR="$(VERSION)"'
+$(BUILD)/loader/cmd_sys.o: FORCE
+
 # The image id and the version string are assembled into the image: rebuild it on every make.
 $(BUILD)/app/startup.o: CFLAGS += -DIMAGE_ID=$(IMAGE_ID) '-DVERSION_STR="$(VERSION)"'
 $(BUILD)/app/startup.o: FORCE
@@ -247,11 +253,11 @@ FORCE:
 
 # ---- The board's host -----------------------------------------------------------
 
-# Create the venv with pyusb (the loader) and pyserial (the application) on STATION_HOST once; nothing to do on this computer.
+# Create the venv with pyserial (the serial port of the loader and the application) on STATION_HOST once; nothing to do
+# on this computer.
 station-env:
 	$(if $(STATION_HOST),$(SSH) $(STATION_HOST) 'mkdir -p $(REMOTE_DIR) && cd $(REMOTE_DIR) && \
 	    { test -x .venv/bin/python || python3 -m venv .venv; } && \
-	    { .venv/bin/python -c "import usb.core" 2>/dev/null || .venv/bin/pip install pyusb; } && \
 	    { .venv/bin/python -c "import serial" 2>/dev/null || .venv/bin/pip install pyserial; }')
 
 # rsync -R keeps the repository layout under $(REMOTE_DIR)/.

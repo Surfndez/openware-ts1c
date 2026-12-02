@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """Dump the TS1C station flash over USB through the loader or the application.
 
-The application reads memory with :MEM:READ? on its serial port, the loader with the vendor
-request READ (fw/common/ts1c.h), both through tools/ts1c.py. Runs next to the station: `make dump`
-copies it there and fetches the files.
+The application and the loader both read memory with :MEM:READ? on their serial port, through
+tools/ts1c.py. Runs next to the station: `make dump` copies it there and fetches the files.
 
 Writes into vendor/miniware/dump/:
   flash_00000_3ffff.bin     CodeFlash, DataFlash and the WCH ROM bootloader, 0x00000-0x3FFFF

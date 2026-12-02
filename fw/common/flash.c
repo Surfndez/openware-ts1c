@@ -31,21 +31,26 @@ bool flash_erase_page(uint32_t addr)
     return flash_command(addr, 0, ROM_CMD_ERASE);
 }
 
+/* The little-endian word at data, which may sit at any address (a block inside a command line). */
+static uint32_t word_at(const uint8_t *data)
+{
+    return data[0] | (uint32_t)data[1] << 8 | (uint32_t)data[2] << 16 | (uint32_t)data[3] << 24;
+}
+
 bool flash_write(uint32_t addr, const uint8_t *data, uint16_t len)
 {
-    const uint32_t *words = (const uint32_t *)data;
     const volatile uint32_t *flash = (const volatile uint32_t *)addr;
 
     if ((addr & 3u) != 0 || (len & 3u) != 0 || !flash_writable(addr, len)) {
         return false;
     }
     for (uint16_t i = 0; i < len / 4u; i++) {
-        if (!flash_command(addr + 4u * i, words[i], ROM_CMD_PROG)) {
+        if (!flash_command(addr + 4u * i, word_at(&data[4u * i]), ROM_CMD_PROG)) {
             return false;
         }
     }
     for (uint16_t i = 0; i < len / 4u; i++) {
-        if (flash[i] != words[i]) {
+        if (flash[i] != word_at(&data[4u * i])) {
             return false;
         }
     }

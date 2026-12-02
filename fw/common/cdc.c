@@ -1,13 +1,14 @@
 /*
- * USB CDC-ACM serial port of the application, see cdc.h. The descriptors are those of the WCH CDC example for the CH583
- * (EVT/EXAM/USB/Device/COM), with an interface association so that Windows takes the pair of interfaces as one function:
- * the communication interface (ACM, no AT commands) with its interrupt endpoint EP4 IN, which every host driver wants
- * and which is never armed (it always NAKs), and the data interface with the bulk endpoints EP1 OUT and IN of 64 bytes.
+ * USB CDC-ACM serial port of the application and the loader, see cdc.h. The descriptors are those of the WCH CDC
+ * example for the CH583 (EVT/EXAM/USB/Device/COM), with an interface association so that Windows takes the pair of
+ * interfaces as one function: the communication interface (ACM, no AT commands) with its interrupt endpoint EP4 IN,
+ * which every host driver wants and which is never armed (it always NAKs), and the data interface with the bulk
+ * endpoints EP1 OUT and IN of 64 bytes.
  * The four ACM requests are answered with success: SET_LINE_CODING and GET_LINE_CODING keep and give back the 7 bytes
  * (the rate means nothing here), SEND_BREAK does nothing, SET_CONTROL_LINE_STATE with DTR rising starts a new session.
  * The serial number string is the MAC, 12 hex digits, as *IDN? gives it.
  *
- * Polled like usb.c: no interrupts, and RB_UC_INT_BUSY makes the chip NAK every endpoint while a transfer's flag waits
+ * Polled: no interrupts, and RB_UC_INT_BUSY makes the chip NAK every endpoint while a transfer's flag waits
  * for cdc_poll(). A packet of EP1 OUT stays in its buffer, and the endpoint NAKs the next one, until the parser has
  * taken all its bytes; the parser takes none while a reply waits to go out (session->out.len not 0), so a line's reply
  * is out whole before the next line runs. The reply goes from session->out in packets of 64 bytes, with a zero-length
@@ -71,8 +72,14 @@ _Static_assert(sizeof config_descr == CONFIG_LEN, "the configuration's length");
 static const uint8_t lang_descr[]  = {0x04, USB_DESCR_TYP_STRING, 0x09, 0x04};
 static const uint8_t manuf_descr[] = {0x10, USB_DESCR_TYP_STRING,
                                       't', 0, 's', 0, '1', 0, 'c', 0, '_', 0, 'f', 0, 'w', 0};
+#if defined(TS1C_LOADER)
+static const uint8_t prod_descr[]  = {0x18, USB_DESCR_TYP_STRING,
+                                      't', 0, 's', 0, '1', 0, 'c', 0, ' ', 0, 'l', 0,
+                                      'o', 0, 'a', 0, 'd', 0, 'e', 0, 'r', 0};
+#else
 static const uint8_t prod_descr[]  = {0x12, USB_DESCR_TYP_STRING,
                                       't', 0, 's', 0, '1', 0, 'c', 0, ' ', 0, 'a', 0, 'p', 0, 'p', 0};
+#endif
 static uint8_t serial_descr[2u + 2u * 12u] = {sizeof serial_descr, USB_DESCR_TYP_STRING};  /* the MAC, cdc_init() */
 
 static const uint8_t zero_status[2];    /* GET_STATUS and the one-byte GET_INTERFACE answer */
@@ -96,6 +103,7 @@ static uint8_t configuration;
 static bool addr_pending;               /* SET_ADDRESS takes effect after its status stage */
 static uint8_t new_addr;
 static bool dtr;
+static bool host_seen;                  /* the port was opened or data came, since cdc_init() */
 
 static struct scpi *session;
 static const uint8_t *rx_buf;           /* the buffer of the EP1 OUT packet held */
@@ -202,6 +210,7 @@ static void ep1_out_done(void)
     rx_pos = 0;
     if (rx_len != 0) {
         ep1_rx(UEP_R_RES_NAK);
+        host_seen = true;
     }
     feed();
 }
@@ -322,6 +331,7 @@ static bool class_request(void)
     case CDC_SET_CONTROL_LINE_STATE:
         if ((setup.wValue & CDC_DTR) && !dtr) {
             session_start();            /* the port opened */
+            host_seen = true;
         }
         dtr = (setup.wValue & CDC_DTR) != 0;
         return true;
@@ -425,6 +435,7 @@ void cdc_init(struct scpi *s)
     const volatile uint8_t *mac = (const volatile uint8_t *)ROM_MAC_ADDR;
 
     session = s;
+    host_seen = false;
     for (unsigned i = 0; i < 6u; i++) {         /* the most significant byte first, as *IDN? */
         uint8_t b = mac[5u - i];
 
@@ -445,6 +456,18 @@ void cdc_init(struct scpi *s)
     R8_UDEV_CTRL = RB_UD_PD_DIS | RB_UD_PORT_EN;
     /* As in the WCH example, so that the flags are latched; the NVIC line stays disabled and we only poll. */
     R8_USB_INT_EN = RB_UIE_SUSPEND | RB_UIE_BUS_RST | RB_UIE_TRANSFER;
+}
+
+bool cdc_host_seen(void)
+{
+    return host_seen;
+}
+
+void cdc_off(void)
+{
+    R8_USB_CTRL = 0x00;
+    R8_UDEV_CTRL = 0x00;
+    spin_ms(20);
 }
 
 /* One pass of the example's USB_DevTransProcess(), polled instead of run from the interrupt. */

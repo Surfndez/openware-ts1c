@@ -274,6 +274,8 @@ static const char *error_text(int16_t code)
         return "Settings conflict";
     case SCPI_ERR_DATA_RANGE:
         return "Data out of range";
+    case SCPI_ERR_MEMORY:
+        return "Memory error";
     case SCPI_ERR_OVERRUN:
         return "Input buffer overrun";
     default:

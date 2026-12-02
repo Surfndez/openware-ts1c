@@ -1,7 +1,7 @@
 /*
  * The station's text commands, see cmd_station.h:
  *   - *IDN?, :SYST:ERR?, :SYST:INFO?, :SYST:RES, :MEM:READ?, :MEM:WRIT, :LOG?, :LOG:ALL?, :SYST:FAUL? and
- *     :SYST:FAUL:CLE: both boards' (cmd_sys.c, scpi.c);
+ *     :SYST:FAUL:CLE: both boards' (fw/common/cmd_sys.c, scpi.c);
  *   - the controls, as if on the board (ui_station.c): :SYST:KEY A|B[,<ms>] a short press and release, or held ms
  *     (1..65535); :SYST:ENC <n> n steps of the encoder, + clockwise (-32768..32767);
  *   - :SYST:DOCK OUT|IN|AUTO: the dock sensor forced out or in, or the real one again (dock_station_force()).
@@ -13,9 +13,9 @@
 #include <stdint.h>
 
 #include "cmd_station.h"
-#include "cmd_sys.h"
 #include "dock_station.h"
 #include "ui_station.h"
+#include "../common/cmd_sys.h"
 
 static void cmd_key(struct scpi *s)
 {
@@ -56,6 +56,7 @@ const struct scpi_cmd cmd_station[] = {
     { "SYST:ENC", cmd_enc, 0 },
     { "SYST:DOCK", cmd_dock, 0 },
     CMD_SYS_OTHER,
+    CMD_SYS_MEM_WRIT,
 };
 
 const uint8_t cmd_station_count = sizeof(cmd_station) / sizeof(cmd_station[0]);

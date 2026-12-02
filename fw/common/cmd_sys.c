@@ -1,18 +1,28 @@
-/* The text commands both boards have, see cmd_sys.h. */
+/* The text commands both boards have, in the application and in the loader, see cmd_sys.h. */
 
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
+#include "board.h"
 #include "cmd_sys.h"
-#include "version.h"
-#include "../common/board.h"
-#include "../common/ts1c.h"
+#include "ts1c.h"
 
 #if defined(BOARD_IRON)
 #define IDN_MODEL           "TS1C-IRON"
 #else
 #define IDN_MODEL           "TS1C-STATION"
+#endif
+
+#if defined(TS1C_LOADER)
+#define IDN_IMAGE           "-LOADER"
+#define INFO_MODE           "LOADER"
+#define VERSION_TEXT        VERSION_STR         /* the Makefile's VERSION, built into the loader's cmd_sys.o */
+#else
+#include "../app/version.h"
+#define IDN_IMAGE           ""
+#define INFO_MODE           "APP"
+#define VERSION_TEXT        version_string()    /* the application's string, its address in vector slot 8 */
 #endif
 
 static struct scpi *reset_by;           /* the session whose :SYST:RES waits for its replies to be sent */
@@ -23,12 +33,12 @@ void cmd_sys_idn(struct scpi *s)
     const volatile uint8_t *mac = (const volatile uint8_t *)ROM_MAC_ADDR;
     struct scpi_out *o = scpi_reply(s);
 
-    scpi_put(o, "OpenWare," IDN_MODEL ",");
+    scpi_put(o, "OpenWare," IDN_MODEL IDN_IMAGE ",");
     for (unsigned i = 6; i-- != 0; ) {
         scpi_put_hex(o, mac[i], 2);
     }
     scpi_put_char(o, ',');
-    scpi_put(o, version_string());
+    scpi_put(o, VERSION_TEXT);
 }
 
 void cmd_sys_info(struct scpi *s)
@@ -36,7 +46,7 @@ void cmd_sys_info(struct scpi *s)
     struct scpi_out *o = scpi_reply(s);
     uint8_t flag = reset_flag();
 
-    scpi_put(o, "MODE=APP,IMAGE_ID=");
+    scpi_put(o, "MODE=" INFO_MODE ",IMAGE_ID=");
     scpi_put_uint(o, *(const volatile uint32_t *)APP_IMAGE_ID_ADDR);
     scpi_put(o, ",RESET=");
     switch (flag) {
@@ -119,6 +129,10 @@ void cmd_sys_log(struct scpi *s)
     uint32_t end;
     char *p;
 
+    if (ring->magic != LOG_MAGIC) {
+        scpi_put_block(o, 0);           /* no ring: the loader after a power-on, before any application ran */
+        return;
+    }
     if (s->cmd->arg != 0 || from < oldest || from > head) {
         from = oldest;
         if (from != 0) {

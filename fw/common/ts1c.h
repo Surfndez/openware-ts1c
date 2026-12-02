@@ -1,6 +1,6 @@
 /*
- * Layout constants shared by the TS1C loader (station or iron), the application and the host tool, and the vendor
- * protocol of the loader (the application speaks the text commands over a USB serial port, fw/common/cdc.c).
+ * Layout constants shared by the TS1C loader (station or iron), the application and the host tool; both images speak
+ * the text commands of fw/common/cmd_sys.h over a USB serial port (fw/common/cdc.c).
  *
  * Keep in sync with: fw/common/image.ld, fw/loader/link.ld, fw/app/link.ld,
  * tools/ts1c.py.
@@ -74,7 +74,8 @@ struct noinit {
 #define FAULT_MAGIC         0x464C5421u     /* "FLT!" */
 #define LOG_MAGIC           0x4C4F4731u     /* "LOG1" */
 
-/* Offsets inside struct noinit, mirrored in tools/ts1c.py. */
+/* Offsets inside struct noinit, fixed: the loader, installed once, reads the boot word, the fault record and the log
+ * ring of every application flashed after it (:SYST:FAUL?, :LOG?). */
 #define NOINIT_FAULT_OFFSET 0x04u
 #define NOINIT_LOG_OFFSET   0x34u           /* magic, head at +4, buf at +8 */
 #define NOINIT_LOG_READ_OFFSET 0x440u
@@ -106,36 +107,5 @@ extern struct noinit noinit;
 #else
 #error "define BOARD_STATION or BOARD_IRON"
 #endif
-
-/* ---- Vendor protocol of the loader (fw/common/usb.c) ------------------------ */
-
-#define PROTOCOL_VERSION    1
-#define MODE_LOADER         1
-
-/* Reply to REQ_INFO, 16 bytes. */
-struct info {
-    char     magic[4];                      /* "TS1C" */
-    uint8_t  mode;                          /* MODE_LOADER */
-    uint8_t  protocol;                      /* PROTOCOL_VERSION */
-    uint8_t  reset_flag;                    /* R8_RESET_STATUS & RB_RESET_FLAG of the last reset */
-    uint8_t  reserved;
-    uint32_t app_base;
-    uint32_t image_id;                      /* 0 */
-};
-
-/*
- * Vendor requests on EP0, device recipient. The address of READ, ERASE, WRITE
- * and POKE is (wIndex << 16) | wValue; data is at most 64 bytes. Every error
- * is a STALL.
- */
-#define REQ_INFO            0x00u   /* IN  0xC0, 16 bytes: struct info */
-#define REQ_READ            0x01u   /* IN  0xC0, any address, wLength <= 64 */
-#define REQ_ERASE           0x02u   /* OUT 0x40, no data: 512-aligned page in the writable range */
-#define REQ_WRITE           0x03u   /* OUT 0x40: words into the writable range, read back and compared */
-#define REQ_POKE            0x04u   /* OUT 0x40: RAM 0x20000000-0x20007FFF or peripherals 0x40000000-0x4000FFFF except the flash controller */
-#define REQ_RESET           0x06u   /* OUT 0x40, wValue RESET_NORMAL or RESET_LOADER */
-
-#define RESET_NORMAL        0       /* the loader starts the application */
-#define RESET_LOADER        1       /* stay in the loader */
 
 #endif

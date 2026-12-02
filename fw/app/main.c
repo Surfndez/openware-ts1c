@@ -3,8 +3,8 @@
  * (dock_station.c); on the iron holds the power (PA9) and releases it after 7 s without external power on PA5 or PA12
  * and without a Bluetooth link,
  * or, with the link, once the supercapacitor reads below 2.6 V (power_hold_poll). It feeds
- * the watchdog and serves its text commands (cmd_iron.c, cmd_station.c, the shared ones cmd_sys.c) on a USB serial port
- * (fw/common/cdc.c), so that tools/ts1c.py reads and writes memory, reads the log, feeds the controls and resets it,
+ * the watchdog and serves its text commands (cmd_iron.c, cmd_station.c, the shared ones fw/common/cmd_sys.c) on a USB
+ * serial port (fw/common/cdc.c), so that tools/ts1c.py reads and writes memory, reads the log, feeds the controls and resets it,
  * into the loader too to replace it. It logs to the NOINIT ring (tools/ts1c.py log) and a fault ends in
  * the loader with the exception state recorded (fault.c). The image id (build
  * time) is in the vector table, see startup.S.
@@ -25,6 +25,7 @@
 
 #include "../common/board.h"
 #include "../common/cdc.h"
+#include "../common/cmd_sys.h"
 #include "../common/log.h"
 #include "../common/ts1c.h"
 #include "ble.h"
@@ -32,7 +33,6 @@
 #include "buzzer_station.h"
 #include "cmd_iron.h"
 #include "cmd_station.h"
-#include "cmd_sys.h"
 #include "dock_station.h"
 #include "heat.h"
 #include "protocol.h"

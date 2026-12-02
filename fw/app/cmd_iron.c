@@ -1,7 +1,7 @@
 /*
  * The iron's text commands, see cmd_iron.h; the fields of their replies and parameters are protocol.h's.
  *   - *IDN?, :SYST:ERR?, :SYST:INFO?, :SYST:RES, :MEM:READ?, :MEM:WRIT, :LOG?, :LOG:ALL?, :SYST:FAUL? and
- *     :SYST:FAUL:CLE: both boards' (cmd_sys.c, scpi.c).
+ *     :SYST:FAUL:CLE: both boards' (fw/common/cmd_sys.c, scpi.c).
  *   - :MEAS? the telemetry (enum ts1c_tel): the values of sense.c, the charge state of charge.c and the heat state of
  *     heat.c, one snapshot; :PD? the USB PD snapshot (enum ts1c_pdw) of pd_status_get().
  *   - :TEMP <0..400> and :TEMP?, :HEAT ON|OFF and :HEAT?, :HEAT:REST ON|OFF, :HEAT:BOOST ON|OFF: heat.c's command
@@ -26,12 +26,12 @@
 
 #include "charge.h"
 #include "cmd_iron.h"
-#include "cmd_sys.h"
 #include "heat.h"
 #include "pd.h"
 #include "protocol.h"
 #include "sense.h"
 #include "version.h"
+#include "../common/cmd_sys.h"
 #include "../common/log.h"
 #include "../common/ts1c.h"
 
@@ -298,6 +298,7 @@ const struct scpi_cmd cmd_iron[] = {
     { "SYST:KEY", cmd_key, 0 },
     { "HEAT:MODE", cmd_heat_mode, 0 },
     CMD_SYS_OTHER,
+    CMD_SYS_MEM_WRIT,
 };
 
 const uint8_t cmd_iron_count = sizeof(cmd_iron) / sizeof(cmd_iron[0]);

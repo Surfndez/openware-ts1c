@@ -37,7 +37,7 @@ static void tone_off(void)
 
 void buzzer_init(void)
 {
-    /* A 16-bit access: the next halfword, R16_PIN_ANALOG_IE, holds the USB pins' enable (usb.c). */
+    /* A 16-bit access: the next halfword, R16_PIN_ANALOG_IE, holds the USB pins' enable (cdc.c). */
     R16_PIN_ALTERNATE |= RB_PIN_TMR0;
     R32_PB_CLR = PIN_BUZZER;                /* push-pull 20 mA at 0, PD_DRV after DIR as board_init() */
     R32_PB_DIR |= PIN_BUZZER;

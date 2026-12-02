@@ -1,32 +1,40 @@
 /*
- * The text commands both boards have (docs/development.md, "Text commands"), for the tables of cmd_iron.c and
- * cmd_station.c: the identity, the state of the image and its reset, memory, the log ring and the fault record.
+ * The text commands both boards have, in the application and in the loader (docs/development.md, "Text commands"), for
+ * the tables of fw/app/cmd_iron.c, fw/app/cmd_station.c and fw/loader/main.c: the identity, the state of the image and
+ * its reset, memory, the log ring and the fault record. The loader's build (TS1C_LOADER) says so in *IDN? and
+ * :SYST:INFO?.
  */
 
 #ifndef CMD_SYS_H
 #define CMD_SYS_H
 
-#include "../common/scpi.h"
+#include "scpi.h"
 
 #define CMD_READ_MAX        1024u                   /* the longest :MEM:READ?, the log ring's size too */
 #define CMD_REPLY_SIZE      (CMD_READ_MAX + 64u)    /* a transport's reply text: that block, its header, ;:SYST:ERR? and the LF */
 
-/* The table entries, in the order the table wants them. */
+/* The table entries, in the order the table wants them; the loader has all but CMD_SYS_MEM_WRIT. */
 #define CMD_SYS_IDN         { "*IDN?", cmd_sys_idn, 0 }
 #define CMD_SYS_ERR         { "SYST:ERR?", scpi_cmd_syst_err, 0 }
 #define CMD_SYS_OTHER       { "SYST:INFO?", cmd_sys_info, 0 }, \
                             { "SYST:RES", cmd_sys_reset, 0 }, \
                             { "MEM:READ?", cmd_sys_mem_read, 0 }, \
-                            { "MEM:WRIT", cmd_sys_mem_write, 0 }, \
                             { "LOG?", cmd_sys_log, 0 }, \
                             { "LOG:ALL?", cmd_sys_log, 1 }, \
                             { "SYST:FAUL?", cmd_sys_fault, 0 }, \
                             { "SYST:FAUL:CLE", cmd_sys_fault_clear, 0 }
+#define CMD_SYS_MEM_WRIT    { "MEM:WRIT", cmd_sys_mem_write, 0 }
 
-/* *IDN?: OpenWare,TS1C-IRON or TS1C-STATION,<the MAC, 12 hex digits>,<the version string>. */
+/*
+ * *IDN?: OpenWare,TS1C-IRON or TS1C-STATION (the loader: TS1C-IRON-LOADER, TS1C-STATION-LOADER),<the MAC, 12 hex
+ * digits>,<the version string of the image>.
+ */
 void cmd_sys_idn(struct scpi *s);
 
-/* :SYST:INFO?: MODE=APP,IMAGE_ID=<the image id>,RESET=software|power|watchdog|pin|wake (the last reset's flag). */
+/*
+ * :SYST:INFO?: MODE=APP or LOADER,IMAGE_ID=<the id word of the application in flash, APP_IMAGE_ID_ADDR>,
+ * RESET=software|power|watchdog|pin|wake (the last reset's flag).
+ */
 void cmd_sys_info(struct scpi *s);
 
 /* :SYST:RES [LOAD]: a reset once the line's replies are out (cmd_sys_poll()); LOAD stays in the loader. */
@@ -43,6 +51,7 @@ void cmd_sys_mem_write(struct scpi *s);
  * the lines overwritten since are lost, and what of a line is left at the start is not given. It moves noinit.log_read
  * to the end of what it gives.
  * :LOG:ALL? (arg 1): the ring's whole lines; noinit.log_read stays.
+ * Both give an empty block while the ring is not set up (no application has run since power-on, in the loader).
  */
 void cmd_sys_log(struct scpi *s);
 

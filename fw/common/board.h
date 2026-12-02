@@ -95,8 +95,8 @@ static inline uint8_t reset_flag(void)
 }
 
 /*
- * Writes RAM 0x20000000-0x20007FFF or peripheral registers 0x40000000-0x4000FFFF but the flash controller (the vendor
- * request POKE, :MEM:WRIT) with the widest access the address and length allow; false, nothing written, outside them.
+ * Writes RAM 0x20000000-0x20007FFF or peripheral registers 0x40000000-0x4000FFFF but the flash controller (:MEM:WRIT of
+ * the application) with the widest access the address and length allow; false, nothing written, outside them.
  */
 bool board_poke(uint32_t addr, const uint8_t *data, uint16_t len);
 

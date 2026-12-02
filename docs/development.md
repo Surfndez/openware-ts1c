@@ -28,17 +28,19 @@ Layout (flash and RAM constants are in `fw/common/ts1c.h`):
 | RAM 0x20007000-0x200077FF | NOINIT area (`struct noinit`), survives every reset except power-on; the stack is below 0x20008000 |
 
 `fw/common/` holds what both images share: the board bring-up (station: dock power off first; iron: power hold PA9
-first; then the clock), startup code and the linker sections; and the loader's polled USB device with the vendor
-protocol (`usb.c`), the application's USB serial port (`cdc.c`) and the text command parser (`scpi.c`).
+first; then the clock), startup code and the linker sections; the polled USB serial port (`cdc.c`), the text command
+parser (`scpi.c`) and the commands both images have (`cmd_sys.c`).
 
-Both have the same USB VID:PID, 1209:0001 on the station and 1209:0002 on the iron: the loader is a vendor device
-(product string `ts1c loader`), the application a CDC-ACM serial port (`ts1c app`, its serial number the MAC) that
-takes the text commands below. The loader starts the application at once after a reset. It
+Both are a CDC-ACM serial port with the same USB VID:PID, 1209:0001 on the station and 1209:0002 on the iron, its
+serial number the MAC, and take the text commands below; the product string is `ts1c loader` or `ts1c app`, and
+`*IDN?` tells them apart. The loader starts the application at once after a reset. It
 stays in the loader when the application asked for it, when there is no valid application, or when
-the watchdog reset the chip and a vendor request arrives within 2 s. The loader arms the watchdog
+the watchdog reset the chip and within 5 s the host opens the port or writes to it. The loader arms the watchdog
 reset right before it jumps, so the application must feed it within about 1 s from its first
-instruction; after a watchdog reset the loader waits 2 s for a vendor request and then starts the
-application again.
+instruction; after a watchdog reset the loader waits 5 s for the host on its port and then starts the
+application again. The window is that long for the bench, whose boards are passed through to a VM: the VM sees a board
+answer on its port 2.4-3.1 s after a reset. There `ts1c.py` catches a hung board in the window 2.4-2.9 s after the
+loader starts (a test build of the loader that hangs on a command: 5 times on the station, 3 on the iron).
 
 On the iron the loader and the application hold the power (PA9). The loader releases it after USB
 has been suspended for 7 s (no host on the bus, or the host suspended the port); the application
@@ -86,12 +88,17 @@ release has these images ready in its zips: `STATION1.HEX`/`STATION2.HEX` and `I
 ### Every day
 
 - Every target below takes `BOARD=iron`; the default is the station.
-- `make flash` builds the application and flashes it with `tools/ts1c.py` (needs pyusb for the loader and pyserial for
-  the application's port); with `STATION_HOST` it copies `tools/ts1c.py` and the hex to `~/ts1c_fw/` there, creates
-  `~/ts1c_fw/.venv` with pyusb and pyserial if they are missing, and flashes from there. Flashing is: reset into the
-  loader (`:SYST:RES LOAD` to the application), erase, write, verify by reading back, write the first 64 bytes of the
-  application (initial SP and reset vector) last, reset, wait for the application's port and compare its image id.
-- `make info` prints what the board reports: loader or app, image id, why it last reset, and the application's version.
+- `make flash` builds the application and flashes it with `tools/ts1c.py` (needs pyserial); with `STATION_HOST` it
+  copies `tools/ts1c.py` and the hex to `~/ts1c_fw/` there, creates `~/ts1c_fw/.venv` with pyserial if it is missing,
+  and flashes from there. Flashing is: reset into the loader (`:SYST:RES LOAD` to the application), erase every page
+  (`:FLAS:ERAS`), write all but the first 64 bytes of the application (`:FLAS:WRIT`, 192 bytes a line, 32 lines
+  written before their replies are read), verify by reading back, write the first 64 bytes (initial SP and reset
+  vector) last, reset, wait for the application's port and compare its image id. On the bench the erase, write and
+  verify of the station's application (263 pages) take 2.9 s, the iron's (226) 2.5 s; writing is bound by the flash
+  (about 7 ms a page), so 512-byte blocks would save only 0.2 s. A board whose loader is of v0.4.0 or earlier (vendor
+  USB requests, no serial port) needs the install above once: `ts1c.py` speaks only the text commands.
+- `make info` prints what the board reports: loader or app, image id, why it last reset, and the version of the image
+  that runs (the loader's in the loader).
 - `make dump` (station only: the iron's bootloader is not dumped) reads the whole flash (the Miniware bootloader included) into
   `vendor/miniware/dump/`, and decodes the configuration word at 0x40010.
 - `make screen` (station only) reads the display's framebuffer over USB (`oled_fb`, its address taken
@@ -117,28 +124,44 @@ short press of A or B, or A or B held down N ms, as if on the board) and, on the
 `heat off|rtip|otg|pulse`, `heat reg TEMP` (heating steps 1 to 3 below) and `input button-down|button-up|tap|tapN` (the
 handle's button held down, given back to its pin, or one or N short presses, timed by the host). With the application
 running every verb talks to it in text commands over its port (the inputs are `:SYST:KEY`, `:SYST:ENC`, `:SYST:DOCK`,
-the heat `:HEAT:MODE`); with the loader `info`, `read`, `screen`, `reset`, `log`, `fault` and `make dump` use its vendor
-requests. The port is opened exclusively: two runs of `ts1c.py` take turns.
+the heat `:HEAT:MODE`); every verb but `heat` and `input` works with the loader as well, in its text commands. The
+port is opened exclusively: two runs of `ts1c.py` take turns.
 
 ### Text commands
 
-The application of both boards takes text commands on its USB serial port, in the syntax of the Bluetooth demo below
-(`fw/common/scpi.c`: the lines, the replies, the error queue), each board from its one table: the iron's
-`fw/app/cmd_iron.c` serves Bluetooth and USB, the station's `fw/app/cmd_station.c` USB only. Opening the port (DTR rising) starts a new session, as a new Bluetooth
-link does; a line's reply goes out whole before the next line runs. Errors on the port go to the log as
+The application and the loader of both boards take text commands on their USB serial port, in the syntax of the
+Bluetooth demo below (`fw/common/scpi.c`: the lines, the replies, the error queue), each from its one table: the
+iron's `fw/app/cmd_iron.c` serves Bluetooth and USB, the station's `fw/app/cmd_station.c` USB only, the loader's is in
+`fw/loader/main.c`. Opening the port (DTR rising) starts a new session, as a new Bluetooth
+link does; a line's reply goes out whole before the next line runs. Errors on the application's port go to the log as
 `usb: error ...`, and the iron logs a write of a setting with the transport (`usb: temp ...`, `ble: setting ...`).
-Both boards, `fw/app/cmd_sys.c`:
+Both boards, the application and the loader, `fw/common/cmd_sys.c`:
 
-- `*IDN?`: `OpenWare,TS1C-STATION` or `TS1C-IRON`, `,<the MAC, 12 hex digits>,<the version string>`; `:SYST:ERR?`.
-- `:SYST:INFO?`: `MODE=APP,IMAGE_ID=<n>,RESET=software|power|watchdog|pin|wake` (the flag of the last reset).
+- `*IDN?`: `OpenWare,TS1C-STATION` or `TS1C-IRON` (the loader: `TS1C-STATION-LOADER`, `TS1C-IRON-LOADER`), `,<the MAC,
+  12 hex digits>,<the version string of the image>`; `:SYST:ERR?`.
+- `:SYST:INFO?`: `MODE=APP` or `LOADER`, `,IMAGE_ID=<n>` (the id word of the application in flash, at 0x601C),
+  `,RESET=software|power|watchdog|pin|wake` (the flag of the last reset).
 - `:SYST:RES`, `:SYST:RES LOAD`: a reset into the application or the loader, once the line's replies are out.
 - `:MEM:READ? <addr>,<len>`: a block of len bytes (at most 1024, -222 above) from any address, byte by byte.
-- `:MEM:WRIT <addr>,<block>`: RAM or the peripheral registers, not the flash controller (-222 there and elsewhere).
 - `:LOG?`: a block of the log ring's whole lines since the last `:LOG?` (the position is kept in NOINIT and survives
   resets; lines the ring overwrote since are lost); `:LOG:ALL?`: all its whole lines, the position left where it is,
-  so that a reader of the whole ring takes no lines from one following with `:LOG?`.
+  so that a reader of the whole ring takes no lines from one following with `:LOG?`. An empty block while no
+  application has set the ring up since power-on (in the loader).
 - `:SYST:FAUL?`: empty with no fault recorded, else `IPSR=0x…,IMAGE_ID=0x…,SP=…,R0=…,R1=…,R2=…,R3=…,R12=…,LR=…,PC=…,XPSR=…`
   (8 hex digits each); `:SYST:FAUL:CLE` forgets it.
+
+The application only: `:MEM:WRIT <addr>,<block>`, RAM or the peripheral registers, not the flash controller (-222
+there and elsewhere). The loader only, its flash range [0x6000, 0x3F000) (never the Miniware bootloader or the loader
+itself; -222 outside it):
+
+- `:FLAS:ERAS <addr>`: the 512-byte page at addr (a multiple of 512).
+- `:FLAS:WRIT <addr>,<block>`: the block's bytes, whole words at a word address, into erased flash, read back and
+  compared (-222 for an empty block or one not of whole words); a line holds at most 256 bytes, so `ts1c.py` writes
+  192 bytes a line.
+
+Either flash command gives -311 `Memory error` when the flash did not take the erase or a word, or read back otherwise.
+NOINIT (`struct noinit`, `fw/common/ts1c.h`) is read by the loader installed once and written by every application
+flashed after it, so its layout stays fixed.
 
 The station, as if on the board: `:SYST:KEY A|B[,<ms>]` a short press, or the button held down ms (1-65535) through
 the polling of the buttons; `:SYST:ENC <n>` steps of the encoder (-32768..32767, + clockwise); `:SYST:DOCK OUT|IN|AUTO`
@@ -161,13 +184,14 @@ loop it keeps the step's name in NOINIT (`noinit.loop_step`), and its start afte
 - `make log-follow` prints what came since the last `:LOG?` (the whole ring if that was long ago) and keeps following
   (`ts1c.py log -f`; Ctrl-C stops it): `:LOG?` every 0.2 s, the port opened for each, so other runs of `ts1c.py` get
   it in between. One `log -f` per board: the read position is the board's, and a second one takes lines from the first. When the
-  board resets it waits for it to come back and goes on. It reads the application at once and the
-  loader only after 2.5 s on the bus, so that a read in the loader's window after a watchdog reset
-  does not keep the board in the loader. The bench host sees a board again 2.5 s after a reset; the iron logs 1.4 KB
+  board resets it waits for it to come back and goes on. It opens the application's port at once and any other
+  (the loader's, by the product string) only after 5.5 s on the bus, so that opening it in the loader's window after a
+  watchdog reset does not keep the board in the loader. The bench host sees a board again 2.5 s after a reset; the iron logs 1.4 KB
   in that time, so the first lines after a reset of either board are not in the ring by the first read.
 - `make fault` prints the recorded fault: exception, the image id of the build that faulted and
   whether it is the one in flash now, SP, R0-R3, R12, LR, PC, xPSR. `ts1c.py fault --clear` forgets
-  it. Both work while the loader runs, which is where a fault leaves the board.
+  it. Both work while the loader runs, which is where a fault leaves the board: the loader serves the ring and the
+  record the application left.
 
 Everything survives a software, watchdog, pin and loader reset; a power cycle loses it. The log is
 emptied only when its magic is wrong, so the lines before a reset are still there after it.

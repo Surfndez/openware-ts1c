@@ -211,17 +211,18 @@ Copying:
 ## Update
 
 Install the new release the same way, or flash only the application over USB while the device runs (Python 3 with
-`pyusb` and `pyserial`):
+`pyserial`):
 
 ```sh
 python3 tools/ts1c.py --board station flash openware-ts1c-<version>-station-app.hex
 python3 tools/ts1c.py --board iron flash openware-ts1c-<version>-iron-app.hex
 ```
 
-`python3 tools/ts1c.py --board iron info` prints the version that runs. On Linux this needs root, or a udev rule for
-USB 1209:0001 and 1209:0002 (the loader) and access to `/dev/ttyACM*` (the application's serial port); on macOS
-`pyusb` needs `libusb` (`brew install libusb`). The station's menu item Versions shows both: `S:` the station's
-version, `P:` the iron's.
+`python3 tools/ts1c.py --board iron info` prints the version that runs. On Linux this needs access to `/dev/ttyACM*`,
+the serial port of the device's loader and application (root, or the `dialout` group on Debian and Ubuntu). A device
+installed from v0.4.0 or earlier has a loader this tool no longer talks to: install the new release the way "Install"
+describes once, after that `flash` works. The station's menu item Versions shows both: `S:` the station's version,
+`P:` the iron's.
 
 ## Back to the stock firmware
 
