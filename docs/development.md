@@ -211,8 +211,9 @@ Service, and the station polls it with them.
   `:SETT:PREHEAT …;:SETT:OFF 2400;:SETT:BOOST …`, `:TEMP …`), then `:MEAS?`, then `:PD?` if a second has passed since
   the last line that asked it, then `:SYST:ERR?` if the line writes; the first line of a link also asks `*IDN?`. It takes
   the reply apart by the names of the fields and logs an error the iron reports. The next line goes 0.25 s after a reply
-  ends, at once if a write waits; a reply that has not come in 2 s is given up and its writes go again. On the bench a
-  reading comes about every 0.45 s; the graphs take one a second. It connects only to its paired iron
+  ends, at once if a write waits; a reply that has not come in 2 s, or one that does not answer the line (a late reply
+  of the line before), is given up and its writes go again. On the bench a reading comes about every 0.45 s; the graphs
+  take one a second. It connects only to its paired iron
   (`fw/app/pair_station.c`, the address kept with the menu settings), and sends the dock word, the settings and the
   setpoint only to it. While an iron sits in
   its dock and has not been checked, it takes any iron it has not turned down there: the iron passes when its

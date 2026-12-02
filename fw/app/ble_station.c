@@ -265,6 +265,20 @@ static void poll(void)
     send_line();
 }
 
+/*
+ * The writes of the line out wait again: it got no reply, or one that does not answer it (a late reply of the line
+ * before). Each sets a value, so sending it twice is harmless; a newer value waiting stays.
+ */
+static void requeue(void)
+{
+    dock_pending |= asked.dock;
+    settings_pending |= asked.settings;
+    if (asked.temp && !write_pending) {
+        write_pending = true;
+        write_value = asked.temp_c;
+    }
+}
+
 /* The line's reply is over or given up: the next line TEL_PERIOD later, at once if a write waits. */
 static void reply_over(void)
 {
@@ -443,6 +457,7 @@ static void take_reply(const char *p, unsigned len)
     }
     if (parts != want) {
         log_printf("ble: reply of %u parts to %u queries\n", parts, want);
+        requeue();
         return;
     }
     if (asked.idn) {
@@ -479,6 +494,7 @@ static void notified(const attHandleValueNoti_t *noti)
             log_printf("ble: reply without a line, dropped\n");    /* one that came after its time ran out */
         } else if (reply.overrun) {
             log_printf("ble: reply over %u bytes, dropped\n", (unsigned)REPLY_SIZE);
+            requeue();
             reply_over();
         } else {
             take_reply(reply.buf, reply.len);
@@ -785,12 +801,7 @@ static tmosEvents station_process_event(tmosTaskID task_id, tmosEvents events)
     if (events & REPLY_TIMEOUT_EVT) {
         log_printf("ble: no reply in %u ms\n", (unsigned)(REPLY_TIMEOUT * 5u / 8u));
         scpi_line_reset(&reply);
-        dock_pending |= asked.dock;     /* each write sets a value: sending it again is harmless */
-        settings_pending |= asked.settings;
-        if (asked.temp && !write_pending) {
-            write_pending = true;
-            write_value = asked.temp_c;
-        }
+        requeue();
         reply_over();
         return events ^ REPLY_TIMEOUT_EVT;
     }
