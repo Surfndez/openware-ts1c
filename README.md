@@ -227,7 +227,7 @@ installed from v0.4.0 or earlier has a loader this tool no longer talks to: inst
 describes once, after that `flash` works. The station's menu item Versions shows both: `S:` the station's version,
 `P:` the iron's.
 
-`flash` leaves the loader as it is. An application of this release or later also rewrites the loader, with the one in
+`flash` leaves the loader as it is. An application of v0.7.0 or later also rewrites the loader, with the one in
 the release's file; flash the application first:
 
 ```sh

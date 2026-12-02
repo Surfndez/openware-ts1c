@@ -99,7 +99,7 @@ release has these images ready in its zips: `STATION1.HEX`/`STATION2.HEX` and `I
   USB requests, no serial port) needs the install above once: `ts1c.py` speaks only the text commands.
 - `make flash-loader` builds `build/<board>/ts1c_install.hex` and has the running application rewrite the loader with
   `tools/ts1c.py flash-loader FILE.hex`. The tool takes only the bytes of the hex in [0x4000, 0x6000), so a release's
-  `STATION.HEX` or `IRON.HEX` does as well, and needs the application of this release or later (`:FLAS` in the
+  `STATION.HEX` or `IRON.HEX` does as well, and needs an application of v0.7.0 or later (`:FLAS` in the
   application). The bytes at 0x4300 must be the identification string of the board that answers `*IDN?`. It erases the
   page holding 0x4300 first, on its own, then the other 15 pages of the window, writes every word but the string's (0x4300 up to
   the word with its NUL, 0x4313), reads the whole window back (the string's words read 0xFF), writes the string's words
@@ -114,7 +114,7 @@ release has these images ready in its zips: `STATION1.HEX`/`STATION2.HEX` and `I
   that runs (the loader's in the loader).
 - `make dump` (station only: the iron's bootloader is not dumped) reads the whole flash (the Miniware bootloader included) into
   `vendor/miniware/dump/`, and decodes the configuration word at 0x40010.
-- `make screen` (station only) reads the display over USB (`:DISP:DATA?`, an application from this release on) into
+- `make screen` (station only) reads the display over USB (`:DISP:DATA?`, an application of v0.6.0 or later) into
   `build/station/screen.png`, 128×64, lit pixels white.
 - `make fonts` regenerates the station's fonts (`fw/app/fonts.c`, `fonts.h`), the dial table (`fw/app/dial_ring.h`), the start screen's logo and the screen of a station without an iron (`fw/app/logo.c`)
   and the QR code of the phone app's address (`fw/app/qr.c`, `qr.h`) with `tools/mkfont.py` (from `vendor/fonts/`),

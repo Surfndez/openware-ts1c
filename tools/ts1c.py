@@ -516,9 +516,9 @@ def cmd_flash_loader(args):
                 break
             except FlashError as error:
                 if error.error is not None and error.error.startswith("-113,"):
-                    # an application before this release: it has no :FLAS, the first erase did nothing
+                    # an application before v0.7.0: it has no :FLAS, the first erase did nothing
                     sys.exit(f"the {app.model} app {app.version} has no :FLAS commands, nothing is erased: "
-                             "flash an application of this release first (ts1c.py flash)")
+                             "flash an application of v0.7.0 or later first (ts1c.py flash)")
                 print(f"attempt {attempt} of {LOADER_ATTEMPTS}: {error}")
             except (*PORT_ERRORS, OSError, CommandError) as error:
                 # the port or a reply failed in the middle, the erase may have run: no attempt over this link
