@@ -101,15 +101,15 @@ release has these images ready in its zips: `STATION1.HEX`/`STATION2.HEX` and `I
   that runs (the loader's in the loader).
 - `make dump` (station only: the iron's bootloader is not dumped) reads the whole flash (the Miniware bootloader included) into
   `vendor/miniware/dump/`, and decodes the configuration word at 0x40010.
-- `make screen` (station only) reads the display's framebuffer over USB (`oled_fb`, its address taken
-  from the ELF just built, so the board must run that build) into `build/station/screen.png`,
-  128×64, lit pixels white.
+- `make screen` (station only) reads the display over USB (`:DISP:DATA?`, an application from this release on) into
+  `build/station/screen.png`, 128×64, lit pixels white.
 - `make fonts` regenerates the station's fonts (`fw/app/fonts.c`, `fonts.h`), the dial table (`fw/app/dial_ring.h`), the start screen's logo and the screen of a station without an iron (`fw/app/logo.c`)
   and the QR code of the phone app's address (`fw/app/qr.c`, `qr.h`) with `tools/mkfont.py` (from `vendor/fonts/`),
   `tools/mkdial.py`, `tools/mklogo.py` and `tools/mkqr.py`.
 - `make screens` draws the station's screens on this computer, no board needed: `tools/screens/harness.c` builds the
   firmware's drawing code with the host `cc`, and `tools/screens.py` writes every home screen in every test state (the
-  iron's telemetry built from a bench run, `tools/screens/bench.log`), the menu, the start screen (`logo.png`) and the screen of a station without an iron (`noiron.png`) into
+  iron's telemetry built from a bench run, `tools/screens/bench.log`), the menu, the start screen (`logo.png`), the screen of a station without an iron (`noiron.png`) and the home screens
+  with the iron released (`*_released.png`) into
   `build/screens/`, in the panel's colours and 4 times the size, with the home screens and the menu on `sheet.png`.
 - `make pdtest` builds and runs the host test of `fw/app/pd_msg.c` (the PD messages, both rules for choosing a PDO, the
   CRC-32), no board needed.
@@ -118,13 +118,13 @@ release has these images ready in its zips: `STATION1.HEX`/`STATION2.HEX` and `I
 targets need neither.
 
 On the host `tools/ts1c.py` also does `read ADDR LEN [-o FILE]`, `reset [--loader]`,
-`screen ADDR OUT.png`, `scpi LINE` (`make scpi LINE='...'`: one line of text commands, its reply printed as it comes,
+`screen OUT.png` (the station's display, `:DISP:DATA?`), `scpi LINE` (`make scpi LINE='...'`: one line of text commands, its reply printed as it comes,
 the errors it queued on stderr), on the station `input enc+N|enc-N|a|b|a-holdN|b-holdN|dock-out|dock-in|dock-auto` (`make input KEY=...`: the encoder's steps, a
 short press of A or B, or A or B held down N ms, as if on the board) and, on the iron,
 `heat off|rtip|otg|pulse`, `heat reg TEMP` (heating steps 1 to 3 below) and `input button-down|button-up|tap|tapN` (the
 handle's button held down, given back to its pin, or one or N short presses, timed by the host). With the application
 running every verb talks to it in text commands over its port (the inputs are `:SYST:KEY`, `:SYST:ENC`, `:SYST:DOCK`,
-the heat `:HEAT:MODE`); every verb but `heat` and `input` works with the loader as well, in its text commands. The
+the heat `:HEAT:MODE`); every verb but `heat`, `input` and `screen` works with the loader as well, in its text commands. The
 port is opened exclusively: two runs of `ts1c.py` take turns.
 
 ### Text commands
@@ -164,12 +164,36 @@ NOINIT (`struct noinit`, `fw/common/ts1c.h`) is read by the loader installed onc
 flashed after it, so its layout stays fixed.
 
 The station, as if on the board: `:SYST:KEY A|B[,<ms>]` a short press, or the button held down ms (1-65535) through
-the polling of the buttons; `:SYST:ENC <n>` steps of the encoder (-32768..32767, + clockwise); `:SYST:DOCK OUT|IN|AUTO`
+the polling of the buttons (only these count toward three presses of B: `:SYST:KEY B,100` three times, 200 ms apart); `:SYST:ENC <n>` steps of the encoder (-32768..32767, + clockwise); `:SYST:DOCK OUT|IN|AUTO`
 the dock sensor forced out, in, or given back. The iron: `:SYST:KEY BTN[,<ms>|DOWN|UP]` the handle's button, one press
 of 100 ms without a parameter, held ms (40-65535, -222 below: the button is sampled every 20 ms and a press needs two
 equal samples), held until `UP`, or given back to its pin; held over Bluetooth, the link's loss gives it back.
 `:HEAT:MODE OFF|RTIP|OTG|PULSE|REG,<°C>`: the heating steps below (-221 for `PULSE` outside `otg`); a mode set over
 Bluetooth stops at its link's loss, as after `:TEMP` (below), one set over USB does not.
+
+The station also takes as commands what its controls set (`fw/app/cmd_station.c`), each write logged with the
+transport (`usb: heat on`, `usb: setting WORK 290`, `usb: settings reset`):
+
+- `:HEAT ON|OFF`, `:HEAT?`: the heat on with Work Temp or off, as a short press of A at home; `ON` without a linked
+  iron, or refused by No-PD Heat as A is (the home screen shows `NO PD`), gives -221.
+- `:SETT?`: every setting of the menu, `WORK=300,BOOST=400,PREHEAT=250,IDLETIME=600,IDLETEMP=150,SLEEPTIME=1800,UNIT=C,
+  STEP=1,LIGHT=5,SCREEN=2,NOPD=OFF,BEEPSTART=ON,BEEPREADY=ON,BEEPLOW=ON` by default; `:SETT:<name> <v>` and
+  `:SETT:<name>?` one of them. The temperatures are in °C whatever Temp Unit is, the times in s, `UNIT` `C|F`,
+  `SCREEN` 0-6 in the menu's order, `NOPD` and the beeps `ON|OFF`; a value the menu could not set gives -222: outside
+  its range, a time not a multiple of 30 s, Preheat Temp above Work Temp (Work Temp below Preheat Temp pulls it down,
+  as the menu does). A write acts as a turn in the menu: saved 3 s after, the iron sent the new settings or target, the
+  screen redrawn; but it is no input at the station: it does not wake it, and the count in the dock goes on, so an
+  Idle Time or Sleep Time below the time already in the dock takes effect at once. `:SETT:RES`: the Reset item (the defaults, the paired iron forgotten).
+- `:DISP:DATA?`: the frame last drawn as a block of a 1-bit BMP, 128×64, 1086 bytes, lit pixels white (also while the
+  station sleeps with the panel off) (-222 when the line's
+  reply has no room left for it).
+- `:PD?`: the station's own USB PD, the fields of the iron's `:PD?` (Bluetooth below) and `BUDGET_MA` (the dock's
+  budget), `HV_BLOCK` (only 5 V allowed), `TRANSITION` (a change of voltage under way), 0 or 1.
+- `:IRON?`: `ADDR=<the paired iron's address, 12 hex digits, 000000000000 without one>,LINKED=ON|OFF,LINK=ON|OFF`,
+  `LINK=OFF` while the iron is released (below, the station's buttons); `:IRON:LINK OFF|ON` releases it or takes it
+  back, as three presses of B (OFF gives -221 without a paired iron). `:IRON:MEAS?`, `:IRON:PD?`, `:IRON:IDN?`: the last
+  `:MEAS?` and `:PD?` the station read from its linked iron and the iron's `*IDN?` reply at the link's start, in the
+  iron's form; -221 while not linked or before the first reading.
 
 ### Debugging
 
@@ -289,7 +313,10 @@ Service, and the station polls it with them.
   on, or does not pass in 15 s from the connection, is turned down; after 45 s the station gives up until the iron is
   lifted. Until an iron passes, the screens show no link. Its paired iron that shows dock power for 2 s while
   the station's dock is empty sits in another dock: the station forgets it and disconnects. Without a paired iron it
-  connects to none outside such a check.
+  connects to none outside such a check. The paired iron can be released (three presses of B, `:IRON:LINK OFF`): the
+  station drops the link and connects to no iron, so that a phone can take it, until it is taken back by three presses
+  of B again or `:IRON:LINK ON`, an iron is put in the dock (the check starts as above) or the station resets
+  (`pair: ... released (three presses of B)`, `pair: ... taken back (...)`).
 - The station's display (SSD1306 128×64 on SPI0, rows 0-15 yellow and 16-63 cyan; `fw/app/oled.c`, the pixel, line and
   rectangle routines ported from GyverOLED, MIT) shows one of seven home screens (`fw/app/home_station.c`), picked by the
   Screen item of the menu, Power flow by default: Classic, the tip temperature large with the setpoint and the power;
@@ -299,6 +326,7 @@ Service, and the station polls it with them.
   Dial, a dial 0-450 °C; Graph, a graph of the tip temperature, the setpoint and the power over the last 64 readings;
   Sources, Graph with the budget and the power split by source; Trend, the temperature large and a strip of the last 128
   readings. The graphs take one reading a second (each new telemetry read) and start over at a disconnect. Every screen tells no link,
+  the iron released (`RELEASED` in place of no link, with `3x B: link`),
   off, in the dock, the rest on USB out of the dock (IDLE), heating, cooling and ready apart; the
   yellow band glows solid with dark letters while the tip is at the setpoint (ready). While the iron's SC8815 does not answer, the
   supercap voltage shows as `---` and nothing is derived from the converter's stale readings. In °F only the tip and
@@ -323,7 +351,12 @@ Service, and the station polls it with them.
   only wakes it (`ui: awake`); taking the iron out of the dock wakes it and turns the heat on.
   At home, while B is held, the encoder goes round the home screens (saved as the Screen item is) and leaves the
   target alone; that B's release opens no menu.
-  B opens the menu with the stock station's items (V1.60) without Language and the disconnect, with Boost Temp,
+  Three short presses of B in a row (each shorter than 525 ms and acting as a press: a hold that steps the target, a
+  press that turns the home screen view or wakes the station does not count; each begun within 200 ms of the release
+  before it, the gap of the iron's three presses that turn its heat off) release the paired iron or take it back (above, the pairing); the presses act as
+  they always do, and the home screen shows after them.
+  B opens the menu with the stock station's items (V1.60) without Language and the long press of B that disconnects
+  (three presses of B above do it), with Boost Temp,
   Screen, No-PD Heat, Beep Start, Beep Ready, Beep Low, PD, Mobile app and Reset items: Work Temp, Boost Temp, Preheat Temp, Idle Time (the time in the dock to Idle Temp, 30-2400 s), Idle Temp (held in the dock after Idle Time when lower than Preheat Temp), Sleep Time (the time in the dock to the sleep, 30-2400 s), Temp Unit, Temp Step (1-25), Back Light
   (1-10), Screen (Classic, Budget, Power flow, Dial, Graph, Sources, Trend), No-PD Heat (Off, On; Off by default), Beep Start, Beep Ready, Beep Low (Off, On; On by default: the buzzer beeps once at start, once when a heat-up reaches the setpoint, three times when the supercapacitor falls below 2.98 V while the iron heats from it), PD (the state of the USB-C power source: its PD state, the CC and its Type-C current, the contract and the dock's budget, the source's PDOs, the 5 V-only block, the longest service of the PD interrupt; redrawn every 250 ms while open), Versions (the Miniware loader's version and the station's,
   `S: 1.80 vX.Y.Z`, and the iron's, `P: vX.Y.Z`, while linked; `+` after a build that is not exactly a tag), Mobile app (a QR code of

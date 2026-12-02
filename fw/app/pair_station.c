@@ -17,6 +17,10 @@
  * leaves the dock. A paired iron whose contacts are powered while this station's dock is empty sits in another dock: it
  * is forgotten and disconnected, so that the other station can take it. Without a paired iron the station connects to
  * nobody until one is put in its dock.
+ *
+ * The paired iron may be released (pair_station_release(): three presses of B, :IRON:LINK OFF): the station drops the
+ * link and connects to no iron, so that a phone can take the iron, until it is taken back (the same again), an iron is
+ * put in the dock (the start of a search) or the station resets; the release is kept in RAM only.
  */
 
 #if defined(BOARD_STATION)
@@ -57,6 +61,7 @@ static struct {
     bool cut_done;                      /* the dock power was cut for it */
 } candidate;
 
+static bool released;                   /* the paired iron is released: no link to any iron */
 static bool confirmed;                  /* an iron passed in this stay in the dock */
 static uint8_t confirmed_addr[6];
 static uint32_t last_tel_seq;           /* station_link.tel_seq at the last poll */
@@ -123,7 +128,25 @@ bool pair_station_ours(const uint8_t addr[6])
 
 bool pair_station_may_connect(const uint8_t addr[6])
 {
-    return seeking ? !rejected(addr) : pair_station_ours(addr);
+    return !released && (seeking ? !rejected(addr) : pair_station_ours(addr));
+}
+
+bool pair_station_release(bool on, const char *why)
+{
+    if (on && !pair_station_paired()) {
+        return false;
+    }
+    if (on != released) {
+        released = on;
+        log_printf("pair: " ADDR_FMT " %s (%s)\n", ADDR_ARGS(station_settings.iron_addr), on ? "released" : "taken back",
+                   why);
+    }
+    return true;
+}
+
+bool pair_station_released(void)
+{
+    return released;
 }
 
 bool pair_station_docked(void)
@@ -260,6 +283,9 @@ void pair_station_poll(uint32_t now_ms)
     bool new_reading = link->tel_seq != last_tel_seq;
 
     last_tel_seq = link->tel_seq;
+    if (!pair_station_paired()) {
+        released = false;               /* forgotten: nothing is released */
+    }
     if (!dock_station_iron_in()) {
         seeking = false;
         settled = false;
@@ -268,6 +294,7 @@ void pair_station_poll(uint32_t now_ms)
         reject_next = 0;
         candidate_clear();
     } else if (!seeking && !settled) {
+        pair_station_release(false, "an iron in the dock");
         seeking = true;
         seek_ms = now_ms;
         log_printf("pair: iron in the dock, checking which\n");
@@ -276,8 +303,9 @@ void pair_station_poll(uint32_t now_ms)
         seek_poll(link, new_reading, now_ms);
     }
     foreign_poll(link, new_reading, now_ms);
-    if (!seeking && link->connected && !pair_station_ours(link->addr)) {
-        ble_station_disconnect();       /* a search that ended without it, the iron left in the middle of the check, or it was forgotten */
+    if (link->connected && (released || (!seeking && !pair_station_ours(link->addr)))) {
+        /* released, a search that ended without it, the iron left in the middle of the check, or it was forgotten */
+        ble_station_disconnect();
     }
 }
 

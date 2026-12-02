@@ -35,8 +35,6 @@
 #include "../common/log.h"
 #include "../common/ts1c.h"
 
-_Static_assert(TS1C_PDW_PDOS == PD_MAX_PDO, "the PD snapshot's PDO words");
-
 const char cmd_iron_ble_name[] = "ble";
 
 /* The command came over Bluetooth, not the USB serial port. */
@@ -50,27 +48,6 @@ _Static_assert(TS1C_TEL_COUNT <= 32u, "TS1C_TEL_UNSIGNED is a mask of 32 words")
 #define WORD16_MAX          0xFFFF      /* the off time, the dock word's mV and mA, a hold's ms */
 #define KEY_TAP_MS          100u        /* :SYST:KEY BTN without a time: one short press, as tools/ts1c.py's tap */
 #define KEY_MIN_MS          40u         /* the shortest hold: the button is sampled every 20 ms and a press needs two equal samples */
-
-/* Fields NAME=value, ',' between them, of words[0, count) named by names; unsigned and hex: masks of the words so printed. */
-static void put_fields(struct scpi_out *o, const char *const *names, const int32_t *words, unsigned count,
-                       uint32_t unsigned_words, uint32_t hex_words)
-{
-    for (unsigned i = 0; i < count; i++) {
-        if (i != 0) {
-            scpi_put_char(o, ',');
-        }
-        scpi_put(o, names[i]);
-        scpi_put_char(o, '=');
-        if (hex_words & (1u << i)) {
-            scpi_put(o, "0x");
-            scpi_put_hex(o, (uint32_t)words[i], 8);
-        } else if (unsigned_words & (1u << i)) {
-            scpi_put_uint(o, (uint32_t)words[i]);
-        } else {
-            scpi_put_int(o, words[i]);
-        }
-    }
-}
 
 /* Every word of enum ts1c_tel, one snapshot. */
 static void cmd_meas(struct scpi *s)
@@ -109,7 +86,7 @@ static void cmd_meas(struct scpi *s)
     tel[TS1C_TEL_SWITCHES] = (int32_t)(charge_switches() | (h.heater_on ? TS1C_SW_HEATER : 0u));
     tel[TS1C_TEL_PD_HV] = pd_source_power_hv();
     tel[TS1C_TEL_VERSION] = (int32_t)version_word();
-    put_fields(scpi_reply(s), ts1c_tel_names, tel, TS1C_TEL_COUNT, TS1C_TEL_UNSIGNED, 0);
+    cmd_put_fields(scpi_reply(s), ts1c_tel_names, tel, TS1C_TEL_COUNT, TS1C_TEL_UNSIGNED, 0);
 }
 
 /* Every word of enum ts1c_pdw from one pd_status_get(). */
@@ -119,21 +96,8 @@ static void cmd_pd(struct scpi *s)
     int32_t w[TS1C_PDW_COUNT];
 
     pd_status_get(&st);
-    w[TS1C_PDW_STATE] = st.state;
-    w[TS1C_PDW_CC] = st.cc;
-    w[TS1C_PDW_BC_LVL] = st.bc_lvl;
-    w[TS1C_PDW_REV] = st.rev;
-    w[TS1C_PDW_PDO_COUNT] = st.pdo_count;
-    for (unsigned i = 0; i < TS1C_PDW_PDOS; i++) {
-        w[TS1C_PDW_PDO + i] = (int32_t)st.pdo[i];
-    }
-    w[TS1C_PDW_REQ_MV] = (int32_t)st.req_mv;
-    w[TS1C_PDW_REQ_MA] = (int32_t)st.req_ma;
-    w[TS1C_PDW_CONTRACT_MV] = (int32_t)st.contract_mv;
-    w[TS1C_PDW_CONTRACT_MA] = (int32_t)st.contract_ma;
-    w[TS1C_PDW_LONGEST_US] = (int32_t)st.longest_us;
-    put_fields(scpi_reply(s), ts1c_pdw_names, w, TS1C_PDW_COUNT, 0xFFFFFFFFu,
-               ((1u << TS1C_PDW_PDOS) - 1u) << TS1C_PDW_PDO);
+    pd_status_words(&st, w);
+    cmd_put_fields(scpi_reply(s), ts1c_pdw_names, w, TS1C_PDW_COUNT, 0xFFFFFFFFu, TS1C_PDW_HEX);
 }
 
 static void cmd_temp(struct scpi *s)
@@ -210,7 +174,7 @@ static void cmd_sett_query(struct scpi *s)
     for (unsigned i = 0; i < TS1C_SET_COUNT; i++) {
         w[i] = heat_setting((enum ts1c_set)i);
     }
-    put_fields(scpi_reply(s), ts1c_set_names, w, TS1C_SET_COUNT, 0, 0);
+    cmd_put_fields(scpi_reply(s), ts1c_set_names, w, TS1C_SET_COUNT, 0, 0);
 }
 
 static void cmd_dock(struct scpi *s)

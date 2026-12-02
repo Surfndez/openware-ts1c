@@ -42,7 +42,7 @@ def menu_items():
 ITEM = menu_items()
 
 SCREENS = ['classic', 'budget', 'flow', 'dial', 'graph', 'sources', 'trend']     # enum screen in home_station.h
-STATES = ['heat', 'hold', 'dock', 'idle', 'off', 'nolink']
+STATES = ['heat', 'hold', 'dock', 'idle', 'off', 'nolink', 'released']
 # name, item, edit, saved, capped
 MENU = [('menu_list', ITEM['WORK'], 0, 0, 0), ('menu_list_end', ITEM['RESET'], 0, 0, 0), ('menu_work', ITEM['WORK'], 1, 0, 0),
         ('menu_limit', ITEM['PREHEAT'], 1, 0, 1), ('menu_saved', ITEM['WORK'], 1, 1, 0), ('menu_time', ITEM['IDLE_TIME'], 1, 0, 0),
@@ -168,11 +168,14 @@ def states():
         tel[T['IBUS_MA']] = q(tel[T['VBAT_MV']] * tel[T['IBAT_MA']] / 0.91 / tel[T['VBUS_MV']], 1)
     # no link: the station has nothing from the iron; the dock sensor is its own
     s['nolink'] = dict(linked=False, docked=True, tel=[0] * len(TEL), hist=[])
+    # the paired iron released (three presses of B) and taken out of the dock, by a phone say: no link, none sought
+    s['released'] = dict(linked=False, docked=False, released=True, tel=[0] * len(TEL), hist=[])
     return s
 
 
 def frame(st, screen, item=-1, edit=0, saved=0, capped=0, anim=0, iron=0):
-    lines = ['%d %d %d %d %d %d %d %d %d' % (screen, item, edit, saved, capped, anim, st['linked'], st['docked'], iron),
+    lines = ['%d %d %d %d %d %d %d %d %d %d' % (screen, item, edit, saved, capped, anim, st['linked'], st['docked'], iron,
+                                               st.get('released', False)),
              ' '.join(map(str, st['tel'])), str(len(st['hist']))]
     lines += ['%d %d %d %d' % h for h in st['hist']]
     return '\n'.join(lines) + '\n'

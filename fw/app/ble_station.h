@@ -12,6 +12,8 @@
 
 #include "protocol.h"
 
+#define BLE_IRON_IDN_SIZE   64u         /* the iron's *IDN? reply kept: OpenWare,TS1C-IRON,<MAC>,<version> */
+
 struct station_link {
     /*
      * Connected to an iron, whichever it is (pair_station.c decides if it is the paired one): from the link's
@@ -39,6 +41,12 @@ struct station_link {
      */
     bool pd_valid;
     int32_t pd[TS1C_PDW_COUNT];
+    /*
+     * The connected iron's *IDN? reply, asked in the first line of the link: idn_len bytes of idn (cut at
+     * BLE_IRON_IDN_SIZE), 0 until it has come and from the disconnect.
+     */
+    char idn[BLE_IRON_IDN_SIZE];
+    uint8_t idn_len;
     /* A :TEMP is queued or on its way, or the reply of its line has not come yet: tel[] does not show it. */
     bool write_busy;
     /* The value of the last ble_station_set_temperature(); meaningful while write_busy. */

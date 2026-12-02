@@ -9,6 +9,9 @@
  * (full), the converter as 90 % efficient. While the SC8815 does not answer (TS1C_TEL_SC_OK 0) its words (the node and
  * supercapacitor voltages and currents) are stale: the supercapacitor's voltage shows as "---", its level as empty, and
  * nothing is derived from them.
+ *
+ * Without a link the band says NO LINK and the screens that have room say the station searches; while the paired iron
+ * is released (pair_station_released()) they say RELEASED and how to take it back instead.
  */
 
 #if defined(BOARD_STATION)
@@ -24,6 +27,7 @@
 #include "icons.h"
 #include "protocol.h"
 #include "oled.h"
+#include "pair_station.h"
 #include "pd.h"
 #include "settings_station.h"
 
@@ -40,6 +44,7 @@ _Static_assert(SCREEN_COUNT == SET_SCREEN_COUNT, "the Screen item picks one of t
 #define CAP_FLOW_ON_DW  2               /* Power flow: the charge shows flowing from 0.2 W, and stops at 0 */
 #define BAND_H          16              /* rows 0..15 glow yellow, 16..63 cyan */
 #define PLOT_Y0         18              /* the top of the graphs of Graph and Sources */
+#define RELEASED_HINT   "3x B: link"    /* the iron released: three presses of B take it back (ui_station.c) */
 
 /*
  * Seconds of an energy of the supercapacitor (750 F) between two voltages, as mV^2 (V1^2 - V0^2), at a power in 0.1 W:
@@ -262,6 +267,7 @@ static const char *const phase_word[] = {
 
 struct st {
     bool linked;
+    bool released;                      /* no link: the paired iron is released (pair_station.c) */
     bool fahrenheit;
     bool docked;                        /* the station's own dock sensor, known without a link too */
     bool sc_ok;                         /* the SC8815's words are current */
@@ -319,6 +325,7 @@ static void state(struct st *st, const struct station_link *link, bool heat_on, 
     const int32_t *tel = link->tel;      /* meaningful while linked; the screens do not read it without a link */
 
     st->linked = link->linked;
+    st->released = pair_station_released();
     st->fahrenheit = station_settings.fahrenheit != 0;
     st->docked = dock_station_iron_in();
     st->sp_user = link->linked && !heat_on ? 0 : station_settings.work_c;
@@ -464,10 +471,22 @@ static const char *unit(const struct st *st)
     return st->fahrenheit ? "F" : "C";
 }
 
+/* The word of the phase; RELEASED in place of NO LINK while the paired iron is released. */
+static const char *phase_name(const struct st *st)
+{
+    return st->ph == PH_NOLINK && st->released ? "RELEASED" : phase_word[st->ph];
+}
+
+/* What the screens say in place of the iron's readings without a link: it is searched for, or released. */
+static const char *nolink_hint(const struct st *st, const char *searching)
+{
+    return st->released ? RELEASED_HINT : searching;
+}
+
 /* The state word: DOCK and IDLE with the setpoint they hold. */
 static char *put_phase(char *s, const struct st *st)
 {
-    s = put_str(s, phase_word[st->ph]);
+    s = put_str(s, phase_name(st));
     if (st->ph == PH_DOCK || st->ph == PH_IDLE) {
         s = put_int(put_str(s, " "), shown_c(st, st->sp_force));
     }
@@ -702,7 +721,7 @@ static void home_classic(const struct st *st)
     } else if (st->ph == PH_OFF) {
         oled_text(TINY, 127, y + 16, "A: on", OLED_RIGHT, OLED_TOP_DIGIT);
     } else {
-        oled_text(TINY, 127, y + 16, "search", OLED_RIGHT, OLED_TOP_DIGIT);
+        oled_text(TINY, 127, y + 16, nolink_hint(st, "search"), OLED_RIGHT, OLED_TOP_DIGIT);
     }
     /* power bar, 0..36 W, segmented, ticks every 10 W */
     seg_bar(0, 127, 56, 60, st->linked ? st->power_dw : 0, POWER_FULL_DW, 3, 1);
@@ -1132,7 +1151,7 @@ static void home_flow(const struct st *st, unsigned phase)
             oled_text(TINY, 127, 58, s, OLED_RIGHT, OLED_TOP_CAP);
         }
     } else {
-        oled_text(TINY, 127, 51, "searching", OLED_RIGHT, OLED_TOP_CAP);
+        oled_text(TINY, 127, 51, nolink_hint(st, "searching"), OLED_RIGHT, OLED_TOP_CAP);
     }
 }
 
@@ -1218,14 +1237,14 @@ static void plot(int x0, int x1, int y0, int y1, int tmin, int tmax, int px_per,
     }
 }
 
-/* Without a link: the grid and "waiting for data" over it. */
-static void plot_waiting(void)
+/* Without a link: the grid and "waiting for data" over it, or how to take the released iron back. */
+static void plot_waiting(const struct st *st)
 {
     for (int g = 100; g <= 400; g += 100) {
         oled_dots_h(0, 126, graph_y(g * 10, PLOT_Y0, 62, 0, 4500), 4);
     }
     oled_rect(10, 33, 117, 47, OLED_CLEAR);
-    oled_text(SMALL, 64, 37, "waiting for data", OLED_MID, OLED_TOP_CAP);
+    oled_text(SMALL, 64, 37, nolink_hint(st, "waiting for data"), OLED_MID, OLED_TOP_CAP);
 }
 
 /*
@@ -1261,7 +1280,7 @@ static void graph_band(const struct st *st, int y, const struct font *f, bool so
         }
     } else {
         bt(0, y, false);
-        oled_text(SMALL, 10, y + (f->digit_h - SMALL->cap_h) / 2, "NO LINK", OLED_LEFT, OLED_TOP_CAP);
+        oled_text(SMALL, 10, y + (f->digit_h - SMALL->cap_h) / 2, phase_name(st), OLED_LEFT, OLED_TOP_CAP);
         put_int(s, st->sp_shown);
         oled_text(f, 127, y, s, OLED_RIGHT, OLED_TOP_DIGIT);
         oled_bitmap(127 - oled_text_width(f, s) - 6, arrow_y, &icon_arrow_r, OLED_FILL);
@@ -1275,7 +1294,7 @@ static void home_graph(const struct st *st)
     if (st->linked) {
         plot(0, 126, PLOT_Y0, 62, 0, 450, 2, true);
     } else {
-        plot_waiting();
+        plot_waiting(st);
     }
 }
 
@@ -1287,7 +1306,7 @@ static void home_sources(const struct st *st)
 
     graph_band(st, 1, SMALL, true);           /* rows 1-8 and 9-14: clear of both edges when READY inverts the band */
     if (!st->linked) {
-        plot_waiting();
+        plot_waiting(st);
         return;
     }
     char left[24], right[24];

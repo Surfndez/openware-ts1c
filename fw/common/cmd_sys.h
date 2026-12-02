@@ -61,6 +61,13 @@ void cmd_sys_fault(struct scpi *s);
 /* :SYST:FAUL:CLE: the fault record forgotten. */
 void cmd_sys_fault_clear(struct scpi *s);
 
+/*
+ * Fields NAME=value, ',' between them, of words[0, count) named by names: decimal, unsigned for the words of the mask
+ * unsigned_words, 0x and 8 hex digits for those of hex_words; for the replies of the applications' queries.
+ */
+void cmd_put_fields(struct scpi_out *o, const char *const *names, const int32_t *words, unsigned count,
+                    uint32_t unsigned_words, uint32_t hex_words);
+
 /* Call from the main loop: the reset :SYST:RES asked for, once the reply text of its session is sent. */
 void cmd_sys_poll(void);
 

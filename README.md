@@ -37,7 +37,7 @@ The station:
 | Dock contacts | Keep the last PD voltage, up to 20 V, for up to 300 ms after the iron is lifted | Off within 100 ms. A docked iron gets 5 V first and the higher voltage 2 s later: 12 V switched on at once tripped the dock's over-current protection |
 | Finding the iron | Connects to the paired iron; its scan list takes the first 7 devices it hears, so in a busy room the iron may not get in | Connects only to its own iron: the one put in its dock. The station checks that the iron's contacts lose power while the dock is off (before the dock power comes on, or by switching it off for a few seconds) and remembers that iron; nothing to press. Another iron that passes the check in the dock replaces it. If its iron shows dock power while the station's own dock is empty, it sits in another station's dock: the station forgets it and lets it go. A station without an iron of its own connects to none until one is put in its dock |
 | Buzzer | Beeps only while linked: once when the supercapacitor is low, three times when the heat stops on an empty one | One beep at start, one when a heat-up reaches the setpoint, three when the supercapacitor runs low (below 2.98 V while the iron heats from it), once a discharge; each has its menu item |
-| Menu | With Language, sleep temperature and time, "Long press B to disconnect" | Without Language and "Long press B to disconnect"; Idle Temp instead of the sleep temperature; with Boost Temp, Screen, No-PD Heat, Beep Start, Beep Ready, Beep Low, PD, Mobile app and Reset (turned to Yes and left, it puts every setting back to its default, forgets the paired iron and goes home showing `Settings reset` for 2 s). B opens the list, the encoder moves, A edits, A or B go back, B again goes home. Idle Time and Sleep Time are counted in the dock. Holding A or B for longer than 0.5 s turns the encoder one step down or up and again every 0.5 s, for the first stations, whose encoders lose steps |
+| Menu | With Language, sleep temperature and time, "Long press B to disconnect" | Without Language; instead of "Long press B to disconnect", three quick presses of B let the iron go, so that a phone can connect to it, and three more take it back (so do putting the iron in the dock and a restart of the station); Idle Temp instead of the sleep temperature; with Boost Temp, Screen, No-PD Heat, Beep Start, Beep Ready, Beep Low, PD, Mobile app and Reset (turned to Yes and left, it puts every setting back to its default, forgets the paired iron and goes home showing `Settings reset` for 2 s). B opens the list, the encoder moves, A edits, A or B go back, B again goes home. Idle Time and Sleep Time are counted in the dock. Holding A or B for longer than 0.5 s turns the encoder one step down or up and again every 0.5 s, for the first stations, whose encoders lose steps |
 | Settings | `config.TXT` on a USB disk; its defaults are written as macro names instead of numbers; Back Light above 10 overflows the contrast | Kept in the flash with a checksum; Back Light 1-10 |
 
 Both update over USB as well (`tools/ts1c.py flash`) and keep a log and a record of the last crash, readable over
@@ -56,7 +56,7 @@ to it are a model, so nothing gets hot. It is one file, `web/emulator/index.html
 
 Seven home screens; the menu item Screen picks one, or hold B and turn the encoder.
 
-The yellow band on top names the phase: `NO PAIRED IRON` (no iron of its own: put the iron in the dock), `NO LINK` (its iron not found), `OFF` (with `HOT` while the tip is still hot),
+The yellow band on top names the phase: `NO PAIRED IRON` (no iron of its own: put the iron in the dock), `NO LINK` (its iron not found), `RELEASED` (its iron let go by three presses of B), `OFF` (with `HOT` while the tip is still hot),
 `DOCK 150` (in the dock, holding the preheat temperature), `IDLE 150` (the rest on a 5 V charger), `HEATING`,
 `COOLING`, `READY`; while the tip is at the setpoint the whole band turns solid yellow. On the right: a lightning sign
 while the supercapacitor charges, its voltage and level, and the Bluetooth sign, crossed out without a link.
@@ -66,6 +66,7 @@ while the supercapacitor charges, its voltage and level, and the Bluetooth sign,
 | <img src="docs/screens/noiron.png" width="256"> | No iron of its own, in place of every home screen: put the iron in the dock |
 | <img src="docs/screens/noiron_wait.png" width="256"> | The iron is in the dock and being checked: the arrow turns into a waiting sign until the iron is paired and linked, then the home screen comes. If the check finds no iron following the dock power, the arrow comes back: take the iron out and put it in again |
 | <img src="docs/screens/classic_nolink.png" width="256"> | No link: the station searches for its iron |
+| <img src="docs/screens/classic_released.png" width="256"> | The iron let go by three quick presses of B: the station does not connect to it, a phone can; three presses of B again take it back |
 | <img src="docs/screens/classic_off.png" width="256"> | Heat off; `A: on` — button A turns it on |
 | <img src="docs/screens/classic_dock.png" width="256"> | In the dock: holding 150 °C, charging |
 | <img src="docs/screens/classic_idle.png" width="256"> | The rest at 150 °C on a 5 V charger |
@@ -155,8 +156,10 @@ the `brave-web-bluetooth-api` feature in brave-core (off by default on every pla
 
 ### Connecting
 
-The iron holds one link at a time, so switch the station off first: while it runs, it holds the iron and the phone does
-not see it. Open the page, press Connect and pick `TS1C-XXXXXXXX` in the browser's list. While there is no link, the
+The iron holds one link at a time, so let it go from the station first: press B three times quickly (`RELEASED` on
+the station's screen; three presses again take it back), or switch the station off. While the station holds the iron,
+the phone does not see it. Without a link and without power from the dock or its USB-C the iron switches itself off
+after 7 s, so let it go and connect while it stands in the powered dock or is plugged into USB-C. Open the page, press Connect and pick `TS1C-XXXXXXXX` in the browser's list. While there is no link, the
 line under the screen says why: the last Bluetooth error and the step under way. After an update the browser may keep
 the old version of the page for up to 10 minutes; reload it. The station's menu item Mobile app shows a QR code of this
 address.

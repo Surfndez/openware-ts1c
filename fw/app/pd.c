@@ -1155,6 +1155,25 @@ void pd_status_get(struct pd_status *out)
     irq_restore(primask);
 }
 
+_Static_assert(TS1C_PDW_PDOS == PD_MAX_PDO, "the PD snapshot's PDO words");
+
+void pd_status_words(const struct pd_status *st, int32_t w[TS1C_PDW_COUNT])
+{
+    w[TS1C_PDW_STATE] = st->state;
+    w[TS1C_PDW_CC] = st->cc;
+    w[TS1C_PDW_BC_LVL] = st->bc_lvl;
+    w[TS1C_PDW_REV] = st->rev;
+    w[TS1C_PDW_PDO_COUNT] = st->pdo_count;
+    for (unsigned i = 0; i < TS1C_PDW_PDOS; i++) {
+        w[TS1C_PDW_PDO + i] = (int32_t)st->pdo[i];
+    }
+    w[TS1C_PDW_REQ_MV] = (int32_t)st->req_mv;
+    w[TS1C_PDW_REQ_MA] = (int32_t)st->req_ma;
+    w[TS1C_PDW_CONTRACT_MV] = (int32_t)st->contract_mv;
+    w[TS1C_PDW_CONTRACT_MA] = (int32_t)st->contract_ma;
+    w[TS1C_PDW_LONGEST_US] = (int32_t)st->longest_us;
+}
+
 /* The caps' PDOs and the latch of two failed transitions, taken with interrupts off, then the rule. */
 static bool source_hv(bool (*rule)(const uint32_t *pdo, unsigned count))
 {

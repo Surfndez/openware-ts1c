@@ -97,6 +97,9 @@ struct pd_status {
 /* A consistent copy of the above, taken with interrupts off. */
 void pd_status_get(struct pd_status *out);
 
+/* The words of :PD? (enum ts1c_pdw in protocol.h) of a snapshot. */
+void pd_status_words(const struct pd_status *st, int32_t w[TS1C_PDW_COUNT]);
+
 #if defined(BOARD_STATION)
 
 /*

@@ -21,6 +21,11 @@
  * At home, while B is held, the encoder goes round the home screens (the Screen item, saved as from the menu) and leaves
  * the target alone, the hold's steps of that B included; that B's release opens no menu.
  *
+ * Three short presses of B in a row (each shorter than 525 ms, not a hold that stepped, a turn of the view or a wake-up),
+ * each begun within 200 ms of the release before it (the gap of the iron's series, heat.c), release the paired iron, the stock's "Long press B to disconnect" (pair_station_release(): no link to
+ * it until three presses again, an iron put in the dock or a reset), or take it back; the presses act as they do, and
+ * the home screen shows after the third.
+ *
  * Button B opens the menu: the stock station's items (docs/station.md 1.7) without Language and the disconnect, with
  * the Boost Temp, Screen, No-PD Heat, Beep Start, Beep Ready, Beep Low, PD, Mobile app and Reset items added; the navigation is not the stock's. The menu has two modes. In the list the encoder moves the
  * selection, one item a click, stopping at the first and the last; A starts editing the selected item, B goes home.
@@ -101,6 +106,9 @@
 #endif
 #define BACKLIGHT_CONTRAST  25          /* contrast = Back Light x 25 */
 
+#define SERIES_GAP_TICKS    320u        /* 200 ms: the longest gap between two presses of a series (heat.c's BUTTON_GAP_TICKS) */
+#define SERIES_PRESSES      3u          /* presses of B in a series that release the paired iron or take it back */
+
 #define LOW_VBAT_MV         2980        /* the iron's own low-charge threshold (REG_LOW_MV in heat.c): the Beep Low level */
 #define LOW_REARM_MV        3080        /* the supercapacitor's average from this up arms Beep Low again */
 
@@ -116,6 +124,7 @@ static bool iron_docked;                /* dock_station_iron_in() at the last po
 static bool iron_ours_docked;           /* pair_station_docked() at the last poll */
 static unsigned dock_shown;             /* dock_state() at the last poll */
 static bool pair_wait;                  /* the iron was paired in this stay in the dock and no reading of it came yet */
+static bool released_shown;             /* pair_station_released() at the last poll */
 static unsigned anim;                   /* the chevrons' phase of the home screen */
 static bool show_target;                /* heat off: the home screen shows Work Temp until show_until */
 static uint32_t show_until;
@@ -149,6 +158,14 @@ static const char *const item_label[ITEM_COUNT] = {
     [ITEM_BEEP_LOW] = "Beep Low", [ITEM_PD] = "PD", [ITEM_VERSIONS] = "Versions", [ITEM_APP] = "Mobile app",
     [ITEM_RESET] = "Reset",
 };
+
+/* The settings of the text commands (enum ui_set) are the menu's first items, in its order. */
+_Static_assert(ITEM_WORK == (int)UI_SET_WORK && ITEM_BOOST == (int)UI_SET_BOOST && ITEM_PREHEAT == (int)UI_SET_PREHEAT
+               && ITEM_IDLE_TIME == (int)UI_SET_IDLE_TIME && ITEM_IDLE_TEMP == (int)UI_SET_IDLE_TEMP
+               && ITEM_SLEEP_TIME == (int)UI_SET_SLEEP_TIME && ITEM_UNIT == (int)UI_SET_UNIT && ITEM_STEP == (int)UI_SET_STEP
+               && ITEM_LIGHT == (int)UI_SET_LIGHT && ITEM_SCREEN == (int)UI_SET_SCREEN && ITEM_NOPD == (int)UI_SET_NOPD
+               && ITEM_BEEP_START == (int)UI_SET_BEEP_START && ITEM_BEEP_READY == (int)UI_SET_BEEP_READY
+               && ITEM_BEEP_LOW == (int)UI_SET_BEEP_LOW && UI_SET_COUNT == UI_SET_BEEP_LOW + 1, "the settings' items");
 
 static int menu_item = ITEM_HOME;       /* the selected item, ITEM_HOME outside the menu */
 static bool menu_edit;                  /* the selected item is being edited, on Versions, PD and Mobile app its page shown; never at home */
@@ -185,6 +202,8 @@ static bool b_turned;                   /* the encoder changed the home screen w
 static bool hold_step;                  /* encoder_step() runs for a held button, not for the encoder */
 static uint16_t b_work_c;               /* Work Temp at B's press: back to it if the encoder turns the home screen in that press */
 static int b_work_f;
+static unsigned b_series;               /* presses of B in the series so far (b_released()) */
+static uint32_t b_up_at;                /* the last release of B */
 
 /* True once the time now is at or past t (ticks of TMOS_GetSystemClock(), wrap-safe). */
 static bool reached(uint32_t now, uint32_t t)
@@ -849,6 +868,8 @@ static void factory_reset(uint32_t now)
     }
     oled_contrast((uint8_t)(station_settings.backlight * BACKLIGHT_CONTRAST));
     menu_item = ITEM_HOME;
+    menu_edit = false;
+    reset_yes = false;
     show_reset = true;
     reset_until = now + SHOW_TICKS;
     redraw = true;
@@ -870,58 +891,59 @@ static void work_changed(uint32_t now)
     preheat_seen = station_settings.preheat_c;
 }
 
+/*
+ * The setting of the menu item changed, by the menu's edit or a text command: saved, sent to the iron if it is the
+ * iron's (Boost Temp, Preheat Temp; Work Temp to the iron that heats), Back Light on the panel at once, the screen redrawn.
+ */
+static void setting_changed(int item, uint32_t now)
+{
+    if (item == ITEM_WORK) {
+        work_changed(now);
+        return;
+    }
+    if (item == ITEM_LIGHT) {
+        oled_contrast((uint8_t)(station_settings.backlight * BACKLIGHT_CONTRAST));
+    }
+    settings_touched(now, item == ITEM_BOOST || item == ITEM_PREHEAT);
+}
+
 /* One encoder step, +1 or -1, while editing: changes the value of the selected item. */
 static void menu_encoder_step(int dir, uint32_t now)
 {
     struct station_settings *set = &station_settings;
-    bool iron = true;
 
     switch (menu_item) {
     case ITEM_WORK:
-        temp_step(TEMP_WORK, dir);
-        work_changed(now);
-        return;
     case ITEM_BOOST:
-        temp_step(TEMP_BOOST, dir);
+    case ITEM_IDLE_TEMP:
+        temp_step(item_temp(menu_item), dir);
         break;
     case ITEM_PREHEAT:
         menu_capped = temp_step(TEMP_PREHEAT, dir);
         break;
     case ITEM_IDLE_TIME:
         set->idle_s = (uint16_t)clamp_int(set->idle_s + dir * SET_TIME_STEP_S, SET_IDLE_MIN_S, SET_IDLE_MAX_S);
-        iron = false;
-        break;
-    case ITEM_IDLE_TEMP:
-        temp_step(TEMP_IDLE, dir);
-        iron = false;
         break;
     case ITEM_SLEEP_TIME:
         set->sleep_s = (uint16_t)clamp_int(set->sleep_s + dir * SET_TIME_STEP_S, SET_IDLE_MIN_S, SET_IDLE_MAX_S);
-        iron = false;
         break;
     case ITEM_UNIT:
         set->fahrenheit = dir < 0;                  /* + sets deg C, - sets deg F */
-        iron = false;
         break;
     case ITEM_STEP:
         set->step = (uint8_t)clamp_int(set->step + dir, SET_STEP_MIN, SET_STEP_MAX);
-        iron = false;
         break;
     case ITEM_LIGHT:
         set->backlight = (uint8_t)clamp_int(set->backlight + dir, SET_LIGHT_MIN, SET_LIGHT_MAX);
-        oled_contrast((uint8_t)(set->backlight * BACKLIGHT_CONTRAST));
-        iron = false;
         break;
     case ITEM_SCREEN:
         set->screen = (uint8_t)clamp_int(set->screen + dir, 0, SET_SCREEN_COUNT - 1);
-        iron = false;
         break;
     case ITEM_NOPD:
     case ITEM_BEEP_START:
     case ITEM_BEEP_READY:
     case ITEM_BEEP_LOW:
         *item_flag(menu_item) = dir > 0;
-        iron = false;
         break;
     case ITEM_PD:
         pd_iron = dir > 0;                          /* + the iron's PD, - the station's; nothing to save */
@@ -932,7 +954,7 @@ static void menu_encoder_step(int dir, uint32_t now)
     default:
         return;
     }
-    settings_touched(now, iron);
+    setting_changed(menu_item, now);
 }
 
 /* Input in the menu: another 10 s before home, the "saved" mark and the ceiling hint go. */
@@ -1091,6 +1113,28 @@ static void encoder_poll(uint32_t now)
     }
 }
 
+/*
+ * A release of B, after it has acted as it does: three short presses of B in a row (each acted as a press, not as a
+ * hold that stepped, a turn of the home screen view or a wake-up), each begun within SERIES_GAP_TICKS of the release
+ * before it (the gap of the iron's series that turns its heat off, heat.c), release the paired iron or take it back
+ * (pair_station_release()), and the home screen shows over whatever the presses opened.
+ */
+static void b_released(bool click, uint32_t now)
+{
+    b_up_at = now;
+    b_series = click ? b_series + 1u : 0u;
+    if (b_series < SERIES_PRESSES) {
+        return;
+    }
+    b_series = 0;
+    if (pair_station_release(!pair_station_released(), "three presses of B")) {
+        menu_item = ITEM_HOME;
+        menu_edit = false;
+        reset_yes = false;
+        redraw = true;
+    }
+}
+
 static void keys_poll(uint32_t now)
 {
     uint32_t pins = R32_PA_PIN;
@@ -1114,13 +1158,24 @@ static void keys_poll(uint32_t now)
                     b_turned = false;
                     b_work_c = station_settings.work_c;
                     b_work_f = temp_f[TEMP_WORK];
+                    if (now - b_up_at > SERIES_GAP_TICKS) {
+                        b_series = 0;               /* too late for the series before */
+                    }
                 }
-            } else if (k->woke) {
-                k->woke = false;
-            } else if (i == KEY_B && b_turned) {
-                b_turned = false;
-            } else if (now - k->pressed_since < LONG_PRESS_TICKS) {
-                key_pressed(i, now);
+            } else {
+                bool click = false;                 /* it acted as a short press: one of a series of B */
+
+                if (k->woke) {
+                    k->woke = false;
+                } else if (i == KEY_B && b_turned) {
+                    b_turned = false;
+                } else if (now - k->pressed_since < LONG_PRESS_TICKS) {
+                    key_pressed(i, now);
+                    click = true;
+                }
+                if (i == KEY_B) {
+                    b_released(click, now);
+                }
             }
         }
         if (k->pressed && !k->woke && !(i == KEY_B && b_turned) && reached(now, k->step_at)) {
@@ -1290,6 +1345,10 @@ void ui_station_poll(uint32_t now_ms)
         dock_shown = dock_state();
         redraw = true;                              /* the dock screen or its waiting sign comes or goes */
     }
+    if (pair_station_released() != released_shown) {
+        released_shown = !released_shown;
+        redraw = true;                              /* the home screens say RELEASED, or that the iron is searched for */
+    }
     if (menu_item != ITEM_HOME && !(menu_edit && menu_item == ITEM_APP) && reached(now, menu_until)) {
         menu_item = ITEM_HOME;
         menu_edit = false;
@@ -1353,6 +1412,127 @@ void ui_station_key(bool b, uint16_t hold_ms)
         k->forced = true;                           /* held down hold_ms, through keys_poll() as the pin */
         k->forced_until = now + (uint32_t)hold_ms * 8u / 5u;
     }
+}
+
+int32_t ui_station_setting(enum ui_set which)
+{
+    const struct station_settings *set = &station_settings;
+
+    switch ((int)which) {
+    case ITEM_WORK:
+    case ITEM_BOOST:
+    case ITEM_PREHEAT:
+    case ITEM_IDLE_TEMP:
+        return *temp_c[item_temp((int)which)];
+    case ITEM_IDLE_TIME:
+        return set->idle_s;
+    case ITEM_SLEEP_TIME:
+        return set->sleep_s;
+    case ITEM_UNIT:
+        return set->fahrenheit;
+    case ITEM_STEP:
+        return set->step;
+    case ITEM_LIGHT:
+        return set->backlight;
+    case ITEM_SCREEN:
+        return set->screen;
+    default:
+        return *item_flag((int)which);
+    }
+}
+
+static bool within(int32_t v, int32_t min, int32_t max)
+{
+    return v >= min && v <= max;
+}
+
+bool ui_station_setting_set(enum ui_set which, int32_t v)
+{
+    struct station_settings *set = &station_settings;
+    int item = (int)which;
+
+    switch (item) {
+    case ITEM_WORK:
+    case ITEM_BOOST:
+    case ITEM_PREHEAT:
+    case ITEM_IDLE_TEMP: {
+        enum temp i = item_temp(item);
+
+        /* the menu's raising of Preheat Temp stops at Work Temp; lowering Work Temp takes Preheat Temp down with it */
+        if (!within(v, SET_TEMP_MIN_C, SET_TEMP_MAX_C) || (i == TEMP_PREHEAT && v > set->work_c)) {
+            return false;
+        }
+        *temp_c[i] = (uint16_t)v;
+        temp_f[i] = c_to_f(v);
+        if (i == TEMP_WORK && *temp_c[TEMP_PREHEAT] > v) {
+            *temp_c[TEMP_PREHEAT] = (uint16_t)v;
+            temp_f[TEMP_PREHEAT] = c_to_f(v);
+        }
+        break;
+    }
+    case ITEM_IDLE_TIME:
+    case ITEM_SLEEP_TIME:
+        if (!within(v, SET_IDLE_MIN_S, SET_IDLE_MAX_S) || v % SET_TIME_STEP_S != 0) {
+            return false;
+        }
+        *(item == ITEM_IDLE_TIME ? &set->idle_s : &set->sleep_s) = (uint16_t)v;
+        break;
+    case ITEM_STEP:
+        if (!within(v, SET_STEP_MIN, SET_STEP_MAX)) {
+            return false;
+        }
+        set->step = (uint8_t)v;
+        break;
+    case ITEM_LIGHT:
+        if (!within(v, SET_LIGHT_MIN, SET_LIGHT_MAX)) {
+            return false;
+        }
+        set->backlight = (uint8_t)v;
+        break;
+    case ITEM_SCREEN:
+        if (!within(v, 0, SET_SCREEN_COUNT - 1)) {
+            return false;
+        }
+        set->screen = (uint8_t)v;
+        break;
+    default:                                        /* Temp Unit, No-PD Heat and the beeps: 0 or 1 */
+        if (!within(v, 0, 1)) {
+            return false;
+        }
+        *(item == ITEM_UNIT ? &set->fahrenheit : item_flag(item)) = (uint8_t)v;
+        break;
+    }
+    setting_changed(item, TMOS_GetSystemClock());
+    return true;
+}
+
+void ui_station_settings_reset(void)
+{
+    factory_reset(TMOS_GetSystemClock());
+}
+
+bool ui_station_heat(bool on)
+{
+    const struct station_link *link = ble_station_link();
+
+    input_seen = true;                              /* as a press: the dock count starts again, a sleep ends */
+    if (on == heat_on(link)) {
+        return true;
+    }
+    if (!on) {
+        heat_write(0);
+        return true;
+    }
+    if (!link->linked || !heat_may_start(TMOS_GetSystemClock())) {
+        return false;
+    }
+    heat_write(station_settings.work_c);
+    return true;
+}
+
+bool ui_station_heat_on(void)
+{
+    return heat_on(ble_station_link());
 }
 
 void ui_station_encoder(int32_t steps)

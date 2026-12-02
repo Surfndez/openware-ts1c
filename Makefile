@@ -8,7 +8,6 @@ CC      := $(CROSS)gcc
 AR      := $(CROSS)ar
 OBJCOPY := $(CROSS)objcopy
 OBJDUMP := $(CROSS)objdump
-NM      := $(CROSS)nm
 SIZE    := $(CROSS)size
 
 # The board (BOARD=station or BOARD=iron) sits on USB of this computer, where tools/ts1c.py runs; with STATION_HOST=user@host
@@ -118,7 +117,7 @@ help:
 	@echo "make log-follow  follow the application log over USB (Ctrl-C to stop)"
 	@echo "make btlog    follow the log a BTLOG=1 build broadcasts, with the Bluetooth adapter of this computer or STATION_HOST (Ctrl-C to stop)"
 	@echo "make fault    print the recorded fault of the application, if any"
-	@echo "make screen   station only: read the display framebuffer (oled_fb, found in the last built ELF) over USB into $(BUILD)/screen.png"
+	@echo "make screen   station only: read the display over USB (:DISP:DATA?) into $(BUILD)/screen.png"
 	@echo "make dump     read the station flash over USB (BOARD=station only) into vendor/miniware/dump/"
 	@echo "make clean    remove build output and dist/"
 
@@ -307,16 +306,14 @@ else
 	    rsync -a -e '$(SSH)' $(STATION_HOST):$(REMOTE_DIR)/vendor/miniware/dump/ vendor/miniware/dump/)
 endif
 
-# The address of oled_fb comes from the ELF built last: it is the running image's if that is what was flashed.
 SCREEN_OUT := $(if $(STATION_HOST),screen.png,$(BUILD)/screen.png)
 
 screen: $(if $(filter iron,$(BOARD)),,station-env)
 ifeq ($(BOARD),iron)
 	@echo "make screen works for the station only: the iron has no display" >&2; exit 1
 else
-	addr=$$($(NM) $(BUILD)/app/ts1c_app.elf | awk '$$3 == "oled_fb" { print "0x" $$1 }'); \
-	test -n "$$addr" || { echo "oled_fb is not in $(BUILD)/app/ts1c_app.elf: run make app first" >&2; exit 1; }; \
-	$(call on_board,tools/ts1c.py,tools/ts1c.py --board $(BOARD) screen $$addr $(SCREEN_OUT)) \
+	mkdir -p $(BUILD)
+	$(call on_board,tools/ts1c.py,tools/ts1c.py --board $(BOARD) screen $(SCREEN_OUT)) \
 	$(if $(STATION_HOST),&& rsync -a -e '$(SSH)' $(STATION_HOST):$(REMOTE_DIR)/screen.png $(BUILD)/screen.png)
 endif
 

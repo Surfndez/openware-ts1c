@@ -183,6 +183,26 @@ void cmd_sys_fault_clear(struct scpi *s)
     noinit.fault.magic = 0;
 }
 
+void cmd_put_fields(struct scpi_out *o, const char *const *names, const int32_t *words, unsigned count,
+                    uint32_t unsigned_words, uint32_t hex_words)
+{
+    for (unsigned i = 0; i < count; i++) {
+        if (i != 0) {
+            scpi_put_char(o, ',');
+        }
+        scpi_put(o, names[i]);
+        scpi_put_char(o, '=');
+        if (hex_words & (1u << i)) {
+            scpi_put(o, "0x");
+            scpi_put_hex(o, (uint32_t)words[i], 8);
+        } else if (unsigned_words & (1u << i)) {
+            scpi_put_uint(o, (uint32_t)words[i]);
+        } else {
+            scpi_put_int(o, words[i]);
+        }
+    }
+}
+
 void cmd_sys_poll(void)
 {
     if (reset_by != NULL && reset_by->out.len == 0) {

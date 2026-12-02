@@ -51,7 +51,11 @@
 
 /* The session of the USB serial port, set up by main(): no initial values in flash. */
 static struct scpi usb_scpi;
+#if defined(BOARD_STATION)
+static char usb_reply[CMD_STATION_REPLY_SIZE];     /* :DISP:DATA?'s BMP is longer than a :MEM:READ? */
+#else
 static char usb_reply[CMD_REPLY_SIZE];
+#endif
 
 static void usb_error_log(int16_t code, const char *text, const char *head, unsigned head_len)
 {

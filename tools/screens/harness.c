@@ -4,11 +4,12 @@
  * 1024 bytes) goes to stdout. tools/screens.py writes the frames and turns the framebuffers into PNGs.
  *
  * A frame, whitespace-separated numbers:
- *   screen item edit saved capped anim linked docked iron_pd
+ *   screen item edit saved capped anim linked docked iron_pd released
  *                                                station_settings.screen; the menu item (-1 home); whether it is
  *                                                being edited (0 the list); its saved mark; whether the ceiling hint shows (0/1);
  *                                                the chevrons' phase; the link; the station's dock sensor; 1: the PD page shows
- *                                                the iron's PD (the snapshot below), 0: the station's
+ *                                                the iron's PD (the snapshot below), 0: the station's; the paired iron
+ *                                                released (pair_station_released())
  *   TS1C_TEL_COUNT words                         the telemetry of the reading on show
  *   n, then n x (tip_dc power_dw reg_sp_c reg_src)  the readings before it, the oldest first, the last one the reading
  *                                                on show
@@ -34,6 +35,7 @@ static struct station_link link;
 static bool docked;
 static bool paired = true;
 static bool checking;
+static bool released;
 
 const struct station_link *ble_station_link(void) { return &link; }
 bool ble_station_set_temperature(uint16_t c) { (void)c; return false; }
@@ -43,6 +45,8 @@ bool dock_station_iron_in(void) { return docked; }
 bool pair_station_docked(void) { return docked && link.linked; }   /* as the firmware's: only an iron on the link */
 bool pair_station_paired(void) { return paired; }
 bool pair_station_checking(void) { return checking; }
+bool pair_station_released(void) { return released; }
+bool pair_station_release(bool on, const char *why) { (void)why; released = on; return true; }
 /* The home screens' PD contract: none, as on the bench's USB port; the PD page's is the charger's (charger.h). */
 uint32_t pd_contract_mv(void) { return 0; }
 uint32_t pd_budget_ma(void) { return 0; }
@@ -89,11 +93,13 @@ static bool read_int(int *v)
 /* One frame from stdin into the link, the history and the user interface's state; false at the end of the input. */
 static bool read_frame(void)
 {
-    int screen, item, edit, saved, capped, anim_phase, linked, dk, iron, n, v;
+    int screen, item, edit, saved, capped, anim_phase, linked, dk, iron, rel, n, v;
 
-    if (scanf("%d %d %d %d %d %d %d %d %d", &screen, &item, &edit, &saved, &capped, &anim_phase, &linked, &dk, &iron) != 9) {
+    if (scanf("%d %d %d %d %d %d %d %d %d %d", &screen, &item, &edit, &saved, &capped, &anim_phase, &linked, &dk, &iron,
+              &rel) != 10) {
         return false;
     }
+    released = rel != 0;
     station_settings.screen = (uint8_t)screen;
     menu_item = item;
     menu_edit = edit != 0;

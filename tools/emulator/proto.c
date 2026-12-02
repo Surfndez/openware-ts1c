@@ -644,10 +644,12 @@ static void settings_words(void)
     iron_set[TS1C_SET_OFF_S] = IRON_OFF_S;
 }
 
+static bool released;                           /* pair_station.c: the paired iron is released, no link to any */
+
 static void link_ms(void)
 {
     if (!link.connected) {
-        if (!iron_on || !(seeking || pair_station_paired())) {
+        if (!iron_on || released || !(seeking || pair_station_paired())) {
             connecting = false;                 /* pair_station_may_connect(): the only iron here is the paired one */
             return;
         }
@@ -727,7 +729,8 @@ static void iron_power_ms(void)
  * its contacts, else CHECK_MS. Passed, it is stored as the paired iron, if it is not already, as pair_station.c stores
  * it, and gets the dock word and the settings. The check of a stay in the dock is done once, until the iron leaves; so
  * after a Reset with the iron docked the station connects to nobody until the iron is taken out and put back, as on the
- * station.
+ * station. The paired iron released (three presses of B) is disconnected and not connected to until it is taken back
+ * (three presses again), an iron is put in the dock or the page is loaded again, as pair_station.c releases it.
  * Not here: the dock's power that the iron's contacts follow and its cut, and what there is no other iron or dock for --
  * the irons turned down, the 45 s of the search, the paired iron forgotten in another dock.
  */
@@ -763,6 +766,24 @@ bool pair_station_docked(void)
     return confirmed && link.connected;
 }
 
+bool pair_station_release(bool on, const char *why)
+{
+    if (on && !pair_station_paired()) {
+        return false;
+    }
+    if (on != released) {
+        released = on;
+        log_printf("pair: " ADDR_FMT " %s (%s)\n", ADDR_ARGS(station_settings.iron_addr), on ? "released" : "taken back",
+                   why);
+    }
+    return true;
+}
+
+bool pair_station_released(void)
+{
+    return released;
+}
+
 /* The connected iron has followed the dock's power. */
 static void confirm(void)
 {
@@ -782,9 +803,13 @@ static void confirm(void)
 
 static void pair_ms(void)
 {
+    if (!pair_station_paired()) {
+        released = false;
+    }
     if (!dock_station_iron_in()) {
         seeking = settled = confirmed = false;
     } else if (!seeking && !settled) {
+        pair_station_release(false, "an iron in the dock");
         seeking = true;
         seek_ms = now_ms;
         known = false;
@@ -796,8 +821,8 @@ static void pair_ms(void)
     if (seeking && link.connected && reached(seek_ms + (known ? CHECK_KNOWN_MS : CHECK_MS))) {
         confirm();
     }
-    if (!seeking && link.connected && !link_ours()) {
-        ble_station_disconnect();               /* a Reset forgot it */
+    if (link.connected && (released || (!seeking && !link_ours()))) {
+        ble_station_disconnect();               /* released, or a Reset forgot it */
     }
 }
 

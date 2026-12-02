@@ -27,6 +27,7 @@ STRINGS = {
     'ter16b': [DIGITS, '-.W', 'OFF', 'CF'],                     # temperatures, watts, OFF, the unit letter
     'ter12b': [DIGITS, ':/W', 'CF', 'v+',                       # the Versions rows' "vX.Y.Z" and the mark of a dev build
                'NO LINK', 'OFF  HOT', 'DOCK ', 'IDLE ', 'HEATING', 'COOLING', 'READY', 'waiting for data',
+               'RELEASED', '3x B: link',                        # the paired iron released, and how to take it back
                'SETTINGS', 'STATION PD', 'IRON PD', 'Work Temp', 'Boost Temp', 'Preheat Temp',
                'Idle Time', 'Idle Temp', 'Sleep Time', 'Temp Unit', 'Temp Step', 'Back Light', 'Screen', 'No-PD Heat', 'PD', 'Versions',
                'NO PD', 'Off', 'On',                            # NO PD in place of OFF; the No-PD Heat item's values
@@ -37,7 +38,7 @@ STRINGS = {
                'Reset', 'No', 'Yes', 'Settings', 'reset'],      # the last item, its values and the note after it
     'x5x7': [DIGITS, '.:+-mVW', '---',
              'A: on', 'search', 'searching', 'DOCK ', 'IDLE ', 'COOLING', 'COLD', 'HEATING', 'READY',
-             'NO LINK',
+             'NO LINK', 'RELEASED', '3x B: link',
              'SC', 'CHG', 'FULL', 'HEAT', 'OFF', 'ERR', 'TIP ', 'LEFT ', 'FULL ', 'USB ', 'CAP ONLY',
              'NO INPUT', 'CAP FULL', 'CAP +', 'SET', 'saved', 'max = Work Temp',
              'NO CHIP', 'NO SOURCE', 'NO PD', 'WAIT CAPS', 'NEGOTIATING', 'CC1 USB', 'CC2 1.5A', '3A',  # the PD page

@@ -6,7 +6,7 @@
   ts1c.py info                       what the board reports: loader or app, image id, last reset, version and MAC
   ts1c.py read ADDR LEN [-o FILE]    read memory (hex dump, or a file)
   ts1c.py reset [--loader]           reset; --loader stays in the loader
-  ts1c.py screen ADDR OUT.png        station: read the 1024-byte display framebuffer at ADDR (oled_fb) into a 128x64 PNG
+  ts1c.py screen OUT.png             station app: the display, as :DISP:DATA? gives it (a 1-bit BMP), into a PNG
   ts1c.py heat {off,rtip,otg,pulse}  iron app: heating off, tip resistance, SC8815 reverse 12 V, one 100 ms heater pulse (in otg only)
   ts1c.py heat reg TEMP              iron app: hold the tip at TEMP deg C (1..400) from the reverse 12 V; heat off stops it
   ts1c.py input KEY                  station app: feed the user interface a control, KEY enc+N or enc-N (N encoder steps), a or b (a short press),
@@ -68,10 +68,6 @@ LOCK_WAIT_S = 5.0           # another ts1c.py holds the port (flock) at most thi
 FLASH_BLOCK = 192           # bytes of one :FLAS:WRIT: with its header and ;:SYST:ERR? the line stays within SCPI_LINE_MAX
 FLASH_BATCH = 32            # :FLAS lines written before their replies are read; their replies, 14 bytes each, fit any tty buffer
 COMMIT = 64                 # the first bytes of the image, its initial SP and reset vector, written last
-
-OLED_WIDTH = 128
-OLED_HEIGHT = 64
-OLED_FB_SIZE = OLED_WIDTH * OLED_HEIGHT // 8       # oled_fb in fw/app/oled.h
 
 APP_BASE = 0x6000
 IMAGE_ID_ADDR = APP_BASE + 0x1C
@@ -497,27 +493,30 @@ def cmd_read(args):
         print(f"{args.addr + offset:08X}  {row.hex(' '):<47}  {text}")
 
 
-def framebuffer_png(fb):
-    """A 128x64 1-bit grayscale PNG of the SSD1306 framebuffer: 8 pages of 128 bytes, a byte is 8 pixels of a column, top one in bit 0."""
-    rows = bytearray()
-    for y in range(OLED_HEIGHT):
-        row = [(fb[(y >> 3) * OLED_WIDTH + x] >> (y & 7)) & 1 for x in range(OLED_WIDTH)]
-        rows.append(0)                              # filter type: none
-        for x in range(0, OLED_WIDTH, 8):
-            rows.append(int("".join(map(str, row[x:x + 8])), 2))    # lit pixel = 1 = white
+def bmp_png(bmp):
+    """A 1-bit BMP (:DISP:DATA?: the bottom row first, colour 1 lit) as a 1-bit grayscale PNG, lit pixels white."""
+    if bmp[:2] != b"BM" or len(bmp) < 62 or struct.unpack_from("<H", bmp, 28)[0] != 1:
+        raise CommandError([f"not a 1-bit BMP: {bmp[:24]!r}"])
+    offset, = struct.unpack_from("<I", bmp, 10)
+    width, height = struct.unpack_from("<ii", bmp, 18)
+    stride = (width + 31) // 32 * 4
+    rows = [bmp[offset + r * stride:offset + r * stride + (width + 7) // 8] for r in range(abs(height))]
+    if height > 0:
+        rows.reverse()                              # bottom up in the BMP, top down in the PNG
 
     def chunk(kind, data):
         return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
 
-    header = struct.pack(">IIBBBBB", OLED_WIDTH, OLED_HEIGHT, 1, 0, 0, 0, 0)    # 1 bit, grayscale, no interlace
-    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(bytes(rows)))
+    header = struct.pack(">IIBBBBB", width, abs(height), 1, 0, 0, 0, 0)     # 1 bit, grayscale, no interlace
+    data = b"".join(b"\0" + row for row in rows)    # filter type none before each row
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(data))
             + chunk(b"IEND", b""))
 
 
 def cmd_screen(args):
-    with connect() as session:
-        Path(args.output).write_bytes(framebuffer_png(session.read(args.addr, OLED_FB_SIZE)))
-    print(f"display framebuffer from 0x{args.addr:X} written to {args.output}")
+    with require_app() as app:
+        Path(args.output).write_bytes(bmp_png(block_data(app.query(":DISP:DATA?"))))
+    print(f"display written to {args.output}")
 
 
 def cmd_heat(args):
@@ -664,7 +663,6 @@ def main():
     read.add_argument("-o", "--output")
     read.set_defaults(func=cmd_read)
     screen = sub.add_parser("screen")
-    screen.add_argument("addr", type=lambda s: int(s, 0))
     screen.add_argument("output")
     screen.set_defaults(func=cmd_screen)
     reset = sub.add_parser("reset")

@@ -6,8 +6,9 @@
  * the writes waiting first (the dock word, the settings, the setpoint), then :MEAS?, then :PD? if PD_PERIOD has passed
  * since the last line that asked it, then :SYST:ERR? if the line writes; the first line of a link also asks *IDN?. The
  * iron's reply comes back as one line in TX's notifications and is taken apart by the names of its fields into the
- * state the user interface reads (ble_station.h); the identity and the first telemetry of a link go to the log, so does
- * an error the iron reports. The next line goes TEL_PERIOD after a reply ends, at once if a write waits; a reply that
+ * state the user interface reads (ble_station.h); the identity is kept for the link (:IRON:IDN?, asked again with the
+ * line's writes when its reply is lost), it and the first telemetry of a link go to the log, so does an error the iron
+ * reports. The next line goes TEL_PERIOD after a reply ends, at once if a write waits; a reply that
  * has not come REPLY_TIMEOUT after its line is given up, and the line's writes wait again.
  * The setpoint (:TEMP) and the settings (settings_station.h: :SETT:PREHEAT, :SETT:OFF, :SETT:BOOST) are sent on the user
  * interface's request, and the settings at every link. The dock sensor (dock_station_iron_in()), the USB PD contract
@@ -271,6 +272,7 @@ static void poll(void)
  */
 static void requeue(void)
 {
+    first_line |= asked.idn;            /* *IDN? again: the identity is kept for the link (station_link.idn) */
     dock_pending |= asked.dock;
     settings_pending |= asked.settings;
     if (asked.temp && !write_pending) {
@@ -461,6 +463,11 @@ static void take_reply(const char *p, unsigned len)
         return;
     }
     if (asked.idn) {
+        unsigned n = (unsigned)(part_end[k] - part[k]);
+
+        n = n < BLE_IRON_IDN_SIZE ? n : BLE_IRON_IDN_SIZE;
+        tmos_memcpy(link_state.idn, part[k], n);
+        link_state.idn_len = (uint8_t)n;
         log_printf("ble: iron ");
         log_write(part[k], (size_t)(part_end[k] - part[k]));
         log_write("\n", 1);
@@ -744,6 +751,7 @@ static void central_event(gapRoleEvent_t *event)
         link_state.connected = false;
         link_state.linked = false;
         link_state.pd_valid = false;
+        link_state.idn_len = 0;
         link_state.seq++;
         scan();
         break;

@@ -145,6 +145,8 @@ enum ts1c_pdw {
     TS1C_PDW_COUNT
 };
 
+#define TS1C_PDW_HEX                (((1u << TS1C_PDW_PDOS) - 1u) << TS1C_PDW_PDO)  /* the words given in hex: the PDOs */
+
 _Static_assert(TS1C_PDW_PDOS == 7u, "ts1c_pdw_names[] names 7 PDOs");
 
 static const char *const ts1c_pdw_names[TS1C_PDW_COUNT] = {
