@@ -9,8 +9,9 @@
 Alternative firmware for the Miniware TS1C cordless soldering station, for both the base station and the iron.
 Written from scratch; how the stock firmware and the hardware work is in [docs/](docs/) (in Russian).
 
-OpenWare is a project to rewrite the bad firmware of Miniware's excellent hardware. Its other firmware:
-[openware-mhp50](https://github.com/vvzvlad/openware-mhp50) for the MHP50 mini hot plate.
+[OpenWare](https://openware-project.github.io/) is a project to rewrite the bad firmware of Miniware's excellent
+hardware. Its other firmware: [openware-mhp50](https://github.com/openware-project/openware-mhp50) for the MHP50 mini
+hot plate.
 
 ## How it differs from the stock firmware
 

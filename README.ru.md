@@ -9,8 +9,8 @@ English version — [README.md](README.md)
 Альтернативная прошивка для беспроводной паяльной станции Miniware TS1C, и для базы, и для паяльника. Написана с
 нуля; как устроены родная прошивка и железо — в [docs/](docs/).
 
-OpenWare — проект по переписыванию плохих прошивок отличного железа Miniware. Вторая его прошивка —
-[openware-mhp50](https://github.com/vvzvlad/openware-mhp50) для мини-плитки MHP50.
+[OpenWare](https://openware-project.github.io/) — проект по переписыванию плохих прошивок отличного железа Miniware.
+Вторая его прошивка — [openware-mhp50](https://github.com/openware-project/openware-mhp50) для мини-плитки MHP50.
 
 ## Чем отличается от родной прошивки
 
