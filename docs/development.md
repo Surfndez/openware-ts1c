@@ -279,11 +279,14 @@ Service, and the station polls it with them.
   `dock-in` or `dock-auto` (the real one); the dock power, the word sent to the iron and the heat-on at a lift follow it.
 - The phone app (`web/`, README "Phone app") stands in for the station: static ES modules, no build, no dependencies.
   `web/src/shell/` is the same for every Miniware device (the Web Bluetooth transport `webble.js`, the pages, the swipe,
-  the screen wake lock, the storage); `web/devices/index.js` lists the device modules, each with its services for the
-  browser's chooser and its mount/unmount; TS1C is the only one, `web/devices/ts1c/`: `protocol.js` mirrors
-  the binary characteristics the iron served before its text commands, so the app does not talk to this firmware until
-  it is moved to them; `link.js` reads and writes them (the telemetry 0.25 s after each read, the PD snapshot once a
-  second, SetTemperature and the settings queued, a reconnect after a disconnect), `station.js` is the logic of `home_station.c` and `ui_station.c` without the drawing, `settings.js` the
+  the screen wake lock, the storage); `web/devices/index.js` lists the device modules, each with its UART service and
+  name prefix for the browser's chooser and its mount/unmount; the transport is lines of text over the Nordic UART
+  Service, the commands above. TS1C is the only module, `web/devices/ts1c/`: `protocol.js` builds the commands and
+  parses the `NAME=value` replies by the name tables of `protocol.h`; `link.js` polls the iron as the station does (a
+  line of the writes waiting, `:MEAS?`, `:PD?` once a second and `:SYST:ERR?` after a write, the first line also
+  `*IDN?` and `:SETT?`; the next line 0.25 s after a reply, at once if a write waits but never while the one before is
+  still being written; a reply missing for 2 s or not answering its line puts its writes back; a reconnect after a
+  disconnect), `station.js` is the logic of `home_station.c` and `ui_station.c` without the drawing, `settings.js` the
   settings in localStorage, `ui/` the screens as SVG, `fake.js` the fake iron of `?demo=`. `make web` serves it at
   http://localhost:8000; `.github/workflows/pages.yml` publishes `web/` on GitHub Pages on a push to main. The iron holds
   one link: while the station is linked, the iron does not advertise and the phone does not find it.

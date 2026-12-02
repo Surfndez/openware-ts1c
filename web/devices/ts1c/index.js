@@ -2,7 +2,7 @@
 
 import { localStore, memoryStore } from '../../src/shell/storage.js';
 import { createFakeTransport } from './fake.js';
-import { BULK_SERVICE, SETTINGS_SERVICE } from './protocol.js';
+import { NUS_SERVICE, NUS_RX, NUS_TX, NAME_PREFIX } from './protocol.js';
 import { mountApp } from './ui/app.js';
 
 const STYLE_URL = new URL('./style.css', import.meta.url).href;
@@ -21,8 +21,7 @@ function linkStyle() {
 export default {
     id: 'ts1c',
     name: 'TS1C soldering iron',
-    services: [BULK_SERVICE],
-    optionalServices: [SETTINGS_SERVICE],
+    uart: { service: NUS_SERVICE, rx: NUS_RX, tx: NUS_TX, namePrefix: NAME_PREFIX },
 
     mount(container, transport) {
         linkStyle();

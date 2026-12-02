@@ -1,19 +1,16 @@
 /*
- * A fake iron for development (?demo=<state>): the transport link.js takes, serving the telemetry, the PD snapshot and the
- * settings of one of the states the station's screens are drawn in (tools/screens.py, tools/screens/harness.c), so every
- * screen and page can be looked at, and screenshot, without the iron.
+ * A fake iron for development (?demo=<state>): the transport link.js takes, answering the iron's command lines with the
+ * telemetry, the PD snapshot and the settings of one of the states the station's screens are drawn in (tools/screens.py,
+ * tools/screens/harness.c), so every screen and page can be looked at, and screenshot, without the iron.
  *
  * A state replays the 127 s before it from the moment of the connect, one reading of its history a second (the tip, the
  * power, the setpoint in force, the source; between the key seconds below linearly), with the state's other words, and
  * holds the state from then on: the graphs are full 128 s after the connect. The bench states (heat, hold, dock, idle,
  * off) are tools/screens.py's: its words and its histories, cut down to key seconds; boost and charge are made up
- * alike. SetTemperature writes change the user's setpoint the iron reports; the settings are taken and read back.
+ * alike. :TEMP changes the user's setpoint the iron reports; the settings are taken and read back.
  */
 
-import {
-    BULK_SERVICE, SETTINGS_SERVICE, TELEMETRY, SETTINGS, PD, SET_TEMPERATURE, TEL, TEL_SIZE, PDW, PDW_SIZE, SET,
-    SET_SIZE, SW, CHARGE, SRC, PDW_PDOS,
-} from './protocol.js';
+import { NUS_SERVICE, TEL, PDW_FIELDS, SET_FIELDS, SW, CHARGE, SRC, PDW_PDOS, CMD, splitReply } from './protocol.js';
 
 const HIST_S = 127;                 /* the seconds a state's history takes before the state itself */
 const VERSION = 0x80000102;         /* v0.1.2 and commits after it */
@@ -160,14 +157,12 @@ function historyAt(hist, t) {
     return [Math.round(a[1] + (b[1] - a[1]) * k), Math.round(a[2] + (b[2] - a[2]) * k), a[3], a[4]];
 }
 
-function words(layout, size, values, set) {
-    const view = new DataView(new ArrayBuffer(size));
-
-    for (const [name, v] of Object.entries(values)) {
-        set(view, layout[name], v);
-    }
-    return view;
+/* The fields of a reply: NAME=value, ',' between them, in the order of names; what values lacks is 0. */
+function fields(names, values) {
+    return names.map((name) => `${name}=${values[name] ?? 0}`).join(',');
 }
+
+const hex8 = (n) => `0x${(n >>> 0).toString(16).padStart(8, '0')}`;
 
 /* The transport of the state named, or null if there is no such state. */
 export function createFakeTransport(name) {
@@ -175,14 +170,10 @@ export function createFakeTransport(name) {
         return null;
     }
     const state = STATES[name];
-    const settings = new Uint8Array(SET_SIZE);
-    const settingsView = new DataView(settings.buffer);
+    const settings = { PREHEAT: 150, OFF: 2400, BOOST: 400 };
     let t0 = null;                  /* when the replay began: the first connect */
-    let setpoint = null;            /* the user's setpoint written over SetTemperature */
-
-    settingsView.setUint16(SET.PREHEAT_C * 2, 150, true);
-    settingsView.setUint16(SET.OFF_S * 2, 2400, true);
-    settingsView.setUint16(SET.BOOST_C * 2, 400, true);
+    let setpoint = null;            /* the user's setpoint written with :TEMP */
+    let lineCb = () => {};
 
     function telemetry() {
         const t = Math.min(Math.floor((performance.now() - t0) / 1000), HIST_S);
@@ -194,16 +185,46 @@ export function createFakeTransport(name) {
         if (setpoint !== null) {
             values.SETPOINT_C = setpoint;
         }
-        return words(TEL, TEL_SIZE, values, (view, i, v) => view.setUint32(i * 4, v >>> 0, true));
+        return fields(Object.keys(TEL), values);
     }
 
     function pdSnapshot() {
         const { PDOS = [], ...rest } = state.pd;
         const values = { ...rest, PDO_COUNT: PDOS.length };
-        const view = words(PDW, PDW_SIZE, values, (v, i, x) => v.setUint32(i * 4, x, true));
 
-        PDOS.slice(0, PDW_PDOS).forEach((pdo, i) => view.setUint32((PDW.PDO + i) * 4, pdo, true));
-        return view;
+        PDOS.slice(0, PDW_PDOS).forEach((pdo, i) => {
+            values[`PDO${i + 1}`] = hex8(pdo);
+        });
+        for (let i = PDOS.length; i < PDW_PDOS; i++) {
+            values[`PDO${i + 1}`] = hex8(0);
+        }
+        return fields(PDW_FIELDS, values);
+    }
+
+    /* One command of a line: its answer if it is a query, else null. */
+    function run(command) {
+        const [header, param] = command.split(' ');
+
+        switch (header) {
+        case CMD.IDN:
+            return `OpenWare,TS1C-IRON,000000000000,v${(VERSION >>> 16) & 0x7FFF}.${(VERSION >>> 8) & 0xFF}.${VERSION & 0xFF}`;
+        case CMD.SETT:
+            return fields(SET_FIELDS, settings);
+        case CMD.MEAS:
+            return telemetry();
+        case CMD.PD:
+            return pdSnapshot();
+        case CMD.ERR:
+            return '0,"No error"';
+        case ':TEMP':
+            setpoint = Number(param);
+            return null;
+        default:
+            if (header.startsWith(':SETT:')) {
+                settings[header.slice(':SETT:'.length)] = Number(param);
+            }
+            return null;
+        }
     }
 
     return {
@@ -212,29 +233,23 @@ export function createFakeTransport(name) {
                 throw new Error('demo: no iron in reach');
             }
             t0 ??= performance.now();
-            return {
-                services: [BULK_SERVICE, SETTINGS_SERVICE],
-                characteristics: [TELEMETRY, SETTINGS, PD, SET_TEMPERATURE],
-            };
+            return { service: NUS_SERVICE };
         },
 
-        async read(uuid) {
-            if (uuid === TELEMETRY) {
-                return telemetry();
+        /* The answers of the line's queries come back as one line a little later, as over the air. */
+        async send(line) {
+            const answers = splitReply(line).map(run).filter((a) => a !== null);
+
+            if (answers.length > 0) {
+                setTimeout(() => lineCb(answers.join(';')), 30);
             }
-            if (uuid === PD) {
-                return pdSnapshot();
-            }
-            return new DataView(settings.slice().buffer);
         },
 
-        async write(uuid, bytes) {
-            if (uuid === SET_TEMPERATURE) {
-                setpoint = bytes[0] | (bytes[1] << 8);
-            } else {
-                settings.set(bytes);
-            }
+        onLine(cb) {
+            lineCb = cb;
         },
+
+        dropLine() {},
 
         onDisconnect() {},
 

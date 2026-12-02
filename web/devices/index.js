@@ -1,8 +1,8 @@
 /*
- * The device modules the app knows. Each is { id, name, services, optionalServices, mount(container, transport),
- * unmount(), demo(container, params) }: services are the ones its devices advertise (the chooser's filters), mount()
- * takes over the container with a connected transport (shell/webble.js), demo() shows a fake device for ?demo=<state>
- * and returns false for a state it does not know.
+ * The device modules the app knows. Each is { id, name, uart, mount(container, transport), unmount(),
+ * demo(container, params) }: uart is { service, rx, tx, namePrefix }, the Nordic UART Service its devices serve and the
+ * name they advertise with (the chooser's filter), mount() takes over the container with a connected transport
+ * (shell/webble.js), demo() shows a fake device for ?demo=<state> and returns false for a state it does not know.
  */
 
 import ts1c from './ts1c/index.js';

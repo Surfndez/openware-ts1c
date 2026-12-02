@@ -1,7 +1,7 @@
 /*
  * The shell: the screen before a device is linked (Connect, or the line that this browser has no Web Bluetooth, and what
  * a browser needs for it), the
- * browser's device chooser for the services of every registered device module, and the hand-over of the chosen device
+ * browser's device chooser for the UART service and name of every registered device module, and the hand-over of the chosen device
  * to the module whose service it has. With ?demo=<state> a module that knows the state shows it with a fake device.
  */
 
@@ -66,25 +66,20 @@ function connectScreen() {
     button.className = 'primary';
     button.textContent = 'Connect';
     button.addEventListener('click', async () => {
+        let transport = null;
+
         status.textContent = '';
         try {
-            const transport = await requestTransport(
-                devices.flatMap((d) => d.services.map((s) => ({ services: [s] }))),
-                devices.flatMap((d) => d.optionalServices),
-            );
+            transport = await requestTransport(devices.map((d) => d.uart));
 
             status.textContent = 'Connecting…';
             const found = await transport.connect();
-            const device = devices.find((d) => d.services.some((s) => found.services.includes(s)));
+            const device = devices.find((d) => d.uart.service === found.service);
 
-            if (!device) {
-                transport.disconnect();
-                status.textContent = 'This device has none of the services this app knows.';
-                return;
-            }
             mounted = device;
             device.mount(root, transport);
         } catch (e) {
+            transport?.disconnect();    /* a link left up keeps the device from advertising */
             status.textContent = e.message;
         }
     });

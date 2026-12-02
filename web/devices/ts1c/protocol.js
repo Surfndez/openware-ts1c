@@ -1,31 +1,24 @@
 /*
- * The TS1C iron's Bluetooth protocol, a mirror of fw/app/ironos.h: the UUIDs the app uses, the word layouts of the TS1C
- * characteristics and their constants, and the encoding and decoding of their values. Also the few rules of fw/app/pd.h,
- * pd_msg.h and version.h the station applies to what the iron sends, and the texts of the station's PD and Versions pages
- * (fw/app/ui_station.c). No DOM, no navigator: a native app takes this module as it is.
+ * The TS1C iron's Bluetooth protocol, a mirror of fw/app/protocol.h and docs/development.md, "Bluetooth demo": the iron
+ * serves text command lines over the Nordic UART Service. This module holds the service's UUIDs, the names and
+ * constants of the fields of its replies, the parsing of a reply into the arrays the user interface reads and the
+ * builders of the commands. Also the few rules of fw/app/pd.h, pd_msg.h and version.h the station applies to what the
+ * iron sends, and the texts of the station's PD and Versions pages (fw/app/ui_station.c). No DOM, no navigator: a native
+ * app takes this module as it is.
  */
 
-/* Every IronOS UUID ends in -aa55-33e27f9bc533: the Bulk ones are 9eaeXXXX-9d0d-48c5-..., the Settings ones f6dXXXXX-5a10-4eba-... */
-const hex8 = (n) => n.toString(16).padStart(8, '0');
-const bulkUuid = (n) => `${hex8(n)}-9d0d-48c5-aa55-33e27f9bc533`;
-const settingsUuid = (n) => `${hex8(n)}-5a10-4eba-aa55-33e27f9bc533`;
-
-export const BULK_SERVICE = bulkUuid(0x9eae1000);
-/* read: TEL_COUNT x 4 bytes LE (TEL) */
-export const TELEMETRY = bulkUuid(0x9eae1100);
-/* read, write: SET_COUNT x u16 LE (SET), written whole */
-export const SETTINGS = bulkUuid(0x9eae1101);
-/* read: PDW_COUNT x 4 bytes LE (PDW): the iron's USB PD snapshot */
-export const PD = bulkUuid(0x9eae1103);
-export const SETTINGS_SERVICE = settingsUuid(0xf6d80000);
-/* read, write: u16 LE, deg C; 0 stops the heat, 1..400 holds the tip there */
-export const SET_TEMPERATURE = settingsUuid(0xf6d70000);
+/* The Nordic UART Service: the iron takes command lines at RX (write) and answers at TX (notify). */
+export const NUS_SERVICE = '6e400001-b5a3-f393-e0a9-e50e24dcca9e';
+export const NUS_RX = '6e400002-b5a3-f393-e0a9-e50e24dcca9e';
+export const NUS_TX = '6e400003-b5a3-f393-e0a9-e50e24dcca9e';
+/* The iron advertises as TS1C-XXXXXXXX. */
+export const NAME_PREFIX = 'TS1C-';
 
 const enumOf = (names) => Object.freeze(Object.fromEntries(names.map((name, i) => [name, i])));
 
 /*
- * Words of the telemetry characteristic, enum ts1c_tel: each 4 bytes little-endian, int32 where the value can be negative
- * (the temperatures), else uint32; decoded as int32 here, as the station stores them.
+ * Fields of :MEAS?, enum ts1c_tel, named as in the reply (NAME=value, in this order); kept as int32 here, as the station
+ * stores them.
  */
 const TEL_NAMES = [
     'UPTIME_DS',        /* uptime, 0.1 s */
@@ -60,7 +53,6 @@ const TEL_NAMES = [
 ];
 export const TEL = enumOf(TEL_NAMES);
 export const TEL_COUNT = TEL_NAMES.length;
-export const TEL_SIZE = TEL_COUNT * 4;
 
 /* Bits of TEL.SWITCHES: each is set while that switch conducts. */
 export const SW = Object.freeze({
@@ -77,17 +69,19 @@ export const CHARGE = Object.freeze({ OFF: 0, ON: 1, EOC: 2, HOT: 3, FAIL: 4, OT
 /* Values of TEL.REG_SRC. */
 export const SRC = Object.freeze({ CAP: 0, TO_USB: 1, USB: 2, TO_CAP: 3 });
 
-/* Words of the settings characteristic, enum ts1c_set, u16 LE each; the iron keeps them in RAM, factory values after a reset. */
-const SET_NAMES = [
-    'PREHEAT_C',        /* the setpoint in the dock, deg C */
-    'OFF_S',            /* this long after the start of reg, the lift or the last press of the button, not counting the time in the dock with the station linked: the heat off; 0 never */
-    'BOOST_C',          /* the setpoint while the button is held out of the dock, deg C */
-];
-export const SET = enumOf(SET_NAMES);
-export const SET_COUNT = SET_NAMES.length;
-export const SET_SIZE = SET_COUNT * 2;
+/*
+ * Settings, enum ts1c_set: the fields of :SETT? and the headers :SETT:<name> that set them (the names of the iron's
+ * reply, SET_FIELDS, by the index SET); the iron keeps them in RAM, factory values after a reset.
+ */
+export const SET = enumOf([
+    'PREHEAT_C',        /* PREHEAT: the setpoint in the dock, deg C */
+    'OFF_S',            /* OFF: this long after the start of reg, the lift or the last press of the button, not counting the time in the dock with the station linked: the heat off; 0 never */
+    'BOOST_C',          /* BOOST: the setpoint while the button is held out of the dock, deg C */
+]);
+export const SET_FIELDS = ['PREHEAT', 'OFF', 'BOOST'];
+export const SET_COUNT = SET_FIELDS.length;
 
-/* Words of the PD characteristic, enum ts1c_pdw: each 4 bytes little-endian, uint32. */
+/* Fields of :PD?, enum ts1c_pdw, by the index PDW; uint32. */
 export const PDW_PDOS = 7;                  /* the raw source PDOs: PD_MAX_PDO */
 export const PDW = Object.freeze({
     STATE: 0,           /* PD_STATE_NAMES */
@@ -103,7 +97,12 @@ export const PDW = Object.freeze({
     LONGEST_US: 9 + PDW_PDOS,   /* the longest service of the PD interrupt since the start, us */
 });
 export const PDW_COUNT = 10 + PDW_PDOS;
-export const PDW_SIZE = PDW_COUNT * 4;
+
+/* Their names in the reply, by the index PDW. */
+export const PDW_FIELDS = [
+    'STATE', 'CC', 'BC_LVL', 'REV', 'PDO_COUNT', 'PDO1', 'PDO2', 'PDO3', 'PDO4', 'PDO5', 'PDO6', 'PDO7',
+    'REQ_MV', 'REQ_MA', 'CONTRACT_MV', 'CONTRACT_MA', 'LONGEST_US',
+];
 
 /* enum pd_state (pd.h), and its values as the station's PD page names them. */
 export const PD_STATE = enumOf(['NO_CHIP', 'NO_SOURCE', 'NO_PD', 'WAIT_CAPS', 'NEGOTIATING', 'READY']);
@@ -131,59 +130,92 @@ export function pdUsbLimitMa(contractMa, bcLvl) {
     return contractMa !== 0 ? pdBudgetOf(contractMa) : sourceMa(bcLvl);
 }
 
-/* The telemetry words of a reading (Int32Array), or null if the value is shorter than the layout: another build. */
-export function decodeTelemetry(view) {
-    if (view.byteLength < TEL_SIZE) {
-        return null;
+/*
+ * The fields NAME=value, ',' between them, of a reply into out by their names (fields[i] is the name of out[i]): a decimal
+ * or 0x integer each. true if every name came with a number; the others of the reply are passed over.
+ */
+function takeFields(text, fields, out) {
+    const seen = new Set();
+
+    for (const field of text.split(',')) {
+        const eq = field.indexOf('=');
+
+        if (eq < 0) {
+            return false;
+        }
+        const i = fields.indexOf(field.slice(0, eq));
+        const value = field.slice(eq + 1);
+        const v = value === '' ? NaN : Number(value);
+
+        if (!Number.isInteger(v)) {
+            return false;
+        }
+        if (i >= 0) {
+            out[i] = v;
+            seen.add(i);
+        }
     }
+    return seen.size === fields.length;
+}
+
+/* The words of a :MEAS? reply (Int32Array, TEL), or null if it lacks a field. */
+export function parseTelemetry(text) {
     const tel = new Int32Array(TEL_COUNT);
 
-    for (let i = 0; i < TEL_COUNT; i++) {
-        tel[i] = view.getInt32(i * 4, true);
-    }
-    return tel;
+    return takeFields(text, TEL_NAMES, tel) ? tel : null;
 }
 
-/* The PD snapshot's words (Uint32Array), or null if the value is short. */
-export function decodePd(view) {
-    if (view.byteLength < PDW_SIZE) {
-        return null;
-    }
+/* The words of a :PD? reply (Uint32Array, PDW), or null if it lacks a field. */
+export function parsePd(text) {
     const pd = new Uint32Array(PDW_COUNT);
 
-    for (let i = 0; i < PDW_COUNT; i++) {
-        pd[i] = view.getUint32(i * 4, true);
-    }
-    return pd;
+    return takeFields(text, PDW_FIELDS, pd) ? pd : null;
 }
 
-/* The settings words (Uint16Array, SET), or null if the value is short. */
-export function decodeSettings(view) {
-    if (view.byteLength < SET_SIZE) {
-        return null;
-    }
-    const words = new Uint16Array(SET_COUNT);
+/* The words of a :SETT? reply (Int32Array, SET), or null if it lacks a field. */
+export function parseSettings(text) {
+    const words = new Int32Array(SET_COUNT);
 
-    for (let i = 0; i < SET_COUNT; i++) {
-        words[i] = view.getUint16(i * 2, true);
-    }
-    return words;
+    return takeFields(text, SET_FIELDS, words) ? words : null;
 }
 
-/* The bytes of a settings write: words indexed by SET, u16 LE each, the whole characteristic. */
-export function encodeSettings(words) {
-    const out = new Uint8Array(SET_SIZE);
-    const view = new DataView(out.buffer);
+/* The commands of a line; queries end in '?'. */
+export const CMD = Object.freeze({
+    IDN: '*IDN?',
+    MEAS: ':MEAS?',
+    PD: ':PD?',
+    SETT: ':SETT?',
+    ERR: ':SYST:ERR?',
+});
 
-    for (let i = 0; i < SET_COUNT; i++) {
-        view.setUint16(i * 2, words[i], true);
-    }
-    return out;
+/* :TEMP, c deg C, 0 = heat off, 1..400 holds the tip there. */
+export function cmdTemperature(c) {
+    return `:TEMP ${c}`;
 }
 
-/* The bytes of a SetTemperature write: c deg C, 0 = heat off, u16 LE. */
-export function encodeSetTemperature(c) {
-    return new Uint8Array([c & 0xFF, (c >> 8) & 0xFF]);
+/* The three :SETT:<name> commands, words indexed by SET. */
+export function cmdSettings(words) {
+    return SET_FIELDS.map((name, i) => `:SETT:${name} ${words[i]}`).join(';');
+}
+
+/*
+ * The parts of a reply line, split at the ';' outside quotes (a :SYST:ERR? answer is `<code>,"<text>"`, and the text may
+ * hold one).
+ */
+export function splitReply(line) {
+    const parts = [];
+    let from = 0;
+    let quoted = false;
+
+    for (let i = 0; i <= line.length; i++) {
+        if (i === line.length || (line[i] === ';' && !quoted)) {
+            parts.push(line.slice(from, i));
+            from = i + 1;
+        } else if (line[i] === '"') {
+            quoted = !quoted;
+        }
+    }
+    return parts;
 }
 
 /* Bit 31 of the version word: the build is not exactly a tagged release. */

@@ -1,7 +1,7 @@
 /*
  * The station's menu as a phone list (fw/app/ui_station.c): Work Temp, Boost Temp, Temp Unit, Temp Step, Screen, and
- * the PD and Versions pages of the iron. A change takes effect at once as the station's encoder step does (station.js);
- * the iron's side goes to it 0.5 s after the last change.
+ * the PD and Versions pages of the iron. A change takes effect at once as the station's encoder step does (station.js),
+ * and the iron's side goes to it at once.
  */
 
 import {
@@ -9,8 +9,6 @@ import {
 } from '../protocol.js';
 import { SCREEN_NAMES } from '../station.js';
 import { h } from './dom.js';
-
-const now = () => performance.now();
 
 /* A row: the label, then the controls. */
 function row(label, ...controls) {
@@ -46,16 +44,16 @@ export function settingsPage(station, settings, open, pdPage, versionsPage) {
     let page = null;
     const render = () => page.render();
     const edit = (fn) => (dir) => {
-        fn(dir, now());
+        fn(dir);
         render();
     };
     const unit = segmented(['°C', '°F'], (i) => {
-        station.setFahrenheit(i === 1, now());
+        station.setFahrenheit(i === 1);
         render();
     });
     const screen = h('select', {
         onchange: () => {
-            station.setScreen(Number(screen.value), now());
+            station.setScreen(Number(screen.value));
             render();
         },
     }, ...SCREEN_NAMES.map((name, i) => h('option', { value: String(i), textContent: name })));

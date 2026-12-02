@@ -2,8 +2,8 @@
  * The station's logic without its drawing, ported from fw/app/home_station.c (the history of the readings, the averages
  * of the supercapacitor's voltage and current, its level with hysteresis, the phases, the power path model, LEFT and FULL,
  * the texts the screens show) and fw/app/ui_station.c (the heat on and off, the boost, the setpoint stepped by Temp Step
- * and written to the iron 0.5 s after the last step while it heats, the settings sent 0.5 s after a change, OFF showing the
- * setpoint for 2 s after a step). Time is passed in, in ms; no DOM, no navigator.
+ * and written to the iron at every step while it heats, the settings sent at every change, OFF showing the setpoint for
+ * 2 s after a step; the link sends the newest value waiting). Time is passed in, in ms; no DOM, no navigator.
  *
  * What the app does not have, against the station: a dock sensor (docked is the iron's own rule, its dock contacts at
  * DOCK_MIN_MV or more, read from the telemetry), a USB PD contract of its own (the dock gives what the iron takes from it
@@ -40,7 +40,6 @@ const CAP_ETA_S_DEN = 8000;
 /* What the dock gives without the iron's contacts to go by: the iron's 1 A of a 5 V dock (dock_can_dw() without PD). */
 const DOCK_CAN_DW = dwOf(5000, DOCK_MA);
 
-const WRITE_DELAY_MS = 500;             /* the setpoint and the settings go to the iron 0.5 s after the last change */
 const SHOW_MS = 2000;                   /* the setpoint shows this long where OFF stands */
 const SAMPLE_MS = 1000;                 /* the history takes one reading a second, however often the telemetry comes */
 const ANIM_MS = 250;                    /* the redraw tick of an animated page */
@@ -197,10 +196,6 @@ export function createStation(link, settings) {
     let shownSeq = 0;
     let sampledSeq = 0;                 /* link seq of the last reading looked at for the history */
     let sampleAt = 0;                   /* the next reading from this time on goes into the history */
-    let writeArmed = false;             /* Work Temp goes to the iron at writeAt */
-    let writeAt = 0;
-    let sendArmed = false;              /* the settings go to the iron at sendAt */
-    let sendAt = 0;
     let showTarget = false;             /* heat off: the home screen shows Work Temp until showUntil */
     let showUntil = 0;
     let anim = 0;                       /* the chevrons' phase */
@@ -276,27 +271,26 @@ export function createStation(link, settings) {
         return heatOn() && !docked() && sp !== 0 && sp === settings.values.boostC && sp !== ls.tel[TEL.SETPOINT_C];
     }
 
-    /* A setting changed: it is saved, and sent to the iron 0.5 s after the last change if the iron's side of it did. */
-    function settingsTouched(now, iron) {
+    /* A setting changed: it is saved, and sent to the iron at once if the iron's side of it (iron) did. */
+    function settingsTouched(iron) {
         settings.save();
         if (iron) {
-            sendArmed = true;
-            sendAt = now + WRITE_DELAY_MS;
+            link.sendSettings();
         }
         redraw = true;
     }
 
-    /* Work Temp changed: if the iron heats, it gets it 0.5 s after the last change. */
-    function workChanged(now) {
-        writeArmed = heatOn();
-        writeAt = now + WRITE_DELAY_MS;
-        settingsTouched(now, true);
+    /* Work Temp changed: if the iron heats, it gets it at once. It is none of the iron's settings, which are not sent. */
+    function workChanged() {
+        if (heatOn()) {
+            link.setTemperature(settings.values.workC);
+        }
+        settingsTouched(false);
     }
 
-    /* Writes c (0 = off) to the iron at once, dropping a pending setpoint write and the setpoint on show. */
+    /* Writes c (0 = off) to the iron at once, dropping the setpoint on show. */
     function heatWrite(c) {
         showTarget = false;
-        writeArmed = false;
         link.setTemperature(c);
         redraw = true;
     }
@@ -493,21 +487,10 @@ export function createStation(link, settings) {
         },
 
         /*
-         * The main loop's part (ui_station_poll()) at now, ms: the setpoint and the settings writes when due, the shows
-         * running out, the history; animate: the page on show changes by itself, a redraw every 250 ms. true when the
-         * page is to be drawn again.
+         * The main loop's part (ui_station_poll()) at now, ms: the shows running out, the history; animate: the page on
+         * show changes by itself, a redraw every 250 ms. true when the page is to be drawn again.
          */
         poll(now, animate) {
-            if (writeArmed && now >= writeAt) {
-                writeArmed = false;
-                if (heatOn()) {
-                    link.setTemperature(settings.values.workC);
-                }
-            }
-            if (sendArmed && now >= sendAt) {
-                sendArmed = false;
-                link.sendSettings();
-            }
             if (showTarget && now >= showUntil) {
                 showTarget = false;
                 redraw = true;
@@ -561,7 +544,7 @@ export function createStation(link, settings) {
             settings.stepTemp('workC', dir);
             showTarget = true;
             showUntil = now + SHOW_MS;
-            workChanged(now);
+            workChanged();
         },
 
         /* The heat button (the station's A): off, or on with Work Temp; nothing without a link. */
@@ -572,31 +555,31 @@ export function createStation(link, settings) {
         },
 
         /* The next (+1) or the previous (-1) home screen, round (the station's B held and the encoder). */
-        stepScreen(dir, now) {
+        stepScreen(dir) {
             settings.setScreen((settings.values.screen + SCREEN_NAMES.length + dir) % SCREEN_NAMES.length);
-            settingsTouched(now, false);
+            settingsTouched(false);
         },
 
         /* The settings page's items (the station's menu edits). */
-        editWork(dir, now) {
+        editWork(dir) {
             settings.stepTemp('workC', dir);
-            workChanged(now);
+            workChanged();
         },
-        editBoost(dir, now) {
+        editBoost(dir) {
             settings.stepTemp('boostC', dir);
-            settingsTouched(now, true);
+            settingsTouched(true);
         },
-        setFahrenheit(on, now) {
+        setFahrenheit(on) {
             settings.setFahrenheit(on);
-            settingsTouched(now, false);
+            settingsTouched(false);
         },
-        editStep(dir, now) {
+        editStep(dir) {
             settings.stepStep(dir);
-            settingsTouched(now, false);
+            settingsTouched(false);
         },
-        setScreen(screen, now) {
+        setScreen(screen) {
             settings.setScreen(screen);
-            settingsTouched(now, false);
+            settingsTouched(false);
         },
     };
 }

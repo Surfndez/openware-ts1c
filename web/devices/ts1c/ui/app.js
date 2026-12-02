@@ -31,7 +31,7 @@ function homePage(station, settings, openSettings) {
         page.render();
     };
 
-    onSwipe(panel, (dir) => act((now) => station.stepScreen(dir, now))());
+    onSwipe(panel, (dir) => act(() => station.stepScreen(dir))());
     heat.onclick = act(() => station.pressHeat());
     page = {
         title: 'TS1C',
