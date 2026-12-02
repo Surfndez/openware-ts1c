@@ -20,6 +20,7 @@ void log_init(void)
     if (ring->magic != LOG_MAGIC) {
         ring->head = 0;
         ring->magic = LOG_MAGIC;
+        noinit.log_read = 0;
         log_new = true;
     }
 }

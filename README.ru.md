@@ -207,7 +207,7 @@ Temp Step и Screen, страница PD паяльника и его верси
 ## Обновление
 
 Поставьте новый релиз так же, как при установке, или прошейте только приложение по USB, пока устройство работает
-(Python 3 и `pyusb`):
+(Python 3, `pyusb` и `pyserial`):
 
 ```sh
 python3 tools/ts1c.py --board station flash openware-ts1c-<версия>-station-app.hex
@@ -215,8 +215,9 @@ python3 tools/ts1c.py --board iron flash openware-ts1c-<версия>-iron-app.h
 ```
 
 `python3 tools/ts1c.py --board iron info` печатает, какая версия работает. В Linux для этого нужен root или правило
-udev для USB 1209:0001 и 1209:0002; в macOS `pyusb` нужен `libusb` (`brew install libusb`). Пункт меню станции
-Versions показывает обе: `S:` — версию станции, `P:` — паяльника.
+udev для USB 1209:0001 и 1209:0002 (загрузчик) и доступ к `/dev/ttyACM*` (последовательный порт приложения); в
+macOS `pyusb` нужен `libusb` (`brew install libusb`). Пункт меню станции Versions показывает обе: `S:` — версию
+станции, `P:` — паяльника.
 
 ## Возврат на родную прошивку
 

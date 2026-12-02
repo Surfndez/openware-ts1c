@@ -28,7 +28,7 @@
     .word   Default_Handler     /* NMI */
     .word   Default_Handler     /* HardFault */
     .word   0, 0, 0             /* reserved */
-    .word   IMAGE_ID            /* reserved slot 7: the image id read by REQ_INFO and tools/ts1c.py */
+    .word   IMAGE_ID            /* reserved slot 7: the image id, :SYST:INFO? and :MEAS? give it */
 #ifdef VERSION_STR
     .word   version_str         /* reserved slot 8: the address of the version string, read by tools/ts1c.py and version.c */
     .rept   7                   /* reserved, reserved, SVCall, reserved, reserved, PendSV, SysTick */

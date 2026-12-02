@@ -94,6 +94,12 @@ static inline uint8_t reset_flag(void)
     return R8_RESET_STATUS & RB_RESET_FLAG;
 }
 
+/*
+ * Writes RAM 0x20000000-0x20007FFF or peripheral registers 0x40000000-0x4000FFFF but the flash controller (the vendor
+ * request POKE, :MEM:WRIT) with the widest access the address and length allow; false, nothing written, outside them.
+ */
+bool board_poke(uint32_t addr, const uint8_t *data, uint16_t len);
+
 /* Software reset; with stay_in_loader the loader does not start the application. Never returns. */
 void board_reset(bool stay_in_loader) __attribute__((noreturn));
 

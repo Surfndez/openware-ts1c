@@ -172,7 +172,7 @@ struct key {
     uint32_t pressed_since;
     bool woke;                          /* this press woke the sleeping station: its release does nothing, nor does its hold */
     uint32_t step_at;                   /* held: TMOS ticks of its next hold step, as the encoder's, A -1, B +1 */
-    bool forced;                        /* REQ_INPUT holds it down until forced_until, whatever the pin reads */
+    bool forced;                        /* :SYST:KEY holds it down until forced_until, whatever the pin reads */
     uint32_t forced_until;
 };
 
@@ -1341,35 +1341,30 @@ void ui_station_poll(uint32_t now_ms)
     }
 }
 
-bool ui_station_usb_out(const struct usb_setup *req, const uint8_t *data, uint16_t len)
+void ui_station_key(bool b, uint16_t hold_ms)
 {
     uint32_t now = TMOS_GetSystemClock();
 
-    (void)data;
-    if (req->bRequest != REQ_INPUT || len != 0 || req->wValue > INPUT_DOCK
-        || (req->wValue == INPUT_DOCK && req->wIndex > INPUT_DOCK_AUTO)) {
-        return false;
-    }
-    if (req->wValue == INPUT_DOCK) {
-        dock_station_force((uint8_t)req->wIndex);
-    } else if (req->wValue == INPUT_ENC) {
-        int steps = (int16_t)req->wIndex;
-
-        for (; steps > 0; steps--) {
-            encoder_step(1, now);
-        }
-        for (; steps < 0; steps++) {
-            encoder_step(-1, now);
-        }
-    } else if (req->wIndex == 0) {
-        key_pressed(req->wValue == INPUT_A ? KEY_A : KEY_B, now);
+    if (hold_ms == 0) {
+        key_pressed(b ? KEY_B : KEY_A, now);
     } else {
-        struct key *k = &keys[req->wValue == INPUT_A ? KEY_A : KEY_B];
+        struct key *k = &keys[b ? KEY_B : KEY_A];
 
-        k->forced = true;                           /* held down wIndex ms, through keys_poll() as the pin */
-        k->forced_until = now + (uint32_t)req->wIndex * 8u / 5u;
+        k->forced = true;                           /* held down hold_ms, through keys_poll() as the pin */
+        k->forced_until = now + (uint32_t)hold_ms * 8u / 5u;
     }
-    return true;
+}
+
+void ui_station_encoder(int32_t steps)
+{
+    uint32_t now = TMOS_GetSystemClock();
+
+    for (; steps > 0; steps--) {
+        encoder_step(1, now);
+    }
+    for (; steps < 0; steps++) {
+        encoder_step(-1, now);
+    }
 }
 
 #endif

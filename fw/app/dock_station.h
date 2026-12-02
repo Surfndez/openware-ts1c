@@ -14,7 +14,10 @@ void dock_station_init(void);
 /* Every 100 ms. */
 void dock_station_tick(void);
 
-/* The sensor forced for the lift emulator: INPUT_DOCK_OUT, INPUT_DOCK_IN, or INPUT_DOCK_AUTO for the real one; applies at the next tick. */
+/* The sensor forced (:SYST:DOCK, cmd_station.c), for a lift emulator: out, in, or the real one; applies at the next tick. */
+#define DOCK_FORCE_OUT      0u
+#define DOCK_FORCE_IN       1u
+#define DOCK_FORCE_AUTO     2u
 void dock_station_force(uint8_t mode);
 
 /* The iron was in the dock at the last tick (the forced value, if one is set). */

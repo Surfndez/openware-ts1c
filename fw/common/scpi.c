@@ -70,6 +70,41 @@ void scpi_end_line(struct scpi_out *o)
     }
 }
 
+static unsigned decimal_digits(unsigned v)
+{
+    unsigned n = 1;
+
+    while (v >= 10u) {
+        v /= 10u;
+        n++;
+    }
+    return n;
+}
+
+unsigned scpi_block_room(const struct scpi_out *o)
+{
+    unsigned room = o->len + 1u < o->size ? o->size - 1u - o->len : 0;     /* the last byte is the LF's */
+
+    /* the header is '#', the count of the length's digits and the length: at most as many digits as room has */
+    return room > 2u + decimal_digits(room) ? room - 2u - decimal_digits(room) : 0;
+}
+
+char *scpi_put_block(struct scpi_out *o, unsigned len)
+{
+    unsigned digits = decimal_digits(len);
+    char *data;
+
+    if (o->len + 2u + digits + len + 1u > o->size) {
+        return NULL;
+    }
+    scpi_put_char(o, '#');
+    scpi_put_char(o, (char)('0' + digits));
+    scpi_put_uint(o, len);
+    data = &o->buf[o->len];
+    o->len = (uint16_t)(o->len + len);
+    return data;
+}
+
 /* ---- Lines in -------------------------------------------------------------- */
 
 enum { LINE_TEXT, LINE_HASH, LINE_DIGITS, LINE_DATA };
@@ -307,6 +342,23 @@ bool scpi_arg_int(struct scpi *s, int32_t min, int32_t max, int32_t *v)
     return true;
 }
 
+bool scpi_arg_uint(struct scpi *s, uint32_t min, uint32_t max, uint32_t *v)
+{
+    const char *p, *end, *stop;
+    bool neg;
+    uint32_t mag;
+
+    if (!next_arg(s, &p, &end, &stop)) {
+        return false;
+    }
+    if (!parse_number(p, (unsigned)(end - p), &neg, &mag) || neg || mag < min || mag > max) {
+        scpi_error(s, SCPI_ERR_DATA_RANGE);
+        return false;
+    }
+    *v = mag;
+    return true;
+}
+
 /* [p, end) is word, whatever its case. */
 static bool word_is(const char *p, const char *end, const char *word)
 {
@@ -334,6 +386,50 @@ bool scpi_arg_bool(struct scpi *s, bool *v)
         return false;
     }
     return true;
+}
+
+bool scpi_arg_choice_int(struct scpi *s, const char *const *words, unsigned n, int32_t min, int32_t max,
+                         unsigned *index, int32_t *v)
+{
+    const char *p, *end, *stop;
+    bool neg;
+    uint32_t mag;
+
+    if (!next_arg(s, &p, &end, &stop)) {
+        return false;
+    }
+    for (unsigned i = 0; i < n; i++) {
+        if (word_is(p, end, words[i])) {
+            *index = i;
+            return true;
+        }
+    }
+    if (v != NULL && parse_number(p, (unsigned)(end - p), &neg, &mag) && mag <= (neg ? 0x80000000u : 0x7FFFFFFFu)) {
+        int32_t value = (int32_t)(neg ? 0u - mag : mag);
+
+        if (value >= min && value <= max) {
+            *index = n;
+            *v = value;
+            return true;
+        }
+    }
+    scpi_error(s, SCPI_ERR_DATA_RANGE);
+    return false;
+}
+
+bool scpi_arg_choice(struct scpi *s, const char *const *words, unsigned n, unsigned *index)
+{
+    return scpi_arg_choice_int(s, words, n, 0, 0, index, NULL);
+}
+
+bool scpi_arg_present(struct scpi *s)
+{
+    const char *a = s->arg_at;
+
+    while (a < s->arg_end && is_space(*a)) {
+        a++;
+    }
+    return a < s->arg_end;
 }
 
 bool scpi_arg_block(struct scpi *s, const uint8_t **data, unsigned *len)

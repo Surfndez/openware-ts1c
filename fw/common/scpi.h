@@ -5,8 +5,9 @@
  *
  * A line ends at LF, CR is dropped. Its commands are separated by ';', each absolute: an optional leading ':', the
  * header in the table's form (the case does not matter, there are no long forms), then the parameters after white
- * space, separated by ','. A parameter is an integer (decimal, or 0x and hex digits), a boolean (ON, OFF, 1, 0) or an
- * IEEE 488.2 definite block #<n><len><len bytes>, whose bytes may be anything, LF and ';' too. The replies of a line's
+ * space, separated by ','. A parameter is an integer (decimal, or 0x and hex digits), a boolean (ON, OFF, 1, 0), a
+ * mnemonic (a word of the command's, whatever its case) or an IEEE 488.2 definite block #<n><len><len bytes>, whose bytes
+ * may be anything, LF and ';' too; a reply may be a block too. The replies of a line's
  * queries go out as one line, joined by ';' and ended by LF; a line without queries gets none. Errors go to a queue
  * of SCPI_ERRORS, read by :SYST:ERR? (scpi_cmd_syst_err()), oldest first.
  */
@@ -48,6 +49,13 @@ void scpi_put_hex(struct scpi_out *o, uint32_t v, unsigned digits);    /* upper 
 void scpi_put_bool(struct scpi_out *o, bool v);                         /* ON or OFF */
 void scpi_end_line(struct scpi_out *o);                                 /* the LF */
 
+/* The longest block that fits the room left in o with the LF after it. */
+unsigned scpi_block_room(const struct scpi_out *o);
+
+/* A definite block #<n><len> of len bytes: the place of its bytes in o->buf, for the caller to fill; NULL, and nothing
+ * written, if it does not fit with the LF after it. */
+char *scpi_put_block(struct scpi_out *o, unsigned len);
+
 /* ---- Lines in -------------------------------------------------------------- */
 
 /* Input split into lines: LF ends one, CR is dropped, a definite block is taken whole, whatever bytes it holds. */
@@ -85,11 +93,13 @@ struct scpi_cmd {
 };
 
 struct scpi {
-    /* The owner's: the table, the text the replies go to and, if not NULL, a function told of every error queued
-     * (head[0, head_len) is the header of the command, head_len 0 for an input overrun). */
+    /* The owner's: the table, the text the replies go to, the transport's name for the commands' log lines ("ble",
+     * "usb") and, if not NULL, a function told of every error queued (head[0, head_len) is the header of the command,
+     * head_len 0 for an input overrun). */
     const struct scpi_cmd *cmds;
     uint8_t ncmds;
     struct scpi_out out;
+    const char *name;
     void (*on_error)(int16_t code, const char *text, const char *head, unsigned head_len);
     /* The parser's. */
     char line_buf[SCPI_LINE_MAX];
@@ -118,8 +128,16 @@ void scpi_reset(struct scpi *s);
 void scpi_error(struct scpi *s, int16_t code);
 /* The next parameter: false, with the error queued, if there is none (-109) or it is not one in [min, max] (-222). */
 bool scpi_arg_int(struct scpi *s, int32_t min, int32_t max, int32_t *v);
+bool scpi_arg_uint(struct scpi *s, uint32_t min, uint32_t max, uint32_t *v);   /* 0 to 2^32 - 1, no sign */
 bool scpi_arg_bool(struct scpi *s, bool *v);
 bool scpi_arg_block(struct scpi *s, const uint8_t **data, unsigned *len);
+/* A mnemonic, one of words[0, n) (upper case): its index; -109 if there is none, -222 if it is not one of them. */
+bool scpi_arg_choice(struct scpi *s, const char *const *words, unsigned n, unsigned *index);
+/* A mnemonic of words[0, n) as scpi_arg_choice(), or an integer in [min, max]: *index n and the integer in *v. */
+bool scpi_arg_choice_int(struct scpi *s, const char *const *words, unsigned n, int32_t min, int32_t max,
+                         unsigned *index, int32_t *v);
+/* A parameter follows the ones taken: for one that may be left out. */
+bool scpi_arg_present(struct scpi *s);
 /* A query's reply: its part of the reply line begins (after a ';' unless it is the first); write it to the text returned. */
 struct scpi_out *scpi_reply(struct scpi *s);
 

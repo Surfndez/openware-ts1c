@@ -3,10 +3,10 @@
 
   ts1c.py [--board {station,iron}] COMMAND   the board defaults to the station
 
-  ts1c.py info                       what the board reports, for the app also its version string
+  ts1c.py info                       what the board reports, for the app also its version string and MAC
   ts1c.py read ADDR LEN [-o FILE]    read memory (hex dump, or a file)
   ts1c.py reset [--loader]           reset; --loader stays in the loader
-  ts1c.py screen ADDR OUT.png        station app: read the 1024-byte display framebuffer at ADDR (oled_fb) into a 128x64 PNG
+  ts1c.py screen ADDR OUT.png        station: read the 1024-byte display framebuffer at ADDR (oled_fb) into a 128x64 PNG
   ts1c.py heat {off,rtip,otg,pulse}  iron app: heating off, tip resistance, SC8815 reverse 12 V, one 100 ms heater pulse (in otg only)
   ts1c.py heat reg TEMP              iron app: hold the tip at TEMP deg C (1..400) from the reverse 12 V; heat off stops it
   ts1c.py input KEY                  station app: feed the user interface a control, KEY enc+N or enc-N (N encoder steps), a or b (a short press),
@@ -14,25 +14,37 @@
                                      dock-out, dock-in or dock-auto forces the dock sensor out, in, or back to the real one;
                                      iron app: button-down holds the handle's button, button-up gives it back to its pin,
                                      tap or tapN is one or N short presses (TAP_S down, TAP_S up)
+  ts1c.py scpi LINE                  app: run a line of text commands, print its reply and, on stderr, the errors it queued
   ts1c.py flash FILE.hex             flash the application, restart it, check it runs
   ts1c.py log [-f]                   print the application log; -f keeps following it
   ts1c.py fault [--clear]            print the recorded fault; --clear forgets it
 
-The vendor protocol is described in fw/common/ts1c.h. The board may run the
-loader or the application; `flash` switches to the loader by itself and, when
-the application hangs, grabs the loader in the window after the watchdog reset.
+The application serves the text commands of docs/development.md on a USB serial port (CDC-ACM, found by VID:PID, pyserial);
+the loader serves the vendor protocol of fw/common/ts1c.h (pyusb). The board may run either; every command but heat,
+input and scpi works with both, and `flash` switches to the loader by itself and, when the application hangs, grabs the
+loader in the window after the watchdog reset.
 """
 
 import argparse
 import codecs
+import errno
 import struct
 import sys
 import time
 import zlib
 from pathlib import Path
 
+import serial
+import serial.tools.list_ports
 import usb.core
 import usb.util
+
+try:
+    import termios
+    # POSIX: pyserial's tcsetattr() raises termios.error, not SerialException, on a port that went away as it opened
+    PORT_ERRORS = (serial.SerialException, termios.error)
+except ImportError:                 # Windows: no termios
+    PORT_ERRORS = (serial.SerialException,)
 
 VID = 0x1209
 PIDS = {"station": 0x0001, "iron": 0x0002}     # USB_PID in fw/common/ts1c.h
@@ -44,25 +56,28 @@ REQ_ERASE = 0x02
 REQ_WRITE = 0x03
 REQ_POKE = 0x04
 REQ_RESET = 0x06
-REQ_HEAT = 0x07
-HEAT_MODES = {"off": 0, "rtip": 1, "otg": 2, "pulse": 3, "reg": 4}
+HEAT_MODES = ("off", "rtip", "otg", "pulse", "reg")    # :HEAT:MODE, enum heat_mode in fw/app/heat.h
 HEAT_REG_MAX = 400
-REQ_INPUT = 0x08
-INPUT_KEYS = {"a": 1, "b": 2}
-INPUT_ENC = 0
-INPUT_DOCK = 3
-INPUT_DOCK_KEYS = {"dock-out": 0, "dock-in": 1, "dock-auto": 2}
-INPUT_BUTTON = 4
-INPUT_BUTTON_KEYS = {"button-up": 0, "button-down": 1}
-TAP_S = 0.1     # a tap: down this long, and up this long before the next one (a series needs gaps under 200 ms)
+INPUT_DOCK_KEYS = {"dock-out": "OUT", "dock-in": "IN", "dock-auto": "AUTO"}     # :SYST:DOCK
+INPUT_BUTTON_KEYS = {"button-up": "UP", "button-down": "DOWN"}                 # :SYST:KEY BTN,...
+TAP_S = 0.1     # a tap: down this long (the iron's :SYST:KEY BTN), and up this long before the next one (a series needs gaps under 200 ms)
 BMREQ_VENDOR_IN = 0xC0
 BMREQ_VENDOR_OUT = 0x40
+BMREQ_STANDARD_IN = 0x80
+USB_GET_STATUS = 0x00
 CHUNK = 64
 
 MODE_LOADER = 1
-MODE_APP = 2
-MODE_NAMES = {MODE_LOADER: "loader", MODE_APP: "app"}
 RESET_FLAGS = {0: "software", 1: "power-on", 2: "watchdog", 3: "reset pin", 5: "wake from shutdown"}
+APP_RESETS = {"power": "power-on", "pin": "reset pin", "wake": "wake from shutdown"}    # :SYST:INFO?'s RESET as RESET_FLAGS
+
+APP_DEVICE_CLASS = 0xEF     # the application's device descriptor (fw/common/cdc.c): an interface association, CDC-ACM
+READ_MAX = 1024             # the longest :MEM:READ?, CMD_READ_MAX in fw/app/cmd_sys.h
+READ_BATCH = 4              # :MEM:READ? lines written before their replies are read
+SCPI_LINE_MAX = 256         # fw/common/scpi.h: a longer line is dropped whole
+ERR_QUERY = ";:SYST:ERR?"   # every line ends with it, so that every line has a reply and its errors are known
+SERIAL_TIMEOUT_S = 3.0      # a reply's longest wait
+LOCK_WAIT_S = 5.0           # another ts1c.py holds the port (flock) at most this long, say log -f between its reads
 
 OLED_WIDTH = 128
 OLED_HEIGHT = 64
@@ -70,7 +85,6 @@ OLED_FB_SIZE = OLED_WIDTH * OLED_HEIGHT // 8       # oled_fb in fw/app/oled.h
 
 APP_BASE = 0x6000
 IMAGE_ID_ADDR = APP_BASE + 0x1C
-VERSION_PTR_ADDR = APP_BASE + 0x20            # reserved vector slot 8: the address of the version string
 WRITE_END = 0x3F000
 PAGE = 0x200
 
@@ -86,15 +100,11 @@ LOG_ADDR = NOINIT_BASE + 0x34               # magic, head, then the buffer
 LOG_BUF_ADDR = LOG_ADDR + 8
 LOG_SIZE = 1024
 LOG_MAGIC = 0x4C4F4731
+LOG_READ_ADDR = NOINIT_BASE + 0x440         # noinit.log_read: where :LOG? goes on from
 EXCEPTION_NAMES = {2: "NMI", 3: "HardFault"}
 LOG_POLL_S = 0.2
 # After a watchdog reset any vendor request within the loader's 2 s window keeps the board in the loader.
 WDT_WINDOW_S = 2.5
-APP_PRODUCT = "ts1c app"                    # product string of the application, fw/common/usb.c
-
-
-def find_device():
-    return usb.core.find(idVendor=VID, idProduct=PIDS[board])
 
 
 def get_info(dev):
@@ -143,25 +153,214 @@ def send_reset(dev, to_loader):
 
 def describe(info):
     flag = RESET_FLAGS.get(info["reset_flag"], f"flag {info['reset_flag']}")
-    return (f"{MODE_NAMES.get(info['mode'], info['mode'])}, protocol {info['protocol']}, "
+    mode = "loader" if info["mode"] == MODE_LOADER else f"mode {info['mode']}"
+    return (f"{mode}, protocol {info['protocol']}, "
             f"app base 0x{info['app_base']:X}, image id {info['image_id']}, last reset: {flag}")
 
 
-# ---- Waiting for the device -------------------------------------------------------
+# ---- The application: text commands on its USB serial port ------------------------
 
-def wait_for(mode, timeout):
-    """Return (device, info) once the board reports the given mode; None on timeout."""
+class CommandError(Exception):
+    """The application queued errors for a line (their :SYST:ERR? answers), or its reply is not what was asked for."""
+
+
+def line_end(data):
+    """The index after the LF that ends the first reply line of data, its blocks taken whole; None until it is all there."""
+    i = 0
+    while i < len(data):
+        c = data[i]
+        i += 1
+        if c == 0x0A:
+            return i
+        if c == 0x23 and i < len(data) and 0x31 <= data[i] <= 0x39:     # '#' and the count of the length's digits
+            digits = data[i] - 0x30
+            length = bytes(data[i + 1:i + 1 + digits])
+            if len(length) < digits:
+                return None
+            if length.isdigit():
+                i += 1 + digits + int(length)
+    return None
+
+
+def block_data(reply):
+    """The bytes of the definite block #<n><len><bytes> that is all of a reply."""
+    digits = reply[1] - 0x30 if reply[:1] == b"#" and len(reply) > 1 else 0
+    if not 1 <= digits <= 9 or not reply[2:2 + digits].isdigit() or len(reply) != 2 + digits + int(reply[2:2 + digits]):
+        raise CommandError([f"not a block: {reply[:24]!r}"])
+    return reply[2 + digits:]
+
+
+def fields(reply):
+    """A reply of NAME=value fields, ',' between them: {NAME: value}."""
+    return dict(part.split("=", 1) for part in reply.decode().split(",") if part)
+
+
+def describe_app(info):
+    """The application's :SYST:INFO? fields as describe() puts the loader's INFO."""
+    return f"app, image id {info['IMAGE_ID']}, last reset: {APP_RESETS.get(info['RESET'], info['RESET'])}"
+
+
+class App:
+    """A session of the application's text commands on its serial port; opening it raises DTR, which starts it anew."""
+
+    def __init__(self, device):
+        deadline = time.monotonic() + LOCK_WAIT_S
+        while True:
+            try:
+                # exclusive (flock): two ts1c.py on the port take turns instead of reading each other's replies
+                self.ser = serial.Serial(device, timeout=SERIAL_TIMEOUT_S, write_timeout=SERIAL_TIMEOUT_S,
+                                         exclusive=True)
+                break
+            except serial.SerialException as error:
+                if error.errno not in (errno.EAGAIN, errno.EWOULDBLOCK) or time.monotonic() > deadline:
+                    raise
+                time.sleep(0.02)
+        self.rx = bytearray()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.ser.close()
+
+    def reply(self):
+        """The next reply line, without its LF."""
+        deadline = time.monotonic() + SERIAL_TIMEOUT_S
+        while True:
+            end = line_end(self.rx)
+            if end is not None:
+                line = bytes(self.rx[:end - 1])
+                del self.rx[:end]
+                return line
+            if time.monotonic() > deadline:
+                raise serial.SerialException(f"no reply in {SERIAL_TIMEOUT_S:.0f} s")
+            self.rx += self.ser.read(self.ser.in_waiting or 1)
+
+    def run(self, lines):
+        """Runs the lines, written at once: the reply of each one's queries (None for none) and the errors they queued."""
+        for line in lines:
+            if "\n" in line or len(line.encode()) + len(ERR_QUERY) > SCPI_LINE_MAX:
+                raise CommandError([f"not one line of at most {SCPI_LINE_MAX - len(ERR_QUERY)} bytes: {line[:40]!r}"])
+        self.ser.write(b"".join(line.encode() + ERR_QUERY.encode() + b"\n" for line in lines))
+        replies, errors = [], []
+        for _ in lines:
+            # the error comes last and holds no ';': whatever is before the last ';' is the line's own reply
+            head, sep, error = self.reply().rpartition(b";")
+            replies.append(head if sep else None)
+            if not error.startswith(b"0,"):
+                errors.append(error.decode(errors="replace"))
+        while errors:                   # the queue may hold more than each line's first error
+            self.ser.write(b":SYST:ERR?\n")
+            error = self.reply()
+            if error.startswith(b"0,"):
+                break
+            errors.append(error.decode(errors="replace"))
+        return replies, errors
+
+    def query(self, line):
+        """Runs one line: the reply of its queries, None if it has none; CommandError if it queued errors."""
+        replies, errors = self.run([line])
+        if errors:
+            raise CommandError(errors)
+        return replies[0]
+
+    def read(self, start, size, progress=None):
+        """size bytes from the address start, :MEM:READ? of READ_MAX bytes, READ_BATCH lines at a time."""
+        data = bytearray()
+        offsets = range(0, size, READ_MAX)
+        for i in range(0, len(offsets), READ_BATCH):
+            lines = [f":MEM:READ? 0x{start + o:X},{min(READ_MAX, size - o)}" for o in offsets[i:i + READ_BATCH]]
+            replies, errors = self.run(lines)
+            if errors:
+                raise CommandError(errors)
+            for reply in replies:
+                data += block_data(reply)
+                if progress:
+                    progress(len(data), size)
+        return bytes(data)
+
+
+class Loader:
+    """The loader on its vendor requests, as App for the commands that work with both."""
+
+    def __init__(self, dev):
+        self.dev = dev
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        usb.util.dispose_resources(self.dev)
+
+    def read(self, start, size, progress=None):
+        return read_memory(self.dev, start, size, progress)
+
+
+# ---- Finding the board and waiting for it ------------------------------------------
+
+def find_port():
+    """The application's serial port, None while there is none."""
+    for port in serial.tools.list_ports.comports():
+        if port.vid == VID and port.pid == PIDS[board]:
+            return port.device
+    return None
+
+
+def find_board():
+    """("app", its port) or ("loader", its pyusb device) as the board is on the bus now; None for neither (yet)."""
+    port = find_port()
+    if port is not None:
+        return "app", port
+    dev = usb.core.find(idVendor=VID, idProduct=PIDS[board])
+    if dev is None or dev.bDeviceClass == APP_DEVICE_CLASS:
+        return None                     # gone, or the application before its port is made
+    return "loader", dev
+
+
+def not_found_message():
+    return f"{board} {VID:04x}:{PIDS[board]:04x} not found"
+
+
+def connect():
+    """App or Loader, whichever the board runs, for a command that works with both."""
+    found = find_board()
+    if found is None:
+        sys.exit(not_found_message())
+    return App(found[1]) if found[0] == "app" else Loader(found[1])
+
+
+def require_app():
+    found = find_board()
+    if found is None:
+        sys.exit(not_found_message())
+    if found[0] != "app":
+        sys.exit(f"the {board} runs the loader: this command needs the application")
+    return App(found[1])
+
+
+def wait_for(kind, timeout):
+    """Once the board runs kind ("app" or "loader"): its :SYST:INFO? fields or its INFO; None on timeout."""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        dev = find_device()
-        if dev is not None:
-            try:
-                info = get_info(dev)
-                if info["mode"] == mode:
-                    return dev, info
-            except usb.core.USBError:
-                pass                    # enumerating or resetting: try again
-            usb.util.dispose_resources(dev)
+        found = find_board()
+        try:
+            if found is not None and found[0] == kind:
+                if kind == "app":
+                    with App(found[1]) as app:
+                        return fields(app.query(":SYST:INFO?"))
+                with Loader(found[1]) as loader:
+                    return get_info(loader.dev)
+            # The other one, often one that has reset already: the host (the bench's, behind a VM's USB passthrough)
+            # misses the 20 ms the loader drops the bus for before it starts the application, and notices only once a
+            # request finds the device gone. A loader is asked a standard request, which its window does not count.
+            if found is not None and found[0] == "loader":
+                with Loader(found[1]) as loader:
+                    loader.dev.ctrl_transfer(BMREQ_STANDARD_IN, USB_GET_STATUS, 0, 0, 2)
+            elif found is not None:
+                with App(found[1]):
+                    pass                # opening sets DTR: a request
+        except (*PORT_ERRORS, OSError, usb.core.USBError, CommandError):
+            pass                        # enumerating or resetting: try again
         time.sleep(0.1)
     return None
 
@@ -172,21 +371,34 @@ def acquire_loader():
     reset_sent = False
     waiting_said = False
     while time.monotonic() < deadline:
-        dev = find_device()
-        if dev is not None:
+        found = find_board()
+        if found is not None and found[0] == "loader":
+            dev = found[1]
             try:
-                info = get_info(dev)
-                if info["mode"] == MODE_LOADER:
+                if get_info(dev)["mode"] == MODE_LOADER:
                     return dev
-                if not reset_sent:
-                    print("app is running: resetting into the loader")
-                    send_reset(dev, to_loader=True)
-                    reset_sent = True
-                    deadline = time.monotonic() + WAIT_S
             except usb.core.USBError:
                 pass
             usb.util.dispose_resources(dev)
-        elif not waiting_said:
+        elif found is not None and not reset_sent:
+            # once: a hung application does not answer, and its watchdog reset opens the loader's window
+            print("app is running: resetting into the loader")
+            reset_sent = True
+            deadline = time.monotonic() + WAIT_S
+            try:
+                with App(found[1]) as app:
+                    app.query(":SYST:RES LOAD")
+            except (*PORT_ERRORS, OSError, CommandError):
+                pass
+        elif found is not None:
+            # The application's port after the reset: often the loader already, the host not having noticed the bus
+            # drop (wait_for()); opening the port is a request, which makes it notice.
+            try:
+                with App(found[1]):
+                    pass
+            except (*PORT_ERRORS, OSError):
+                pass
+        elif found is None and not waiting_said:
             print("no device: waiting for it to appear")
             waiting_said = True
         time.sleep(0.1)
@@ -287,54 +499,28 @@ def cmd_flash(args):
     send_reset(dev, to_loader=False)
     usb.util.dispose_resources(dev)
     print("reset, waiting for the app")
-    found = wait_for(MODE_APP, WAIT_S)
-    if found is None:
+    info = wait_for("app", WAIT_S)
+    if info is None:
         sys.exit("the app did not appear: the board is still in the loader or hung")
-    info = found[1]
-    if info["image_id"] != image_id:
-        sys.exit(f"the app reports image id {info['image_id']}, expected {image_id}")
-    print(f"ok: {describe(info)}")
-
-
-def not_found_message():
-    return f"{board} {VID:04x}:{PIDS[board]:04x} not found"
-
-
-def require_device():
-    dev = find_device()
-    if dev is None:
-        sys.exit(not_found_message())
-    return dev
-
-
-def read_version(dev):
-    """The version string of the app, read through the pointer at VERSION_PTR_ADDR."""
-    pointer = struct.unpack("<I", read_memory(dev, VERSION_PTR_ADDR, 4))[0]
-    if not APP_BASE <= pointer < WRITE_END:
-        return "none"                       # an app built before the version string: slot 8 holds a handler
-    text = bytearray()
-    while len(text) < 64:
-        chunk = read_memory(dev, pointer + len(text), 16)
-        end = chunk.find(b"\0")
-        text += chunk if end < 0 else chunk[:end]
-        if end >= 0:
-            break
-    if not text or any(c < 0x20 or c > 0x7E for c in text):
-        return "none"
-    return text.decode("ascii")
+    if int(info["IMAGE_ID"]) != image_id:
+        sys.exit(f"the app reports image id {info['IMAGE_ID']}, expected {image_id}")
+    print(f"ok: {describe_app(info)}")
 
 
 def cmd_info(_args):
-    dev = require_device()
-    info = get_info(dev)
-    print(describe(info))
-    if info["mode"] == MODE_APP:
-        print(f"version {read_version(dev)}")
+    with connect() as dev:
+        if isinstance(dev, Loader):
+            print(describe(get_info(dev.dev)))
+            return
+        idn, info = dev.query("*IDN?;:SYST:INFO?").split(b";")
+    _, model, mac, version = idn.decode().split(",", 3)
+    print(describe_app(fields(info)))
+    print(f"version {version}, {model} MAC {mac}")
 
 
 def cmd_read(args):
-    dev = require_device()
-    data = read_memory(dev, args.addr, args.len)
+    with connect() as dev:
+        data = dev.read(args.addr, args.len)
     if args.output:
         Path(args.output).write_bytes(data)
         print(f"{len(data)} bytes from 0x{args.addr:X} written to {args.output}")
@@ -363,7 +549,8 @@ def framebuffer_png(fb):
 
 
 def cmd_screen(args):
-    Path(args.output).write_bytes(framebuffer_png(read_memory(require_device(), args.addr, OLED_FB_SIZE)))
+    with connect() as dev:
+        Path(args.output).write_bytes(framebuffer_png(dev.read(args.addr, OLED_FB_SIZE)))
     print(f"display framebuffer from 0x{args.addr:X} written to {args.output}")
 
 
@@ -373,81 +560,106 @@ def cmd_heat(args):
             sys.exit(f"heat reg needs TEMP, 1..{HEAT_REG_MAX} deg C")
     elif args.temp is not None:
         sys.exit(f"heat {args.mode} takes no TEMP")
-    dev = require_device()
-    dev.ctrl_transfer(BMREQ_VENDOR_OUT, REQ_HEAT, HEAT_MODES[args.mode], args.temp or 0, None)
+    with require_app() as app:
+        app.query(f":HEAT:MODE {args.mode.upper()}" + (f",{args.temp}" if args.mode == "reg" else ""))
     print(f"heat: {args.mode}" + (f" {args.temp} C" if args.mode == "reg" else ""))
 
 
 def cmd_input(args):
-    steps = None
+    key = args.key
     taps = None
-    hold_ms = None
-    if args.key.startswith("enc"):
+    if key.startswith("enc"):
         try:
-            steps = int(args.key[3:])
+            steps = int(key[3:])
         except ValueError:
-            pass
-        if steps is None or args.key[3:4] not in ("+", "-") or not -32768 <= steps <= 32767:
+            steps = None
+        if steps is None or key[3:4] not in ("+", "-") or not -32768 <= steps <= 32767:
             sys.exit("input enc needs a signed step count: enc+N or enc-N")
-    elif args.key.startswith("tap"):
-        taps = 1 if args.key == "tap" else int(args.key[3:]) if args.key[3:].isdigit() else 0
+        line = f":SYST:ENC {steps}"
+    elif key.startswith("tap"):
+        taps = 1 if key == "tap" else int(key[3:]) if key[3:].isdigit() else 0
         if taps < 1:
             sys.exit("input tap needs a count of 1 or more: tap or tapN")
-    elif args.key[:6] in ("a-hold", "b-hold"):
-        hold_ms = int(args.key[6:]) if args.key[6:].isdigit() else 0
+        line = ":SYST:KEY BTN"          # a press of TAP_S, timed by the iron
+    elif key[:6] in ("a-hold", "b-hold"):
+        hold_ms = int(key[6:]) if key[6:].isdigit() else 0
         if not 1 <= hold_ms <= 65535:
             sys.exit("input a-hold and b-hold need a time of 1..65535 ms: a-holdN or b-holdN")
-    elif args.key not in INPUT_KEYS and args.key not in INPUT_DOCK_KEYS and args.key not in INPUT_BUTTON_KEYS:
+        line = f":SYST:KEY {key[0].upper()},{hold_ms}"
+    elif key in ("a", "b"):
+        line = f":SYST:KEY {key.upper()}"
+    elif key in INPUT_DOCK_KEYS:
+        line = f":SYST:DOCK {INPUT_DOCK_KEYS[key]}"
+    elif key in INPUT_BUTTON_KEYS:
+        line = f":SYST:KEY BTN,{INPUT_BUTTON_KEYS[key]}"
+    else:
         sys.exit("input KEY is enc+N, enc-N, a, b, a-holdN, b-holdN, dock-out, dock-in, dock-auto (station), "
                  "button-down, button-up, tap or tapN (iron)")
-    dev = require_device()
-    if args.key in INPUT_DOCK_KEYS:
-        dev.ctrl_transfer(BMREQ_VENDOR_OUT, REQ_INPUT, INPUT_DOCK, INPUT_DOCK_KEYS[args.key], None)
-    elif args.key in INPUT_BUTTON_KEYS:
-        dev.ctrl_transfer(BMREQ_VENDOR_OUT, REQ_INPUT, INPUT_BUTTON, INPUT_BUTTON_KEYS[args.key], None)
-    elif taps is not None:
-        # one process: separate runs are a second apart, and a series of presses needs gaps under 200 ms
-        for i in range(taps):
-            if i:
-                time.sleep(TAP_S)
-            dev.ctrl_transfer(BMREQ_VENDOR_OUT, REQ_INPUT, INPUT_BUTTON, INPUT_BUTTON_KEYS["button-down"], None)
-            time.sleep(TAP_S)
-            dev.ctrl_transfer(BMREQ_VENDOR_OUT, REQ_INPUT, INPUT_BUTTON, INPUT_BUTTON_KEYS["button-up"], None)
-    elif hold_ms is not None:
-        dev.ctrl_transfer(BMREQ_VENDOR_OUT, REQ_INPUT, INPUT_KEYS[args.key[0]], hold_ms, None)
-    elif steps is None:
-        dev.ctrl_transfer(BMREQ_VENDOR_OUT, REQ_INPUT, INPUT_KEYS[args.key], 0, None)
-    else:
-        dev.ctrl_transfer(BMREQ_VENDOR_OUT, REQ_INPUT, INPUT_ENC, steps & 0xFFFF, None)
-    print(f"input: {args.key}")
+    with require_app() as app:
+        if taps is None:
+            app.query(line)
+        else:
+            # one process: separate runs are a second apart, and a series of presses needs gaps under 200 ms
+            at = time.monotonic()
+            for _ in range(taps):
+                time.sleep(max(at - time.monotonic(), 0))
+                at += 2 * TAP_S
+                app.query(line)
+    print(f"input: {key}")
+
+
+def cmd_scpi(args):
+    with require_app() as app:
+        replies, errors = app.run([args.line])
+    if replies[0] is not None:
+        sys.stdout.buffer.write(replies[0] + b"\n")
+        sys.stdout.flush()
+    for error in errors:
+        print(error, file=sys.stderr)
+    if errors:
+        sys.exit(1)
 
 
 def cmd_reset(args):
-    dev = require_device()
-    send_reset(dev, to_loader=args.loader)
-    usb.util.dispose_resources(dev)
-    mode = MODE_LOADER if args.loader else MODE_APP
-    found = wait_for(mode, WAIT_S)
-    if found is None:
-        sys.exit(f"the {MODE_NAMES[mode]} did not appear within {WAIT_S:.0f} s")
-    print(describe(found[1]))
+    with connect() as dev:
+        if isinstance(dev, Loader):
+            send_reset(dev.dev, to_loader=args.loader)
+        else:
+            dev.query(":SYST:RES LOAD" if args.loader else ":SYST:RES")
+    kind = "loader" if args.loader else "app"
+    info = wait_for(kind, WAIT_S)
+    if info is None:
+        sys.exit(f"the {kind} did not appear within {WAIT_S:.0f} s")
+    print(describe(info) if args.loader else describe_app(info))
 
 
-def read_log_head(dev):
-    """Total bytes written to the log ring, None while the application has not set it up since power-on."""
+def whole_lines(ring, head, start, everything):
+    """cmd_sys_log() of fw/app/cmd_sys.c on a copy of the ring: the whole lines from start (all of them with everything,
+    :LOG:ALL?), and the count of head they end at."""
+    oldest = max(head - LOG_SIZE, 0)
+    if everything or not oldest <= start <= head:
+        start = oldest
+        while 0 < start < head:         # past the LF of the line the oldest byte is in, which may have begun before it
+            start += 1
+            if ring[(start - 1) % LOG_SIZE] == 0x0A:
+                break
+    end = head
+    while end > start and ring[(end - 1) % LOG_SIZE] != 0x0A:
+        end -= 1
+    return bytes(ring[i % LOG_SIZE] for i in range(start, end)), end
+
+
+def loader_log(dev, everything):
+    """:LOG? (everything: :LOG:ALL?) for the loader, over vendor requests: :LOG? moves the read position as the app
+    does, :LOG:ALL? leaves it; None without a log in RAM."""
     magic, head = struct.unpack("<II", read_memory(dev, LOG_ADDR, 8))
-    return head if magic == LOG_MAGIC else None
-
-
-def read_log_bytes(dev, start, end):
-    """The log bytes numbered [start, end) since the ring was emptied; end - start <= LOG_SIZE."""
-    data = b""
-    while start != end:
-        offset = start % LOG_SIZE
-        length = min(end - start, LOG_SIZE - offset)
-        data += read_memory(dev, LOG_BUF_ADDR + offset, length)
-        start += length
-    return data
+    if magic != LOG_MAGIC:
+        return None
+    start = struct.unpack("<I", read_memory(dev, LOG_READ_ADDR, 4))[0]
+    text, end = whole_lines(read_memory(dev, LOG_BUF_ADDR, LOG_SIZE), head, start, everything)
+    if not everything:
+        poke_word(dev, LOG_READ_ADDR, end)
+    return text
 
 
 def cmd_log(args):
@@ -458,62 +670,69 @@ def cmd_log(args):
         sys.stdout.flush()
 
     if not args.follow:
-        dev = require_device()
-        head = read_log_head(dev)
-        if head is None:
+        with connect() as dev:
+            text = loader_log(dev.dev, True) if isinstance(dev, Loader) else block_data(dev.query(":LOG:ALL?"))
+        if text is None:
             sys.exit("no log in the board RAM: the application has not started since power-on")
-        show(read_log_bytes(dev, max(head - LOG_SIZE, 0), head))
+        show(text)
         return
-    # The board may be hung or resetting right now: every read, the first one too, is in the retry loop.
-    # The product string is a standard request and does not count as one for the loader's window, so the
-    # application is read at once and the loader only once it has been on the bus for WDT_WINDOW_S.
-    dev, dev_key, since = None, None, 0.0
-    seen = None                             # None: nothing shown yet, start with the last LOG_SIZE bytes
+    # The board may be hung or resetting right now: every read, the first one too, is in the retry loop. The port is
+    # opened for each read, so that other ts1c.py runs get it in between. Every read is :LOG?, the first one too: what
+    # came since the last :LOG? (the whole ring if that was long ago); `log`'s :LOG:ALL? does not move the position, so
+    # it takes no lines from here. The loader is read only once it has been on the bus for WDT_WINDOW_S: finding it
+    # reads no descriptor from it, a vendor request in the window would keep it.
+    loader_key, since = None, 0.0
     try:
         while True:
             try:
-                found = find_device()
-                key = None if found is None else (found.bus, found.address)
-                if key != dev_key:          # appeared, vanished or enumerated anew after a reset
-                    if dev is not None:
-                        usb.util.dispose_resources(dev)
-                    dev, dev_key, since = found, key, time.monotonic()
-                if dev is not None and (dev.product == APP_PRODUCT
-                                        or time.monotonic() - since >= WDT_WINDOW_S):
-                    head = read_log_head(dev)
-                    if head is not None:
-                        if seen is None or head < seen:     # first read, or a power cycle emptied the ring
-                            seen = 0
-                        seen = max(seen, head - LOG_SIZE)
-                        show(read_log_bytes(dev, seen, head))
-                        seen = head
-            # Hung or resetting: start over when it is on the bus again. pyusb turns a failed request for
-            # the product string into ValueError (no langid), not USBError.
-            except (usb.core.USBError, ValueError):
-                if dev is not None:
-                    usb.util.dispose_resources(dev)
-                dev, dev_key = None, None
+                found = find_board()
+                if found is None or found[0] == "app":
+                    loader_key = None
+                if found is not None and found[0] == "app":
+                    with App(found[1]) as app:
+                        show(block_data(app.query(":LOG?")))
+                elif found is not None:
+                    with Loader(found[1]) as loader:
+                        key = (loader.dev.bus, loader.dev.address)
+                        if key != loader_key:   # appeared, or enumerated anew after a reset
+                            loader_key, since = key, time.monotonic()
+                        text = loader_log(loader.dev, False) if time.monotonic() - since >= WDT_WINDOW_S else None
+                    if text is not None:
+                        show(text)
+            # Hung or resetting: start over when it is on the bus again.
+            except (*PORT_ERRORS, OSError, usb.core.USBError, CommandError):
+                loader_key = None
             time.sleep(LOG_POLL_S)
     except KeyboardInterrupt:
         pass
 
 
 def cmd_fault(args):
-    dev = require_device()
-    raw = read_memory(dev, FAULT_ADDR, struct.calcsize(FAULT_FORMAT))
-    record = dict(zip(FAULT_FIELDS, struct.unpack(FAULT_FORMAT, raw)))
-    if record["magic"] != FAULT_MAGIC:
-        print("no fault recorded")
-        return
-    name = EXCEPTION_NAMES.get(record["ipsr"], f"exception {record['ipsr']}")
-    flashed = struct.unpack("<I", read_memory(dev, IMAGE_ID_ADDR, 4))[0]
-    age = "the image in flash now" if record["image_id"] == flashed else f"not the image in flash now ({flashed})"
-    print(f"fault: {name} in image {record['image_id']}, {age}")
-    for field in FAULT_FIELDS[3:]:
-        print(f"  {field:<4} 0x{record[field]:08X}")
-    if args.clear:
-        poke_word(dev, FAULT_ADDR, 0)
-        print("cleared")
+    with connect() as dev:
+        if isinstance(dev, Loader):
+            raw = read_memory(dev.dev, FAULT_ADDR, struct.calcsize(FAULT_FORMAT))
+            record = dict(zip(FAULT_FIELDS, struct.unpack(FAULT_FORMAT, raw)))
+            if record["magic"] != FAULT_MAGIC:
+                record = None
+            flashed = struct.unpack("<I", read_memory(dev.dev, IMAGE_ID_ADDR, 4))[0]
+        else:
+            fault, info = dev.query(":SYST:FAUL?;:SYST:INFO?").split(b";")
+            record = {name.lower(): int(value, 16) for name, value in fields(fault).items()} if fault else None
+            flashed = int(fields(info)["IMAGE_ID"])
+        if record is None:
+            print("no fault recorded")
+            return
+        name = EXCEPTION_NAMES.get(record["ipsr"], f"exception {record['ipsr']}")
+        age = "the image in flash now" if record["image_id"] == flashed else f"not the image in flash now ({flashed})"
+        print(f"fault: {name} in image {record['image_id']}, {age}")
+        for field in FAULT_FIELDS[3:]:
+            print(f"  {field:<4} 0x{record[field]:08X}")
+        if args.clear:
+            if isinstance(dev, Loader):
+                poke_word(dev.dev, FAULT_ADDR, 0)
+            else:
+                dev.query(":SYST:FAUL:CLE")
+            print("cleared")
 
 
 def main():
@@ -534,13 +753,16 @@ def main():
     reset.add_argument("--loader", action="store_true", help="stay in the loader")
     reset.set_defaults(func=cmd_reset)
     heat = sub.add_parser("heat")
-    heat.add_argument("mode", choices=sorted(HEAT_MODES, key=HEAT_MODES.get))
+    heat.add_argument("mode", choices=HEAT_MODES)
     heat.add_argument("temp", nargs="?", type=int, help="setpoint in deg C, for reg only")
     heat.set_defaults(func=cmd_heat)
     inp = sub.add_parser("input")
     inp.add_argument("key", help="station: enc+N, enc-N, a, b, a-holdN, b-holdN, dock-out, dock-in or dock-auto; "
                                  "iron: button-down, button-up, tap or tapN")
     inp.set_defaults(func=cmd_input)
+    scpi = sub.add_parser("scpi")
+    scpi.add_argument("line", help="a line of commands, without its LF, e.g. '*IDN?;:SYST:INFO?'")
+    scpi.set_defaults(func=cmd_scpi)
     flash = sub.add_parser("flash")
     flash.add_argument("file")
     flash.set_defaults(func=cmd_flash)
@@ -557,6 +779,10 @@ def main():
         args.func(args)
     except usb.core.USBError as error:
         sys.exit(f"USB error: {error}")
+    except PORT_ERRORS as error:
+        sys.exit(f"serial port error: {error}")
+    except CommandError as error:
+        sys.exit("the board answered: " + "; ".join(error.args[0]))
 
 
 if __name__ == "__main__":

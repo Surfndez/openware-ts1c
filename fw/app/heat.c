@@ -40,7 +40,7 @@
  *   - the rest: out of the dock on a 5 V source the iron may be held at the rest setpoint on usb, charging the
  *     supercapacitor; `rest` says so. Nothing in the tip's behaviour decides it, only the user: a start over Bluetooth
  *     (:TEMP starting reg) from a phone sets it, one from the station (a dock word in this link:
- *     charge_dock_word_valid()), over USB (REQ_HEAT reg), by the button or by :HEAT ON clears it, a short press
+ *     charge_dock_word_valid()), by :HEAT:MODE REG, by the button or by :HEAT ON clears it, a short press
  *     of the handle's button with reg running and no station linked toggles it (rest to work: the user's setpoint from the supercapacitor),
  *     :HEAT:REST sets it as such a press would, and leaving the dock clears it. A setpoint written while reg runs leaves it as it is.
  *   - one source decision, reg_tick(): usb is wanted while the iron is docked (charge_docked(): the station's word
@@ -68,7 +68,7 @@
  *     the handle's button, whichever is latest, the heat is turned off (on_ticks, 100 ms ticks); the time in the dock with
  *     the station linked does not count, the station's sleep turns the heat off there; a press with no station linked
  *     starts reg again.
- *   - the button (PA0, or held down over USB: REQ_INPUT INPUT_BUTTON, button.forced; button_poll(); held past a tap by
+ *   - the button (PA0, or held down by :SYST:KEY BTN, button.forced; button_poll(); held past a tap by
  *     :HEAT:BOOST ON, button.commanded, which is no press): held out of the dock
  *     past BUTTON_TAP_TICKS, the setpoint is TS1C_SET_BOOST_C (a tap
  *     gives no boost pulse; nor does a hold while the charge is low); out of the dock three
@@ -107,12 +107,14 @@
  *   - telemetry (heat_telemetry()): the mode, source, setpoint, last pulse, duty of the last full second and
  *     estimated power (duty x V^2 / HEATER_MOHM x the last pulse's k, V of the SC8815 node) for :MEAS? over Bluetooth, and the
  *     last tip resistance rtip measured.
- *   - Bluetooth (step 4, heat_ble_setpoint()): :TEMP 1..400 deg C is a setpoint for reg, as above;
- *     0 is off; a value above 400 is refused. :HEAT ON is a single press with the heat off (heat_ble_on()), :HEAT:REST
- *     the rest or work as a single press with reg running sets it (heat_ble_rest()), :HEAT:BOOST the button held
- *     (heat_ble_boost()); each restarts the off timer, as a press does. The heat stops when the link is lost
- *     (heat_ble_link_lost()) if its last command, a start or a setpoint, came over Bluetooth; any USB request but pulse
- *     takes it over, and then the link loss does not stop it.
+ *   - commands over Bluetooth or USB (step 4, heat_cmd_setpoint()): :TEMP 1..400 deg C is a setpoint for reg, as above;
+ *     0 is off; a value above 400 is refused. :HEAT ON is a single press with the heat off (heat_cmd_on()), :HEAT:REST
+ *     the rest or work as a single press with reg running sets it (heat_cmd_rest()), :HEAT:BOOST the button held
+ *     (heat_cmd_boost()); each restarts the off timer, as a press does. A start by :TEMP over Bluetooth rests out of
+ *     the station's dock word, as a phone's; over USB it is work. The heat stops when the Bluetooth link is lost
+ *     (heat_ble_link_lost()) if its last command, a start or a setpoint, came over Bluetooth, and a boost held by a
+ *     :HEAT:BOOST ON or a button held down by :SYST:KEY BTN over Bluetooth is let go; after a command over USB the
+ *     link's loss does not stop the heat. :HEAT:MODE but PULSE (heat_mode_request()) follows the same rule.
  * A new mode turns the previous one off first and is applied on the next tick.
  */
 
@@ -269,8 +271,12 @@ static uint16_t setting[TS1C_SET_COUNT] = {
 
 /* The handle button, sampled by button_poll(). */
 static struct {
-    bool forced;                    /* REQ_INPUT INPUT_BUTTON_DOWN: pressed whatever PA0 reads, until _REAL or a reset */
-    bool commanded;                 /* :HEAT:BOOST ON: held past a tap, no press, until :HEAT:BOOST OFF, the link's loss or a reset */
+    bool forced;                    /* :SYST:KEY BTN: pressed whatever PA0 reads, for forced_ms (0: until :SYST:KEY BTN,UP or a reset) */
+    bool forced_ble;                /* forced over Bluetooth: the link's loss gives the button back to its pin */
+    uint16_t forced_ms;
+    uint32_t forced_at;             /* TMOS_GetSystemClock() of the command */
+    bool commanded;                 /* :HEAT:BOOST ON: held past a tap, no press, until :HEAT:BOOST OFF, a reset or, */
+    bool commanded_ble;             /* if its ON came over Bluetooth, the link's loss */
     bool raw;                       /* the last sample, true = pressed */
     bool held;                      /* the debounced state: two equal samples in a row */
     bool boosting;                  /* held with reg running out of the dock at the last sample: the boost is on */
@@ -481,41 +487,48 @@ static void reg_setpoint(uint16_t c)
     pending = true;
 }
 
-bool heat_usb_out(const struct usb_setup *req, const uint8_t *data, uint16_t len)
+/* The transport of a command, for the log. */
+static const char *via(bool ble)
 {
-    (void)data;
-    /* the handle's button held down over USB, or back to the pin: button_poll() takes it as a finger on it */
-    if (req->bRequest == REQ_INPUT) {
-        if (len != 0 || req->wValue != INPUT_BUTTON || req->wIndex > INPUT_BUTTON_DOWN) {
-            return false;
-        }
-        button.forced = req->wIndex == INPUT_BUTTON_DOWN;
-        log_printf(button.forced ? "heat: button forced down\n" : "heat: button real\n");
-        return true;
+    return ble ? "ble" : "usb";
+}
+
+void heat_button_force(bool down, uint16_t ms, bool ble)
+{
+    button.forced = down;
+    button.forced_ms = ms;
+    button.forced_at = TMOS_GetSystemClock();
+    button.forced_ble = down && ble;
+    if (!down) {
+        log_printf("heat: button real (%s)\n", via(ble));
+    } else if (ms == 0) {
+        log_printf("heat: button forced down (%s)\n", via(ble));
+    } else {
+        log_printf("heat: button forced down for %ums (%s)\n", (unsigned)ms, via(ble));
     }
-    if (req->bRequest != REQ_HEAT || len != 0 || req->wValue > HEAT_REG
-        || (req->wValue == HEAT_REG && (req->wIndex < 1u || req->wIndex > HEAT_REG_MAX_C))) {
-        return false;
-    }
-    if (req->wValue == HEAT_OFF) {
+}
+
+bool heat_mode_request(enum heat_mode m, uint16_t c, bool ble)
+{
+    if (m == HEAT_OFF) {
         heat_off();
-        log_printf("heat: mode off\n");
-    } else if (req->wValue == HEAT_PULSE) {
+        log_printf("heat: mode off (%s)\n", via(ble));
+    } else if (m == HEAT_PULSE) {
         if (mode != MODE_OTG) {
             return false;
         }
         pulse_req = true;
     } else {
-        if (req->wValue == HEAT_REG) {
+        if (m == HEAT_REG) {
             if (!reg_is_next()) {
                 rest = false;
             }
-            reg_setpoint(req->wIndex);
+            reg_setpoint(c);
         } else {
-            requested = (enum mode)req->wValue;
+            requested = (enum mode)m;
             pending = true;
         }
-        ble_owns = false;
+        ble_owns = ble;
     }
     return true;
 }
@@ -553,67 +566,75 @@ static void rest_set(bool on, const char *why)
     }
 }
 
-bool heat_ble_setpoint(uint16_t c)
+bool heat_cmd_setpoint(uint16_t c, bool ble)
 {
     if (c > HEAT_REG_MAX_C) {
         return false;
     }
     if (c == 0) {
         heat_off();
-        log_printf("heat: mode off (ble)\n");
+        log_printf("heat: mode off (%s)\n", via(ble));
         return true;
     }
-    /* a phone's start rests; the station's (button A, the lift from the dock) is work, as a lift has always been */
+    /* a phone's start rests; the station's (button A, the lift from the dock) and one over USB are work, as a lift has
+     * always been */
     if (!reg_is_next()) {
-        rest = !charge_dock_word_valid();
+        rest = ble && !charge_dock_word_valid();
     }
     reg_setpoint(c);
-    ble_owns = true;
+    ble_owns = ble;
     return true;
 }
 
-bool heat_ble_on(void)
+bool heat_cmd_on(bool ble)
 {
     on_ticks = 0;
     if (heat_on()) {
         return true;
     }
     if (!start_last()) {
-        log_printf("heat: on (ble): no setpoint to start with\n");
+        log_printf("heat: on (%s): no setpoint to start with\n", via(ble));
         return false;
     }
-    ble_owns = true;
-    log_printf("heat: on (ble), sp %ldC\n", reg.sp_dc / 10);
+    ble_owns = ble;
+    log_printf("heat: on (%s), sp %ldC\n", via(ble), reg.sp_dc / 10);
     return true;
 }
 
-bool heat_ble_rest(bool on)
+bool heat_cmd_rest(bool on, bool ble)
 {
     on_ticks = 0;
     if (!rest_may_switch()) {
-        log_printf("heat: rest %s (ble) refused: reg off, docked or USB-C above 5 V\n", on ? "on" : "off");
+        log_printf("heat: rest %s (%s) refused: reg off, docked or USB-C above 5 V\n", on ? "on" : "off", via(ble));
         return false;
     }
     if (rest != on) {
-        rest_set(on, "Bluetooth");
-        log_printf(on ? "heat: rest (ble)\n" : "heat: work (ble)\n");
+        rest_set(on, ble ? "Bluetooth" : "USB");
+        log_printf(on ? "heat: rest (%s)\n" : "heat: work (%s)\n", via(ble));
     }
     return true;
 }
 
-void heat_ble_boost(bool on)
+void heat_cmd_boost(bool on, bool ble)
 {
     on_ticks = 0;
     if (button.commanded != on) {
         button.commanded = on;          /* button_poll() takes it as a hold at its next sample, within 20 ms */
-        log_printf(on ? "heat: boost held (ble)\n" : "heat: boost let go (ble)\n");
+        log_printf(on ? "heat: boost held (%s)\n" : "heat: boost let go (%s)\n", via(ble));
     }
+    button.commanded_ble = on && ble;   /* the last ON's transport: the link's loss lets go only of Bluetooth's */
 }
 
 void heat_ble_link_lost(void)
 {
-    if (button.commanded) {
+    if (button.forced && button.forced_ble) {
+        button.forced = false;          /* held down by the client that is gone: the pin again */
+        button.forced_ble = false;
+        log_printf("heat: button real, Bluetooth link lost\n");
+    }
+    if (button.commanded && button.commanded_ble) {
         button.commanded = false;       /* the boost was held by the client that is gone */
+        button.commanded_ble = false;
         log_printf("heat: boost let go, Bluetooth link lost\n");
     }
     if (ble_owns && (mode != MODE_OFF || pending)) {
@@ -1113,6 +1134,9 @@ static void button_poll(void)
         return;
     }
     button.next = now + BUTTON_SAMPLE_TICKS;
+    if (button.forced && button.forced_ms != 0 && now - button.forced_at >= button.forced_ms * 8u / 5u) {
+        button.forced = false;          /* the hold ran out: the pin again */
+    }
     pressed = button.forced || (R32_PA_PIN & PIN_BUTTON) == 0u;
     if (pressed == button.raw && pressed != button.held) {
         button.held = pressed;

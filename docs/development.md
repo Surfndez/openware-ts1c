@@ -22,15 +22,18 @@ Layout (flash and RAM constants are in `fw/common/ts1c.h`):
 | 0x4000-0x5FFF | loader (`fw/loader/`): vectors at 0x4000, the string at 0x4300 that makes the Miniware bootloader start it (`TS1C Pedestal APP` on the station, `TS1C Controler APP` on the iron), at most 8 KB |
 | 0x6000-0xF9FF | application (`fw/app/`, the Bluetooth demo below): image id at 0x601C; the code and data of this repository, except what of the station sits after the BLE library |
 | 0xFA00-0xFBFF | left out of the image: the bench iron does not program this page (below) |
-| 0xFC00-0x3E7FF | application: the WCH BLE library (`.blelib`), then on the station `.image_hi`: the fonts', logo's and QR code's read-only data and the code of the home screens, the pairing and the buzzer |
+| 0xFC00-0x3E7FF | application: the WCH BLE library (`.blelib`), then `.image_hi`: on both boards the code of the USB serial port and the command tables, on the station also the fonts', logo's and QR code's read-only data and the code of the home screens, the pairing and the buzzer |
 | 0x3E800-0x3EFFF | DataFlash; the loader may write [0x6000, 0x3F000); the station application keeps its menu settings and its paired iron's address in the page 0x3E800 |
 | RAM 0x20000100-0x20006FFF | data and bss of both images; 0x20000000-0x200000FF belongs to the Miniware bootloader's vector table |
 | RAM 0x20007000-0x200077FF | NOINIT area (`struct noinit`), survives every reset except power-on; the stack is below 0x20008000 |
 
-`fw/common/` holds what both images share: the polled USB device with the vendor protocol, the
-board bring-up (station: dock power off first; iron: power hold PA9 first; then the clock), startup code and the linker sections.
+`fw/common/` holds what both images share: the board bring-up (station: dock power off first; iron: power hold PA9
+first; then the clock), startup code and the linker sections; and the loader's polled USB device with the vendor
+protocol (`usb.c`), the application's USB serial port (`cdc.c`) and the text command parser (`scpi.c`).
 
-The loader serves USB (VID:PID 1209:0001 on the station, 1209:0002 on the iron) and starts the application at once after a reset. It
+Both have the same USB VID:PID, 1209:0001 on the station and 1209:0002 on the iron: the loader is a vendor device
+(product string `ts1c loader`), the application a CDC-ACM serial port (`ts1c app`, its serial number the MAC) that
+takes the text commands below. The loader starts the application at once after a reset. It
 stays in the loader when the application asked for it, when there is no valid application, or when
 the watchdog reset the chip and a vendor request arrives within 2 s. The loader arms the watchdog
 reset right before it jumps, so the application must feed it within about 1 s from its first
@@ -83,12 +86,11 @@ release has these images ready in its zips: `STATION1.HEX`/`STATION2.HEX` and `I
 ### Every day
 
 - Every target below takes `BOARD=iron`; the default is the station.
-- `make flash` builds the application and flashes it with `tools/ts1c.py` (needs pyusb); with `STATION_HOST` it copies
-  `tools/ts1c.py` and the hex to `~/ts1c_fw/` there, creates `~/ts1c_fw/.venv` with pyusb if it is missing, and
-  flashes from there. Flashing is: reset into the loader,
-  erase, write, verify by reading back, write the first 64 bytes of the application (initial SP
-  and reset vector) last, reset, wait for the new
-  image id.
+- `make flash` builds the application and flashes it with `tools/ts1c.py` (needs pyusb for the loader and pyserial for
+  the application's port); with `STATION_HOST` it copies `tools/ts1c.py` and the hex to `~/ts1c_fw/` there, creates
+  `~/ts1c_fw/.venv` with pyusb and pyserial if they are missing, and flashes from there. Flashing is: reset into the
+  loader (`:SYST:RES LOAD` to the application), erase, write, verify by reading back, write the first 64 bytes of the
+  application (initial SP and reset vector) last, reset, wait for the application's port and compare its image id.
 - `make info` prints what the board reports: loader or app, image id, why it last reset, and the application's version.
 - `make dump` (station only: the iron's bootloader is not dumped) reads the whole flash (the Miniware bootloader included) into
   `vendor/miniware/dump/`, and decodes the configuration word at 0x40010.
@@ -109,10 +111,42 @@ release has these images ready in its zips: `STATION1.HEX`/`STATION2.HEX` and `I
 targets need neither.
 
 On the host `tools/ts1c.py` also does `read ADDR LEN [-o FILE]`, `reset [--loader]`,
-`screen ADDR OUT.png`, on the station `input enc+N|enc-N|a|b|a-holdN|b-holdN|dock-out|dock-in|dock-auto` (`make input KEY=...`: the encoder's steps, a
+`screen ADDR OUT.png`, `scpi LINE` (`make scpi LINE='...'`: one line of text commands, its reply printed as it comes,
+the errors it queued on stderr), on the station `input enc+N|enc-N|a|b|a-holdN|b-holdN|dock-out|dock-in|dock-auto` (`make input KEY=...`: the encoder's steps, a
 short press of A or B, or A or B held down N ms, as if on the board) and, on the iron,
 `heat off|rtip|otg|pulse`, `heat reg TEMP` (heating steps 1 to 3 below) and `input button-down|button-up|tap|tapN` (the
-handle's button held down, given back to its pin, or one or N short presses).
+handle's button held down, given back to its pin, or one or N short presses, timed by the host). With the application
+running every verb talks to it in text commands over its port (the inputs are `:SYST:KEY`, `:SYST:ENC`, `:SYST:DOCK`,
+the heat `:HEAT:MODE`); with the loader `info`, `read`, `screen`, `reset`, `log`, `fault` and `make dump` use its vendor
+requests. The port is opened exclusively: two runs of `ts1c.py` take turns.
+
+### Text commands
+
+The application of both boards takes text commands on its USB serial port, in the syntax of the Bluetooth demo below
+(`fw/common/scpi.c`: the lines, the replies, the error queue), each board from its one table: the iron's
+`fw/app/cmd_iron.c` serves Bluetooth and USB, the station's `fw/app/cmd_station.c` USB only. Opening the port (DTR rising) starts a new session, as a new Bluetooth
+link does; a line's reply goes out whole before the next line runs. Errors on the port go to the log as
+`usb: error ...`, and the iron logs a write of a setting with the transport (`usb: temp ...`, `ble: setting ...`).
+Both boards, `fw/app/cmd_sys.c`:
+
+- `*IDN?`: `OpenWare,TS1C-STATION` or `TS1C-IRON`, `,<the MAC, 12 hex digits>,<the version string>`; `:SYST:ERR?`.
+- `:SYST:INFO?`: `MODE=APP,IMAGE_ID=<n>,RESET=software|power|watchdog|pin|wake` (the flag of the last reset).
+- `:SYST:RES`, `:SYST:RES LOAD`: a reset into the application or the loader, once the line's replies are out.
+- `:MEM:READ? <addr>,<len>`: a block of len bytes (at most 1024, -222 above) from any address, byte by byte.
+- `:MEM:WRIT <addr>,<block>`: RAM or the peripheral registers, not the flash controller (-222 there and elsewhere).
+- `:LOG?`: a block of the log ring's whole lines since the last `:LOG?` (the position is kept in NOINIT and survives
+  resets; lines the ring overwrote since are lost); `:LOG:ALL?`: all its whole lines, the position left where it is,
+  so that a reader of the whole ring takes no lines from one following with `:LOG?`.
+- `:SYST:FAUL?`: empty with no fault recorded, else `IPSR=0x…,IMAGE_ID=0x…,SP=…,R0=…,R1=…,R2=…,R3=…,R12=…,LR=…,PC=…,XPSR=…`
+  (8 hex digits each); `:SYST:FAUL:CLE` forgets it.
+
+The station, as if on the board: `:SYST:KEY A|B[,<ms>]` a short press, or the button held down ms (1-65535) through
+the polling of the buttons; `:SYST:ENC <n>` steps of the encoder (-32768..32767, + clockwise); `:SYST:DOCK OUT|IN|AUTO`
+the dock sensor forced out, in, or given back. The iron: `:SYST:KEY BTN[,<ms>|DOWN|UP]` the handle's button, one press
+of 100 ms without a parameter, held ms (40-65535, -222 below: the button is sampled every 20 ms and a press needs two
+equal samples), held until `UP`, or given back to its pin; held over Bluetooth, the link's loss gives it back.
+`:HEAT:MODE OFF|RTIP|OTG|PULSE|REG,<°C>`: the heating steps below (-221 for `PULSE` outside `otg`); a mode set over
+Bluetooth stops at its link's loss, as after `:TEMP` (below), one set over USB does not.
 
 ### Debugging
 
@@ -122,11 +156,15 @@ saves the registers (`fw/app/fault.c`), logs a `fault:` line and resets into the
 loop it keeps the step's name in NOINIT (`noinit.loop_step`), and its start after a watchdog reset logs
 `app: the watchdog reset the chip, main loop in <step>` (a hang in an interrupt handler shows as the step it interrupted).
 
-- `make log` prints the last 1 KB of the log and exits (`tools/ts1c.py log`).
-- `make log-follow` prints it and keeps following (`ts1c.py log -f`; Ctrl-C stops it). When the
+- `make log` prints the last 1 KB of the log and exits (`tools/ts1c.py log`, `:LOG:ALL?`, which leaves the read
+  position: a `log -f` running meanwhile loses no line).
+- `make log-follow` prints what came since the last `:LOG?` (the whole ring if that was long ago) and keeps following
+  (`ts1c.py log -f`; Ctrl-C stops it): `:LOG?` every 0.2 s, the port opened for each, so other runs of `ts1c.py` get
+  it in between. One `log -f` per board: the read position is the board's, and a second one takes lines from the first. When the
   board resets it waits for it to come back and goes on. It reads the application at once and the
   loader only after 2.5 s on the bus, so that a read in the loader's window after a watchdog reset
-  does not keep the board in the loader.
+  does not keep the board in the loader. The bench host sees a board again 2.5 s after a reset; the iron logs 1.4 KB
+  in that time, so the first lines after a reset of either board are not in the ring by the first read.
 - `make fault` prints the recorded fault: exception, the image id of the build that faulted and
   whether it is the one in flash now, SP, R0-R3, R12, LR, PC, xPSR. `ts1c.py fault --clear` forgets
   it. Both work while the loader runs, which is where a fault leaves the board.
@@ -165,17 +203,20 @@ Service, and the station polls it with them.
   station's MTU of 146); a notification that finds no buffer goes 10 ms later, the rest of the reply after it. No
   pairing, no bonds in flash. One link at a time; every link starts with an empty line, no replies waiting and an empty
   error queue.
-- The commands: `fw/common/scpi.c` splits and runs the lines, `fw/app/cmd_iron.c` holds the iron's table, and
-  `fw/app/protocol.h` names the fields (the enums without their prefix).
+- The commands: `fw/common/scpi.c` splits and runs the lines, `fw/app/cmd_iron.c` holds the iron's table (its USB
+  port takes the same, and the commands of "Text commands" above are in it as well), and `fw/app/protocol.h` names the
+  fields (the enums without their prefix).
   - A line ends at LF (CR is dropped) and holds commands separated by `;`, each absolute (the leading `:` may be left
     out); the headers are case-insensitive and exactly the forms below, no long forms. A parameter is an integer (decimal, or `0x` and hex
-    digits), a boolean (`ON`, `OFF`, `1`, `0`) or an IEEE 488.2 definite block `#<n><len><bytes>`, whose bytes may be anything, LF
-    and `;` too (no command takes one yet). A line longer than 256 bytes is dropped.
+    digits), a boolean (`ON`, `OFF`, `1`, `0`), a word of the command's own list (`OFF`, `RTIP`, ...) or an IEEE 488.2
+    definite block `#<n><len><bytes>`, whose bytes may be anything, LF and `;` too (`:MEM:WRIT`). A line longer than 256
+    bytes is dropped.
   - The replies of a line's queries come back as one line, joined by `;` and ended by LF; a line without queries gets no
-    reply. A reply of several fields is `NAME=value`, `,` between them; integers are decimal (the PDOs of `:PD?` hex), booleans `ON` or `OFF`.
+    reply. A reply of several fields is `NAME=value`, `,` between them; integers are decimal (the PDOs of `:PD?` hex), booleans `ON` or `OFF`;
+    bytes come as a definite block.
   - Errors go to the iron's log (`ble: error -113 "Undefined header" at "FOO?"`) and to a queue of 8 that `:SYST:ERR?`
     reads oldest first, one an answer: `0,"No error"`, `-109,"Missing parameter"`, `-113,"Undefined header"`,
-    `-221,"Settings conflict"` (a command the iron cannot do in its state now), `-222,"Data out of range"` (also a parameter that is not a number or a boolean where one is wanted), `-363,"Input
+    `-221,"Settings conflict"` (a command the iron cannot do in its state now), `-222,"Data out of range"` (also a parameter that is not a number, a boolean or a word of the list where one is wanted), `-363,"Input
     buffer overrun"`.
   - `*IDN?`: `OpenWare,TS1C-IRON,<the MAC, 12 hex digits>,<the version string>`.
   - `:MEAS?`: the telemetry, one snapshot (`enum ts1c_tel`): `UPTIME_DS` (0.1 s), `VIN_MV` (USB-C), `DOCK_MV` (the dock
@@ -193,12 +234,13 @@ Service, and the station polls it with them.
     and `PDO1`..`PDO7` (raw, `0x` and 8 hex digits), `REQ_MV`, `REQ_MA`, `CONTRACT_MV`, `CONTRACT_MA`, `LONGEST_US`
     (the longest service of the PD interrupt).
   - `:TEMP <0..400>`: heat at that setpoint in °C (`reg`, started or changed in place), 0 off; `:TEMP?` the setpoint
-    held now, 0 unless `reg` runs. When the link is lost the heat stops if its last command came over Bluetooth.
+    held now, 0 unless `reg` runs. When the link is lost the heat stops if its last command came over Bluetooth; one
+    over the USB port takes the heat from the link, and a start by `:TEMP` there is work, never the rest.
   - `:HEAT ON|OFF`: `ON` does what one short press of the handle's button does with the heat off (`reg` at the last
     setpoint, in work; -221 without one since the reset, nothing if the heat is on), `OFF` turns any heat off; `:HEAT?`
     is `ON` while a mode is on or pending. `:HEAT:REST ON|OFF`: the rest or work, as the short press toggles them (only
     with `reg` running out of the dock and no USB-C source above 5 V, -221 otherwise). `:HEAT:BOOST ON|OFF`: as if the button were held,
-    the boost setpoint while `ON`; the link's loss lets it go. Each of the three restarts the shutdown time, as a press does.
+    the boost setpoint while `ON`; the link's loss lets go of one held over Bluetooth. Each of the three restarts the shutdown time, as a press does.
   - `:SETT:PREHEAT <10..400>`, `:SETT:OFF <0..65535>`, `:SETT:BOOST <10..400>`: the setpoint in the dock (°C), the
     shutdown time (s, 0 never) and the boost setpoint (°C), in the iron's RAM; `:SETT?`: `PREHEAT=…,OFF=…,BOOST=…`.
   - `:DOCK <in>,<mV>,<mA>,<sleep>`: the station's dock word (`enum ts1c_dockw`): its dock sensor sees the iron in
@@ -276,7 +318,8 @@ Service, and the station polls it with them.
   cuts the power, which returns 2 s later. On a USB PD source the contacts come on only at 5 V (or without PD) and the station asks
   for more 2 s later with the power left on, as the stock's ladder does: 12 V switched onto them at once tripped the
   over-current. The sensor can be forced for a lift emulator: `make input KEY=dock-out`,
-  `dock-in` or `dock-auto` (the real one); the dock power, the word sent to the iron and the heat-on at a lift follow it.
+  `dock-in` or `dock-auto` (the real one; `:SYST:DOCK OUT|IN|AUTO`); the dock power, the word sent to the iron and the
+  heat-on at a lift follow it.
 - The phone app (`web/`, README "Phone app") stands in for the station: static ES modules, no build, no dependencies.
   `web/src/shell/` is the same for every Miniware device (the Web Bluetooth transport `webble.js`, the pages, the swipe,
   the screen wake lock, the storage); `web/devices/index.js` lists the device modules, each with its UART service and
@@ -337,10 +380,10 @@ Service, and the station polls it with them.
   while the ~0.6 Ohm of the lab supply path would cut the current at about 0.7 A. With a fixed 3.72 V
   the SC8815 stopped charging at ~3.6 V on the supercap; following it, a 5.0 V supply limited to 1.9 A
   charges 2.6 to 4.09 V in about 8 minutes.
-- Heating (steps 1 to 4) runs only when commanded over USB, over Bluetooth (`:TEMP`, `:HEAT ON`) or by the handle's
-  button (`fw/app/heat.c`):
+- Heating (steps 1 to 4) runs only when commanded over USB (`:HEAT:MODE`), by the commands `:TEMP` and `:HEAT ON` or by
+  the handle's button (`fw/app/heat.c`):
   `make heat BOARD=iron MODE=off|rtip|otg|pulse`, `make heat BOARD=iron MODE=reg TEMP=1..400`
-  (`ts1c.py --board iron heat ...`; MODE defaults to off). `rtip` measures the tip resistance once a second as the stock does: PA15 with the PB0 current
+  (`ts1c.py --board iron heat ...`, `:HEAT:MODE OFF|RTIP|OTG|PULSE|REG,<TEMP>`; MODE defaults to off). `rtip` measures the tip resistance once a second as the stock does: PA15 with the PB0 current
   source on and off, R = ΔV·1000/91/0.45·0.818 Ω, logged as `heat: rtip ...`. `otg` stops the charge,
   checks that the PB4 pin reads 0 and the TMR3 output on PA2 is off, and runs the SC8815 in reverse mode as the stock: 12 V on its VBUS
   node, 4.99 A output limit and 9.96 A out of the supercap, logging
@@ -389,11 +432,12 @@ Service, and the station polls it with them.
   from before PB1 and PA3 to the pulse's end), PB1 holds the heater within the whole budget, and the supercap charges
   between the pulses.
   `otg` is stopped by `charge.c` when the iron comes into the dock (its request waits for the iron to leave).
-  `off` stops TMR0, TMR1, the reverse mode (PSTOP = 1) and the current source (PB0 = 0) in the USB
-  request handler itself.
-  Over Bluetooth `:TEMP 1..400` starts `reg` at that setpoint or changes it in place, 0 is `off`, a larger value is
-  refused (-222); when the link is lost the heat stops if its last command (a start or a setpoint) came over Bluetooth,
-  not after a USB command. `:TEMP?` gives the setpoint held now, 0 unless `reg` runs.
+  `off` stops TMR0, TMR1, the reverse mode (PSTOP = 1) and the current source (PB0 = 0) in the command's
+  handler itself.
+  `:TEMP 1..400` starts `reg` at that setpoint or changes it in place, 0 is `off`, a larger value is
+  refused (-222); when the Bluetooth link is lost the heat stops if its last command (a start or a setpoint, `:TEMP`,
+  `:HEAT ON` or `:HEAT:MODE`) came over Bluetooth, not after one over the USB port. `:TEMP?` gives the setpoint
+  held now, 0 unless `reg` runs.
   Shutdown, no sleep of its own: the shutdown time (2400 s at the factory, and from the station) counts from the start of
   `reg`, the lift out of the dock or the last press of the handle's button, nothing else, and does not count the time in
   the dock with the station linked, where the station's sleep turns the heat off; then the heat is off (`heat: off at
@@ -412,7 +456,7 @@ Service, and the station polls it with them.
   The first `rtip`, `otg` or `reg` makes PA3, PA6, PB1 and PB0 outputs at 0, the stock's idle heater state;
   until then they are left as the reset leaves them.
 
-USB, the log and the fault handler work as before; everything is polled from the main loop but the
+USB, the log and the fault handler run in the application as well; everything is polled from the main loop but the
 BLE link layer interrupt (IRQ 5, `LLE_IRQHandler`) and, in `heat reg` on the iron, TMR1 (IRQ 8); on the station GPIO (IRQ 1) for the dock's over-current signal PA9. The library needs the 32 768 Hz crystal: the
 application starts it first and, if the RTC does not count within 3 s, logs it and leaves Bluetooth off.
 The stack (2 KB below 0x20008000) is painted at start; `ts1c.py read 0x20007800 0x800` shows how deep
@@ -435,8 +479,9 @@ The flash row 0xFA00-0xFAFF of the bench iron does not program: written word by 
 64 words take, at other places on every try, while the row 0xFB00-0xFBFF takes all 64 and erasing
 works. So the application leaves the page 0xFA00-0xFBFF out on both boards (`fw/app/link.ld`): its
 own code and data go below 0xFA00 (about 39 KB, the link fails when they outgrow it), the library
-from 0xFC00. On the station `.image_hi` after the library holds the read-only data of `fonts.o`, `logo.o` and `qr.o` and the code
-of `home_station.o`, `pair_station.o` and `buzzer_station.o`, to leave room below (about 8.1 KB free there; the iron has about 2.5 KB).
+from 0xFC00. `.image_hi` after the library holds the code and read-only data of `cdc.o` and the `cmd_*.o` (the USB
+serial port and the command tables), on the station also the read-only data of `fonts.o`, `logo.o` and `qr.o` and the code
+of `home_station.o`, `pair_station.o` and `buzzer_station.o`, to leave room below (about 7.6 KB free there; the iron has about 5.0 KB).
 
 ## Versions and releases
 

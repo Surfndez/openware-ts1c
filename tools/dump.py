@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Dump the TS1C station flash over USB through the loader or the application.
 
-Both answer the vendor request 0xC0/0x01 (READ, fw/common/ts1c.h) with memory
-contents. Runs next to the station: `make dump` copies it there and fetches the files.
+The application reads memory with :MEM:READ? on its serial port, the loader with the vendor
+request READ (fw/common/ts1c.h), both through tools/ts1c.py. Runs next to the station: `make dump`
+copies it there and fetches the files.
 
 Writes into vendor/miniware/dump/:
   flash_00000_3ffff.bin     CodeFlash, DataFlash and the WCH ROM bootloader, 0x00000-0x3FFFF
@@ -11,7 +12,6 @@ Writes into vendor/miniware/dump/:
 """
 
 import struct
-import sys
 from pathlib import Path
 
 import ts1c
@@ -29,7 +29,7 @@ def read_memory(dev, start, size, label):
     def progress(done, total):
         if done % 0x4000 == 0 or done == total:
             print(f"  {label}: {done:#08x} / {total:#08x}", flush=True)
-    return ts1c.read_memory(dev, start, size, progress)
+    return dev.read(start, size, progress)
 
 
 def describe_config(word):
@@ -49,10 +49,11 @@ def describe_config(word):
 
 
 def main():
-    dev = ts1c.find_device()
-    if dev is None:
-        sys.exit(ts1c.not_found_message())
+    with ts1c.connect() as dev:
+        dump(dev)
 
+
+def dump(dev):
     OUT_DIR.mkdir(parents=True, exist_ok=True)
 
     # The bootloader is the point of the dump: save it before reading anything else.

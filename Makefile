@@ -70,12 +70,12 @@ CFLAGS  := -mcpu=cortex-m0 -mthumb -Os -Wall -Wextra -ffreestanding -MMD -MP \
            -Ivendor/wch -D__PACKED= -DBOARD_$(if $(filter iron,$(BOARD)),IRON,STATION) $(BTLOG_DEF) $(PDTEST_DEF)
 
 LOADER_OBJ := $(addprefix $(BUILD)/loader/,main.o flash.o board.o usb.o startup.o)
-# ble_iron.c, cmd_iron.c, sense.c, charge.c, led_iron.c, ble_station.c, oled.c, fonts.c, logo.c, qr.c, home_station.c, ui_station.c,
-# settings_station.c, dock_station.c, pair_station.c and buzzer_station.c compile to nothing on the other board (BOARD_IRON, BOARD_STATION);
-# i2c.c, pd.c, pd_msg.c and scpi.c are both's.
-APP_OBJ    := $(addprefix $(BUILD)/app/,main.o fault.o log.o board.o usb.o flash.o mem.o scpi.o settings_station.o \
-                ble.o $(BLE_ROLE_OBJ) cmd_iron.o adc.o sense.o i2c.o charge.o heat.o led_iron.o oled.o fonts.o logo.o qr.o home_station.o \
-                ui_station.o dock_station.o pair_station.o buzzer_station.o pd.o pd_msg.o version.o startup.o)
+# ble_iron.c, cmd_iron.c, sense.c, charge.c, led_iron.c, ble_station.c, cmd_station.c, oled.c, fonts.c, logo.c, qr.c, home_station.c,
+# ui_station.c, settings_station.c, dock_station.c, pair_station.c and buzzer_station.c compile to nothing on the other board
+# (BOARD_IRON, BOARD_STATION); i2c.c, pd.c, pd_msg.c, cdc.c, cmd_sys.c and scpi.c are both's.
+APP_OBJ    := $(addprefix $(BUILD)/app/,main.o fault.o log.o board.o cdc.o flash.o mem.o scpi.o cmd_sys.o settings_station.o \
+                ble.o $(BLE_ROLE_OBJ) cmd_iron.o cmd_station.o adc.o sense.o i2c.o charge.o heat.o led_iron.o oled.o fonts.o logo.o qr.o \
+                home_station.o ui_station.o dock_station.o pair_station.o buzzer_station.o pd.o pd_msg.o version.o startup.o)
 
 APP_HEX    := $(BUILD)/app/ts1c_app.hex
 INSTALL_HEX := $(BUILD)/ts1c_install.hex
@@ -93,7 +93,7 @@ check_sections = $(OBJDUMP) -h $(1) | awk '/^ *[0-9]+ / { name = $$2; getline; \
 
 .DEFAULT_GOAL := help
 
-.PHONY: help loader app dist fonts screens emulator pdtest web flash info heat input log log-follow btlog fault dump screen station-env clean FORCE
+.PHONY: help loader app dist fonts screens emulator pdtest web flash info heat input scpi log log-follow btlog fault dump screen station-env clean FORCE
 
 help:
 	@echo "BOARD=station (default) or BOARD=iron selects the board for every target below, e.g. make loader BOARD=iron"
@@ -107,12 +107,13 @@ help:
 	@echo "make pdtest   build and run the host test of fw/app/pd_msg.c (the PD messages, the choice of a PDO by either rule, CRC-32) on this computer"
 	@echo "make web      serve the Web Bluetooth app (web/) at http://localhost:8000 on this computer (Ctrl-C to stop)"
 	@echo "make dist     build both boards and write dist/STATION.HEX, IRON.HEX (for the Miniware updater), openware-ts1c-<version>-<board>-app.hex and SHA256SUMS"
-	@echo "STATION_HOST=user@host runs the USB targets below (flash, info, heat, input, log, log-follow, btlog, fault, dump, screen) on that host over ssh; empty (default): on this computer. Put it in local.mk"
+	@echo "STATION_HOST=user@host runs the USB targets below (flash, info, heat, input, scpi, log, log-follow, btlog, fault, dump, screen) on that host over ssh; empty (default): on this computer. Put it in local.mk"
 	@echo "make flash    build the app and flash it over USB"
 	@echo "make info     print what the board reports over USB (loader or app, image id, reset reason)"
 	@echo "make heat     iron only: MODE=off (default), rtip, otg, pulse or reg switches the heating (tip resistance, SC8815 reverse 12 V, one 100 ms heater pulse in otg, hold TEMP=1..400 deg C in reg)"
 	@echo "make input    station: KEY=enc+N or enc-N (N encoder steps), a or b (a short press), a-holdN or b-holdN (held N ms) feeds the user interface; dock-out, dock-in, dock-auto forces the dock sensor"
 	@echo "              iron: KEY=button-down holds the handle's button, button-up lets it go, tap or tapN gives one or N short presses"
+	@echo "make scpi     LINE='*IDN?' sends a line of text commands to the application over its USB serial port and prints the reply and the errors"
 	@echo "make log      print the application log kept in the board RAM"
 	@echo "make log-follow  follow the application log over USB (Ctrl-C to stop)"
 	@echo "make btlog    follow the log a BTLOG=1 build broadcasts, with the Bluetooth adapter of this computer or STATION_HOST (Ctrl-C to stop)"
@@ -246,11 +247,12 @@ FORCE:
 
 # ---- The board's host -----------------------------------------------------------
 
-# Create the venv with pyusb on STATION_HOST once; nothing to do on this computer.
+# Create the venv with pyusb (the loader) and pyserial (the application) on STATION_HOST once; nothing to do on this computer.
 station-env:
 	$(if $(STATION_HOST),$(SSH) $(STATION_HOST) 'mkdir -p $(REMOTE_DIR) && cd $(REMOTE_DIR) && \
 	    { test -x .venv/bin/python || python3 -m venv .venv; } && \
-	    { .venv/bin/python -c "import usb.core" 2>/dev/null || .venv/bin/pip install pyusb; }')
+	    { .venv/bin/python -c "import usb.core" 2>/dev/null || .venv/bin/pip install pyusb; } && \
+	    { .venv/bin/python -c "import serial" 2>/dev/null || .venv/bin/pip install pyserial; }')
 
 # rsync -R keeps the repository layout under $(REMOTE_DIR)/.
 flash: $(APP_HEX) station-env
@@ -262,12 +264,18 @@ info: station-env
 MODE ?= off
 TEMP ?=
 KEY ?=
+LINE ?=
 
 heat: station-env
 	$(call on_board,tools/ts1c.py,tools/ts1c.py --board $(BOARD) heat $(MODE) $(TEMP))
 
 input: station-env
 	$(call on_board,tools/ts1c.py,tools/ts1c.py --board $(BOARD) input $(KEY))
+
+# The line goes to the host's shell in single quotes inside double ones: a line with a quote or a $ of its own does not
+# survive the trip, tools/ts1c.py scpi on the host takes it.
+scpi: station-env
+	$(call on_board,tools/ts1c.py,tools/ts1c.py --board $(BOARD) scpi '$(LINE)')
 
 log: station-env
 	$(call on_board,tools/ts1c.py,tools/ts1c.py --board $(BOARD) log)

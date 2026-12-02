@@ -43,7 +43,6 @@ bool dock_station_iron_in(void) { return docked; }
 bool pair_station_docked(void) { return docked && link.linked; }   /* as the firmware's: only an iron on the link */
 bool pair_station_paired(void) { return paired; }
 bool pair_station_checking(void) { return checking; }
-void dock_station_force(uint8_t mode) { (void)mode; }
 /* The home screens' PD contract: none, as on the bench's USB port; the PD page's is the charger's (charger.h). */
 uint32_t pd_contract_mv(void) { return 0; }
 uint32_t pd_budget_ma(void) { return 0; }

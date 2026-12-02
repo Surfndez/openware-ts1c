@@ -95,6 +95,45 @@ void power_poll(uint32_t now_ms)
 
 #endif
 
+static bool in_range(uint32_t addr, uint32_t len, uint32_t start, uint32_t end)
+{
+    return addr >= start && addr <= end && len <= end - addr;
+}
+
+bool board_poke(uint32_t addr, const uint8_t *data, uint16_t len)
+{
+    if (!in_range(addr, len, RAM_BASE, RAM_END) && !in_range(addr, len, PERIPH_BASE, PERIPH_END)) {
+        return false;
+    }
+    /* The flash controller needs no safe access: poking it would bypass flash_writable() and could
+     * erase the Miniware bootloader, the only way back in without a programmer. */
+    if (addr < FLASH_CTRL_END && addr + len > FLASH_CTRL_BASE) {
+        return false;
+    }
+    /* the words are put together byte by byte: data may sit at any address (a block inside a command line) */
+    if (((addr | len) & 3u) == 0) {
+        volatile uint32_t *dst = (volatile uint32_t *)addr;
+
+        for (uint16_t i = 0; i < len; i += 4u) {
+            dst[i / 4u] = data[i] | (uint32_t)data[i + 1u] << 8 | (uint32_t)data[i + 2u] << 16
+                        | (uint32_t)data[i + 3u] << 24;
+        }
+    } else if (((addr | len) & 1u) == 0) {
+        volatile uint16_t *dst = (volatile uint16_t *)addr;
+
+        for (uint16_t i = 0; i < len; i += 2u) {
+            dst[i / 2u] = (uint16_t)(data[i] | data[i + 1u] << 8);
+        }
+    } else {
+        volatile uint8_t *dst = (volatile uint8_t *)addr;
+
+        for (uint16_t i = 0; i < len; i++) {
+            dst[i] = data[i];
+        }
+    }
+    return true;
+}
+
 void wdog_reset_enable(void)
 {
     wdog_feed();

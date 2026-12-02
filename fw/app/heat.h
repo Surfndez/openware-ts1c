@@ -1,5 +1,5 @@
 /*
- * Heating the iron (heat.c): a vendor USB request (REQ_HEAT) switches the iron between off, a measurement
+ * Heating the iron (heat.c): a text command (:HEAT:MODE, cmd_iron.c) switches the iron between off, a measurement
  * of the tip resistance and the SC8815 in reverse mode at 12 V; in the reverse mode it also fires one 100 ms
  * heater pulse out of the 12 V node and logs the tip and the SC8815 around it; the reg mode holds the tip at a
  * setpoint up to 400 deg C with its controller and four protections. The reg mode has two power sources:
@@ -42,40 +42,68 @@
 #include <stdint.h>
 
 #include "protocol.h"
-#include "../common/usb.h"
 
-/* usb_config.extra_out: REQ_HEAT with no data and wValue HEAT_OFF, HEAT_RTIP, HEAT_OTG, HEAT_PULSE or HEAT_REG;
- * HEAT_PULSE is accepted only while the mode is otg, HEAT_REG only with wIndex 1..400 (deg C); REQ_INPUT with no data,
- * wValue INPUT_BUTTON and wIndex INPUT_BUTTON_DOWN (the handle's button held, whatever its pin reads) or
- * INPUT_BUTTON_REAL (the pin again); anything else STALLs. */
-bool heat_usb_out(const struct usb_setup *req, const uint8_t *data, uint16_t len);
-
-/*
- * :TEMP from Bluetooth: 0 turns the heat off, 1..400 (deg C) is a setpoint for reg (started, or changed in place if
- * reg already runs) and makes Bluetooth the owner of the heat; above 400 returns false and changes nothing.
- */
-bool heat_ble_setpoint(uint16_t c);
+/* What :HEAT:MODE asks for; the telemetry's HEAT_MODE is the mode on, never HEAT_PULSE (a pulse in otg). */
+enum heat_mode {
+    HEAT_OFF,                       /* reverse mode stopped, current source off; charging goes on */
+    HEAT_RTIP,                      /* measure the tip resistance once a second */
+    HEAT_OTG,                       /* SC8815 in reverse mode, 12 V out of VBUS */
+    HEAT_PULSE,                     /* one 100 ms heater pulse from the 12 V of the reverse mode; only in it */
+    HEAT_REG,                       /* hold the tip at a setpoint, 1..HEAT_REG_MAX_C deg C */
+};
+#define HEAT_REG_MAX_C      400     /* the ceiling of the reg setpoint, deg C (heat.c gives no pulse from 10 above it) */
 
 /*
- * :HEAT ON from Bluetooth: what a single short press of the handle's button does with the heat off, reg at the last
- * setpoint known, in work (not the rest), and Bluetooth the owner of the heat. Nothing if a mode is on or pending;
- * false (logged) without a setpoint known since the reset. Restarts the off timer, as a press does.
+ * :HEAT:MODE: the mode m (reg at c deg C, 1..HEAT_REG_MAX_C), applied at the next tick, off at once; false, nothing
+ * changed, for HEAT_PULSE while the mode is not otg. ble as for heat_cmd_*() below: but PULSE, a mode over Bluetooth
+ * stops at its link's loss, one over USB does not.
  */
-bool heat_ble_on(void);
+bool heat_mode_request(enum heat_mode m, uint16_t c, bool ble);
 
 /*
- * :HEAT:REST ON or OFF from Bluetooth: the rest or work, as a single short press of the button toggles them, with reg
- * running, out of the dock and no USB-C source above 5 V; false (logged) otherwise. Restarts the off timer.
+ * :SYST:KEY BTN: the handle's button held down, whatever its pin reads, for ms (0: until it is given back), or with down
+ * false given back to its pin; button_poll() takes it as a finger on the button. Held over Bluetooth (ble), the
+ * link's loss gives it back (heat_ble_link_lost()).
  */
-bool heat_ble_rest(bool on);
+void heat_button_force(bool down, uint16_t ms, bool ble);
 
-/* :HEAT:BOOST ON or OFF from Bluetooth: the button taken as held, past a tap, while on (the boost), until OFF or the link's loss. Restarts the off timer. */
-void heat_ble_boost(bool on);
+/*
+ * The commands for the heat (cmd_iron.c), ble true for one over Bluetooth, false over USB: the transport goes to the
+ * log, and a command over Bluetooth makes it the owner of the heat (its link loss stops it, heat_ble_link_lost()),
+ * one over USB takes the heat from it.
+ *
+ * :TEMP: 0 turns the heat off, 1..400 (deg C) is a setpoint for reg (started, or changed in place if reg already runs;
+ * a start over Bluetooth with no station's dock word in the link is the rest, as a phone's, otherwise work); above 400
+ * returns false and changes nothing.
+ */
+bool heat_cmd_setpoint(uint16_t c, bool ble);
 
-/* The Bluetooth link ended: lets go of a boost held by :HEAT:BOOST ON, stops the heat if Bluetooth owns it and a mode is on or pending. */
+/*
+ * :HEAT ON: what a single short press of the handle's button does with the heat off, reg at the last setpoint known,
+ * in work (not the rest). Nothing if a mode is on or pending; false (logged) without a setpoint known since the reset.
+ * Restarts the off timer, as a press does.
+ */
+bool heat_cmd_on(bool ble);
+
+/*
+ * :HEAT:REST ON or OFF: the rest or work, as a single short press of the button toggles them, with reg running, out of
+ * the dock and no USB-C source above 5 V; false (logged) otherwise. Restarts the off timer.
+ */
+bool heat_cmd_rest(bool on, bool ble);
+
+/*
+ * :HEAT:BOOST ON or OFF: the button taken as held, past a tap, while on (the boost), until OFF or, if the ON came over
+ * Bluetooth, the link's loss. Restarts the off timer.
+ */
+void heat_cmd_boost(bool on, bool ble);
+
+/*
+ * The Bluetooth link ended: gives the button held down by :SYST:KEY BTN over it back to its pin, lets go of a boost held
+ * by :HEAT:BOOST ON over it, stops the heat if Bluetooth owns it and a mode is on or pending.
+ */
 void heat_ble_link_lost(void);
 
-/* A mode is on or pending: :HEAT? (heat_ble_setpoint(0) turns any off). */
+/* A mode is on or pending: :HEAT? (heat_cmd_setpoint(0, ...) turns any off). */
 bool heat_on(void);
 
 /* A setting of enum ts1c_set, in RAM, factory values after a reset. */

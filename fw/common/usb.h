@@ -1,5 +1,5 @@
 /*
- * Polled USB device (EP0 only, 64-byte packets) with the vendor protocol of
+ * Polled USB device of the loader (EP0 only, 64-byte packets) with the vendor protocol of
  * ts1c.h. No interrupts: usb_poll() is called from the main loop.
  */
 
@@ -32,8 +32,6 @@ static inline uint32_t usb_setup_addr(const struct usb_setup *req)
 typedef bool (*usb_out_handler)(const struct usb_setup *req, const uint8_t *data, uint16_t len);
 
 struct usb_config {
-    uint8_t         mode;           /* MODE_LOADER or MODE_APP, reported by INFO */
-    uint32_t        image_id;       /* reported by INFO */
     usb_out_handler extra_out;      /* may be NULL */
 };
 

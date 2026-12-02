@@ -1,4 +1,4 @@
-/* Text log in the NOINIT ring buffer, read over USB with tools/ts1c.py log. Linked into the application only. */
+/* Text log in the NOINIT ring buffer, read over USB with tools/ts1c.py log (:LOG?, :LOG:ALL?). Linked into the application only. */
 
 #ifndef LOG_H
 #define LOG_H
@@ -6,7 +6,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 
-/* Keep the old contents when the ring is valid (they survive every reset but power-on), else empty it. */
+/* Keep the old contents when the ring is valid (they survive every reset but power-on), else empty it and the read position of :LOG?. */
 void log_init(void);
 
 /* log_init emptied the ring: its RAM had been lost, the chip was powered up rather than reset. */

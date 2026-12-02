@@ -1,15 +1,20 @@
 /*
  * The iron's text commands, see cmd_iron.h; the fields of their replies and parameters are protocol.h's.
- *   - *IDN? OpenWare,TS1C-IRON,<the MAC, 12 hex digits>,<the version string>; :SYST:ERR? (scpi.c).
+ *   - *IDN?, :SYST:ERR?, :SYST:INFO?, :SYST:RES, :MEM:READ?, :MEM:WRIT, :LOG?, :LOG:ALL?, :SYST:FAUL? and
+ *     :SYST:FAUL:CLE: both boards' (cmd_sys.c, scpi.c).
  *   - :MEAS? the telemetry (enum ts1c_tel): the values of sense.c, the charge state of charge.c and the heat state of
  *     heat.c, one snapshot; :PD? the USB PD snapshot (enum ts1c_pdw) of pd_status_get().
- *   - :TEMP <0..400> and :TEMP?, :HEAT ON|OFF and :HEAT?, :HEAT:REST ON|OFF, :HEAT:BOOST ON|OFF: heat.c's Bluetooth
- *     entry points (heat.h).
+ *   - :TEMP <0..400> and :TEMP?, :HEAT ON|OFF and :HEAT?, :HEAT:REST ON|OFF, :HEAT:BOOST ON|OFF: heat.c's command
+ *     entry points (heat_cmd_*() in heat.h), told whether the command came over Bluetooth.
  *   - :SETT? and :SETT:PREHEAT|OFF|BOOST <v>: heat.c's settings (enum ts1c_set), the setpoints 10..400 deg C, the off
  *     time 0..65535 s.
  *   - :DOCK <in>,<mV>,<mA>,<sleep> and :DOCK?: the station's dock word (enum ts1c_dockw) for charge.c; the read gives
  *     charge_docked() for IN.
- * Every write is logged.
+ *   - :SYST:KEY BTN[,<ms>|DOWN|UP]: the handle's button as if pressed (heat_button_force()): a tap of KEY_TAP_MS, held
+ *     ms (KEY_MIN_MS..65535), held until UP, given back to its pin; held over Bluetooth, given back at the link's loss.
+ *   - :HEAT:MODE OFF|RTIP|OTG|PULSE|REG,<1..400>: heat.c's modes for debugging (heat_mode_request()); PULSE outside
+ *     otg is refused (-221).
+ * Every write of the Bluetooth demo's is logged with the transport's name (s->name).
  */
 
 #if defined(BOARD_IRON)
@@ -19,9 +24,9 @@
 
 #include "CH57xBLE_LIB.H"
 
-#include "ble.h"
 #include "charge.h"
 #include "cmd_iron.h"
+#include "cmd_sys.h"
 #include "heat.h"
 #include "pd.h"
 #include "protocol.h"
@@ -31,10 +36,20 @@
 #include "../common/ts1c.h"
 
 _Static_assert(TS1C_PDW_PDOS == PD_MAX_PDO, "the PD snapshot's PDO words");
+
+const char cmd_iron_ble_name[] = "ble";
+
+/* The command came over Bluetooth, not the USB serial port. */
+static bool over_ble(const struct scpi *s)
+{
+    return s->name == cmd_iron_ble_name;
+}
 _Static_assert(TS1C_TEL_COUNT <= 32u, "TS1C_TEL_UNSIGNED is a mask of 32 words");
 
 #define SETPOINT_MIN_C      10          /* the lowest preheat or boost setting accepted */
-#define WORD16_MAX          0xFFFF      /* the off time, the dock word's mV and mA */
+#define WORD16_MAX          0xFFFF      /* the off time, the dock word's mV and mA, a hold's ms */
+#define KEY_TAP_MS          100u        /* :SYST:KEY BTN without a time: one short press, as tools/ts1c.py's tap */
+#define KEY_MIN_MS          40u         /* the shortest hold: the button is sampled every 20 ms and a press needs two equal samples */
 
 /* Fields NAME=value, ',' between them, of words[0, count) named by names; unsigned and hex: masks of the words so printed. */
 static void put_fields(struct scpi_out *o, const char *const *names, const int32_t *words, unsigned count,
@@ -55,19 +70,6 @@ static void put_fields(struct scpi_out *o, const char *const *names, const int32
             scpi_put_int(o, words[i]);
         }
     }
-}
-
-static void cmd_idn(struct scpi *s)
-{
-    const volatile uint8_t *mac = (const volatile uint8_t *)ROM_MAC_ADDR;
-    struct scpi_out *o = scpi_reply(s);
-
-    scpi_put(o, "OpenWare,TS1C-IRON,");
-    for (unsigned i = B_ADDR_LEN; i-- != 0; ) {
-        scpi_put_hex(o, mac[i], 2);
-    }
-    scpi_put_char(o, ',');
-    scpi_put(o, version_string());
 }
 
 /* Every word of enum ts1c_tel, one snapshot. */
@@ -139,8 +141,8 @@ static void cmd_temp(struct scpi *s)
     int32_t c;
 
     if (scpi_arg_int(s, 0, HEAT_REG_MAX_C, &c)) {
-        log_printf("ble: temp %ld\n", c);
-        heat_ble_setpoint((uint16_t)c);
+        log_printf("%s: temp %ld\n", s->name, c);
+        heat_cmd_setpoint((uint16_t)c, over_ble(s));
     }
 }
 
@@ -154,8 +156,8 @@ static void cmd_heat(struct scpi *s)
     bool on;
 
     if (scpi_arg_bool(s, &on)) {
-        log_printf("ble: heat %s\n", on ? "on" : "off");
-        if (on ? !heat_ble_on() : !heat_ble_setpoint(0)) {
+        log_printf("%s: heat %s\n", s->name, on ? "on" : "off");
+        if (on ? !heat_cmd_on(over_ble(s)) : !heat_cmd_setpoint(0, over_ble(s))) {
             scpi_error(s, SCPI_ERR_SETTINGS_CONFLICT);
         }
     }
@@ -171,8 +173,8 @@ static void cmd_rest(struct scpi *s)
     bool on;
 
     if (scpi_arg_bool(s, &on)) {
-        log_printf("ble: rest %s\n", on ? "on" : "off");
-        if (!heat_ble_rest(on)) {
+        log_printf("%s: rest %s\n", s->name, on ? "on" : "off");
+        if (!heat_cmd_rest(on, over_ble(s))) {
             scpi_error(s, SCPI_ERR_SETTINGS_CONFLICT);
         }
     }
@@ -183,8 +185,8 @@ static void cmd_boost(struct scpi *s)
     bool on;
 
     if (scpi_arg_bool(s, &on)) {
-        log_printf("ble: boost %s\n", on ? "on" : "off");
-        heat_ble_boost(on);
+        log_printf("%s: boost %s\n", s->name, on ? "on" : "off");
+        heat_cmd_boost(on, over_ble(s));
     }
 }
 
@@ -197,7 +199,7 @@ static void cmd_sett(struct scpi *s)
 
     if (scpi_arg_int(s, time ? 0 : SETPOINT_MIN_C, time ? WORD16_MAX : HEAT_REG_MAX_C, &v)) {
         heat_setting_set(which, (uint16_t)v);
-        log_printf("ble: setting %s %ld\n", ts1c_set_names[which], v);
+        log_printf("%s: setting %s %ld\n", s->name, ts1c_set_names[which], v);
     }
 }
 
@@ -219,7 +221,7 @@ static void cmd_dock(struct scpi *s)
     if (scpi_arg_bool(s, &in) && scpi_arg_int(s, 0, WORD16_MAX, &mv) && scpi_arg_int(s, 0, WORD16_MAX, &ma)
         && scpi_arg_bool(s, &sleep)) {
         charge_dock_word_set(in, (uint16_t)mv, (uint16_t)ma, sleep);
-        log_printf("ble: dock %u %ldmV %ldmA sleep %u\n", (unsigned)in, mv, ma, (unsigned)sleep);
+        log_printf("%s: dock %u %ldmV %ldmA sleep %u\n", s->name, (unsigned)in, mv, ma, (unsigned)sleep);
     }
 }
 
@@ -245,17 +247,47 @@ static void cmd_dock_query(struct scpi *s)
     }
 }
 
+static void cmd_key(struct scpi *s)
+{
+    static const char *const keys[] = { "BTN" };
+    static const char *const holds[] = { "DOWN", "UP" };
+    unsigned key;
+    unsigned hold = 2;                  /* holds[] for DOWN and UP, 2 for a time */
+    int32_t ms = KEY_TAP_MS;
+
+    if (!scpi_arg_choice(s, keys, 1, &key)
+        || (scpi_arg_present(s) && !scpi_arg_choice_int(s, holds, 2, KEY_MIN_MS, WORD16_MAX, &hold, &ms))) {
+        return;
+    }
+    heat_button_force(hold != 1, hold == 0 ? 0 : (uint16_t)ms, over_ble(s));
+}
+
+static void cmd_heat_mode(struct scpi *s)
+{
+    static const char *const modes[] = {
+        [HEAT_OFF] = "OFF", [HEAT_RTIP] = "RTIP", [HEAT_OTG] = "OTG", [HEAT_PULSE] = "PULSE", [HEAT_REG] = "REG",
+    };
+    unsigned m;
+    int32_t c = 0;
+
+    if (scpi_arg_choice(s, modes, sizeof(modes) / sizeof(modes[0]), &m)
+        && (m != HEAT_REG || scpi_arg_int(s, 1, HEAT_REG_MAX_C, &c))
+        && !heat_mode_request((enum heat_mode)m, (uint16_t)c, over_ble(s))) {
+        scpi_error(s, SCPI_ERR_SETTINGS_CONFLICT);
+    }
+}
+
 /* The station's poll first. */
 const struct scpi_cmd cmd_iron[] = {
     { "MEAS?", cmd_meas, 0 },
     { "PD?", cmd_pd, 0 },
-    { "SYST:ERR?", scpi_cmd_syst_err, 0 },
+    CMD_SYS_ERR,
     { "DOCK", cmd_dock, 0 },
     { "SETT:PREHEAT", cmd_sett, TS1C_SET_PREHEAT_C },
     { "SETT:OFF", cmd_sett, TS1C_SET_OFF_S },
     { "SETT:BOOST", cmd_sett, TS1C_SET_BOOST_C },
     { "TEMP", cmd_temp, 0 },
-    { "*IDN?", cmd_idn, 0 },
+    CMD_SYS_IDN,
     { "TEMP?", cmd_temp_query, 0 },
     { "HEAT", cmd_heat, 0 },
     { "HEAT?", cmd_heat_query, 0 },
@@ -263,6 +295,9 @@ const struct scpi_cmd cmd_iron[] = {
     { "HEAT:BOOST", cmd_boost, 0 },
     { "SETT?", cmd_sett_query, 0 },
     { "DOCK?", cmd_dock_query, 0 },
+    { "SYST:KEY", cmd_key, 0 },
+    { "HEAT:MODE", cmd_heat_mode, 0 },
+    CMD_SYS_OTHER,
 };
 
 const uint8_t cmd_iron_count = sizeof(cmd_iron) / sizeof(cmd_iron[0]);

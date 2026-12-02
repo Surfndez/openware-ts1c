@@ -26,11 +26,9 @@ static const uint8_t config_descr[] = {
 static const uint8_t lang_descr[]  = {0x04, USB_DESCR_TYP_STRING, 0x09, 0x04};
 static const uint8_t manuf_descr[] = {0x10, USB_DESCR_TYP_STRING,
                                       't', 0, 's', 0, '1', 0, 'c', 0, '_', 0, 'f', 0, 'w', 0};
-static const uint8_t prod_loader_descr[] = {0x18, USB_DESCR_TYP_STRING,
-                                            't', 0, 's', 0, '1', 0, 'c', 0, ' ', 0, 'l', 0,
-                                            'o', 0, 'a', 0, 'd', 0, 'e', 0, 'r', 0};
-static const uint8_t prod_app_descr[]    = {0x12, USB_DESCR_TYP_STRING,
-                                            't', 0, 's', 0, '1', 0, 'c', 0, ' ', 0, 'a', 0, 'p', 0, 'p', 0};
+static const uint8_t prod_descr[]  = {0x18, USB_DESCR_TYP_STRING,
+                                      't', 0, 's', 0, '1', 0, 'c', 0, ' ', 0, 'l', 0,
+                                      'o', 0, 'a', 0, 'd', 0, 'e', 0, 'r', 0};
 
 static const uint8_t zero_status[2];    /* GET_STATUS and the one-byte GET_INTERFACE answer */
 
@@ -125,46 +123,6 @@ static void send(const uint8_t *data, uint16_t len, uint16_t requested)
 
 /* ---- Vendor requests ------------------------------------------------------ */
 
-static bool in_range(uint32_t addr, uint32_t len, uint32_t start, uint32_t end)
-{
-    return addr >= start && addr <= end && len <= end - addr;
-}
-
-/* Write RAM or peripheral registers with the widest access the address and length allow. */
-static bool poke(uint32_t addr, const uint8_t *data, uint16_t len)
-{
-    if (!in_range(addr, len, RAM_BASE, RAM_END) && !in_range(addr, len, PERIPH_BASE, PERIPH_END)) {
-        return false;
-    }
-    /* The flash controller needs no safe access: poking it would bypass flash_writable() and could
-     * erase the Miniware bootloader, the only way back in without a programmer. */
-    if (addr < FLASH_CTRL_END && addr + len > FLASH_CTRL_BASE) {
-        return false;
-    }
-    if (((addr | len) & 3u) == 0) {
-        volatile uint32_t *dst = (volatile uint32_t *)addr;
-        const uint32_t *src = (const uint32_t *)data;
-
-        for (uint16_t i = 0; i < len / 4u; i++) {
-            dst[i] = src[i];
-        }
-    } else if (((addr | len) & 1u) == 0) {
-        volatile uint16_t *dst = (volatile uint16_t *)addr;
-        const uint16_t *src = (const uint16_t *)data;
-
-        for (uint16_t i = 0; i < len / 2u; i++) {
-            dst[i] = src[i];
-        }
-    } else {
-        volatile uint8_t *dst = (volatile uint8_t *)addr;
-
-        for (uint16_t i = 0; i < len; i++) {
-            dst[i] = data[i];
-        }
-    }
-    return true;
-}
-
 static bool vendor_in(const struct usb_setup *req)
 {
     switch (req->bRequest) {
@@ -173,12 +131,12 @@ static bool vendor_in(const struct usb_setup *req)
         info_reply.magic[1] = 'S';
         info_reply.magic[2] = '1';
         info_reply.magic[3] = 'C';
-        info_reply.mode = cfg->mode;
+        info_reply.mode = MODE_LOADER;
         info_reply.protocol = PROTOCOL_VERSION;
         info_reply.reset_flag = reset_flag();
         info_reply.reserved = 0;
         info_reply.app_base = APP_BASE;
-        info_reply.image_id = cfg->image_id;
+        info_reply.image_id = 0;
         send((const uint8_t *)&info_reply, sizeof info_reply, req->wLength);
         return true;
     case REQ_READ:
@@ -195,7 +153,7 @@ static bool vendor_out(const struct usb_setup *req, const uint8_t *data, uint16_
 {
     switch (req->bRequest) {
     case REQ_POKE:
-        return poke(usb_setup_addr(req), data, len);
+        return board_poke(usb_setup_addr(req), data, len);
     case REQ_RESET:
         if (len != 0 || req->wValue > RESET_LOADER) {
             return false;
@@ -227,11 +185,7 @@ static bool descriptor_request(const struct usb_setup *req)
             send(manuf_descr, sizeof manuf_descr, req->wLength);
             return true;
         case 2:
-            if (cfg->mode == MODE_LOADER) {
-                send(prod_loader_descr, sizeof prod_loader_descr, req->wLength);
-            } else {
-                send(prod_app_descr, sizeof prod_app_descr, req->wLength);
-            }
+            send(prod_descr, sizeof prod_descr, req->wLength);
             return true;
         }
         return false;

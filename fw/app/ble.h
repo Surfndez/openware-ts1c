@@ -15,12 +15,9 @@
 /* The ATT MTU that fits it: less the L2CAP header of 4 bytes. */
 #define BLE_ATT_MTU         (BLE_BUF_MAX_LEN - 4u)
 
-/* The chip's MAC, 6 bytes little-endian; BLE_LibInit takes it from here. */
-#define ROM_MAC_ADDR        0x40608u
-
 /*
  * Start the 32768 Hz crystal and the RTC from it, initialise the library and its HAL task, then the
- * board's role. Call once from main() after usb_init() and the SysTick setup; it serves USB and feeds
+ * board's role. Call once from main() after cdc_init() and the SysTick setup; it serves USB and feeds
  * the watchdog while it waits for the crystal. false (and a log line): Bluetooth stays off.
  */
 bool ble_init(void);

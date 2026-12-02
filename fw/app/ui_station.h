@@ -12,8 +12,6 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#include "../common/usb.h"
-
 /*
  * Set the buttons (PA0, PA1) and the encoder (PA5, PA6) as inputs with pull-ups, initialise the display and show the
  * start screen, the OpenWare logo. Call once from main() after board_init().
@@ -28,11 +26,13 @@ void ui_station_init(void);
 void ui_station_poll(uint32_t now_ms);
 
 /*
- * usb_config.extra_out: REQ_INPUT with no data, wValue INPUT_ENC (wIndex the signed number of encoder steps),
- * INPUT_A or INPUT_B; feeds the same code as the real encoder and buttons; or wValue INPUT_DOCK with wIndex
- * INPUT_DOCK_OUT, INPUT_DOCK_IN or INPUT_DOCK_AUTO, which forces the dock sensor (dock_station_force()). Anything else STALLs.
+ * :SYST:KEY A|B (cmd_station.c): button A or, with b, B as if pressed on the board: a short press and release
+ * (hold_ms 0), or held down hold_ms through the polling of the buttons, as the pin.
  */
-bool ui_station_usb_out(const struct usb_setup *req, const uint8_t *data, uint16_t len);
+void ui_station_key(bool b, uint16_t hold_ms);
+
+/* :SYST:ENC: steps of the encoder, + clockwise, as if turned. */
+void ui_station_encoder(int32_t steps);
 
 /*
  * The station sleeps: the iron has stood in the dock for Sleep Time with no input at the station. The heat is off, the

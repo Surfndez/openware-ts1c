@@ -20,16 +20,18 @@
 #include "ble.h"
 #include "charge.h"
 #include "cmd_iron.h"
+#include "cmd_sys.h"
 #include "heat.h"
 #include "protocol.h"
 #include "version.h"
 #include "../common/log.h"
 #include "../common/scpi.h"
+#include "../common/ts1c.h"
 
 #define ADV_INTERVAL        80u         /* 625 us units: 50 ms, as the WCH example */
 /* TS1C-%08X of the low and high 32 bits of the MAC as a 64-bit number, XORed, as IronOS's Pinecil- */
 #define NAME_LEN            (sizeof(TS1C_NAME_PREFIX) - 1u + 8u)
-#define TX_SIZE             1024u       /* replies not yet notified: :MEAS? and :PD? together take about 700 bytes */
+#define TX_SIZE             CMD_REPLY_SIZE  /* replies not yet notified: :MEAS? and :PD? together take about 700 bytes */
 #define TX_RETRY            16u         /* 625 us units: 10 ms, the next try of a notification that found no buffer */
 
 #define START_DEVICE_EVT    0x0001u
@@ -286,6 +288,7 @@ void ble_role_init(void)
     scpi.ncmds = cmd_iron_count;
     scpi.out.buf = tx_buf;
     scpi.out.size = sizeof(tx_buf);
+    scpi.name = cmd_iron_ble_name;
     scpi.on_error = scpi_error_log;
 
     GAPRole_PeripheralInit();

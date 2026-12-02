@@ -808,12 +808,6 @@ bool dock_station_iron_in(void)
     return dock_in;
 }
 
-/* REQ_INPUT INPUT_DOCK (ui_station_usb_out()): there is no USB here. */
-void dock_station_force(uint8_t mode)
-{
-    (void)mode;
-}
-
 /* The charger's contract, which the dock gives at once: no 5 V first, no overcurrent. */
 uint32_t pd_contract_mv(void)
 {

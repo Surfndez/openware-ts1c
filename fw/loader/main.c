@@ -108,8 +108,6 @@ static bool loader_out(const struct usb_setup *req, const uint8_t *data, uint16_
 }
 
 static const struct usb_config usb_config = {
-    .mode = MODE_LOADER,
-    .image_id = 0,
     .extra_out = loader_out,
 };
 

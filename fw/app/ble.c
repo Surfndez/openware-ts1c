@@ -17,7 +17,7 @@
 #include "ble.h"
 #include "../common/board.h"
 #include "../common/log.h"
-#include "../common/usb.h"
+#include "../common/cdc.h"
 
 #define LSE_TIMEOUT_MS      3000u   /* 32768 Hz crystals start in well under a second */
 #define LSE_RUN_COUNTS      64u     /* RTC counts that prove the crystal runs (2 ms) */
@@ -85,7 +85,7 @@ static int32_t lse_start(void)
     start = rtc_count();
     while (rtc_count() - start < LSE_RUN_COUNTS) {
         wdog_feed();
-        usb_poll();
+        cdc_poll();
         cycles += systick_elapsed(&last);
         if (cycles >= LSE_TIMEOUT_MS * (F_SYS_HZ / 1000u)) {
             return -1;
