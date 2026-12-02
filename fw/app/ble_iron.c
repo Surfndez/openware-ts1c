@@ -1,21 +1,14 @@
 /*
- * The iron as an IronOS peripheral (role of Peripheral/APP/peripheral.c and Profile/gattprofile.c of
- * the WCH SDK, reworked): it advertises as TS1C-XXXXXXXX with the Bulk service UUID in the scan
- * response, as IronOS does, and serves
- *   - Bulk: BulkData (56 bytes, long reads by offset; the measured values of sense.c, the heat state of heat.c
- *     in IronOS units), Build, DeviceID, and the TS1C's own read-only Telemetry (TS1C_TEL_COUNT words, long
- *     reads by offset: every voltage, current, temperature, the charge and heat state; see ironos.h);
- *     the TS1C's own Settings characteristic (TS1C_SET_COUNT u16, whole writes only; see ironos.h); and its Dock
- *     characteristic (TS1C_DOCKW_COUNT u16, whole writes only: the station's dock sensor 0 or 1, its PD contract's mV,
- *     the dock's budget in mA and its sleep 0 or 1, written by the station at every link and at every change, handed to
- *     charge.c, forgotten at the disconnect; read: charge_docked() and the word's mV, budget and sleep); and its read-only PD characteristic
- *     (TS1C_PDW_COUNT words, long reads by offset: the snapshot of the PD sink, see ironos.h);
- *   - Settings: SetTemperature (written: a setpoint for heat.c, 0 stops the heat, 1..400 deg C holds the tip
- *     there, anything else is refused, and a lost link stops the heat whose last command came from here;
- *     read: the reg setpoint heat.c holds now, 0 unless reg is on or pending) and ShutdownTime (0..60 min, 0
- *     never), which heat.c keeps in RAM, and save (accepted, nothing is stored). IronOS's SleepTemp and SleepTime are
- *     not served: there is no sleep.
- * No pairing. One link at a time; advertising restarts after a disconnect.
+ * The iron as a peripheral (role of Peripheral/APP/peripheral.c and Profile/gattprofile.c of the WCH SDK, reworked):
+ * it advertises as TS1C-XXXXXXXX with the Nordic UART Service (NUS, protocol.h) UUID in the scan response and serves
+ * that service alone:
+ *   - RX, written with or without response: the bytes of command lines, run by fw/common/scpi.c against the iron's
+ *     table (cmd_iron.c) as each line's LF comes (a line over SCPI_LINE_MAX is dropped with an error);
+ *   - TX, notified once the client has turned its notifications on: the reply lines, in pieces of the ATT MTU less 3.
+ *     A piece that finds no buffer goes TX_RETRY later from this task, the rest after it; with the notifications off
+ *     the replies are dropped.
+ * The parser's line, its replies not sent and its error queue start over with every link. No pairing. One link at a
+ * time; advertising restarts after a disconnect.
  */
 
 #if defined(BOARD_IRON)
@@ -26,41 +19,45 @@
 
 #include "ble.h"
 #include "charge.h"
+#include "cmd_iron.h"
 #include "heat.h"
-#include "ironos.h"
-#include "pd.h"
-#include "sense.h"
+#include "protocol.h"
 #include "version.h"
 #include "../common/log.h"
-#include "../common/ts1c.h"
+#include "../common/scpi.h"
 
-_Static_assert(TS1C_PDW_PDOS == PD_MAX_PDO, "the PD characteristic's PDO words");
-
-#define ROM_MAC_ADDR        0x40608u   /* the chip's MAC, 6 bytes little-endian; BLE_LibInit takes it from here */
 #define ADV_INTERVAL        80u         /* 625 us units: 50 ms, as the WCH example */
-#define NAME_PREFIX         "TS1C-"     /* TS1C-%08X of the low and high 32 bits of the device id, XORed, as IronOS's Pinecil- */
-#define NAME_LEN            (sizeof(NAME_PREFIX) - 1u + 8u)
+/* TS1C-%08X of the low and high 32 bits of the MAC as a 64-bit number, XORed, as IronOS's Pinecil- */
+#define NAME_LEN            (sizeof(TS1C_NAME_PREFIX) - 1u + 8u)
+#define TX_SIZE             1024u       /* replies not yet notified: :MEAS? and :PD? together take about 700 bytes */
+#define TX_RETRY            16u         /* 625 us units: 10 ms, the next try of a notification that found no buffer */
 
 #define START_DEVICE_EVT    0x0001u
-
-/* IronOS OperatingMode values (BulkData word 12) */
-#define IRONOS_MODE_HOME        0u      /* HomeScreen */
-#define IRONOS_MODE_SOLDERING   1u
-#define IRONOS_MODE_SLEEPING    3u
-#define IRONOS_MODE_DEBUG       5u      /* DebugMenuReadout */
+#define TX_EVT              0x0002u
 
 static tmosTaskID iron_task;
 static uint8_t mac[B_ADDR_LEN];
 static char name[GAP_DEVICE_NAME_LEN + 1];  /* zero-padded, as GGS_SetParameter wants GAP_DEVICE_NAME_LEN bytes */
-static bool bulk_read_logged;               /* the first BulkData read of a link goes to the log */
 static bool linked;                         /* a central is connected */
+static uint16_t conn_handle = GAP_CONNHANDLE_INIT;
+static char tx_buf[TX_SIZE];
+static uint16_t tx_sent;                    /* bytes of scpi.out notified */
+
+static void scpi_error_log(int16_t code, const char *text, const char *head, unsigned head_len)
+{
+    log_printf("ble: error %d \"%s\" at \"", code, text);
+    log_write(head, head_len);
+    log_write("\"\n", 2);
+}
+
+static struct scpi scpi;                    /* set up by ble_role_init(): no initial values in flash */
 
 bool ble_iron_linked(void)
 {
     return linked;
 }
 
-/* Advertising: flags, complete name. Scan response: the Bulk service UUID. */
+/* Advertising: flags, complete name. Scan response: the NUS UUID. */
 static uint8_t adv_data[3 + 2 + NAME_LEN] = {
     2, GAP_ADTYPE_FLAGS, GAP_ADTYPE_FLAGS_GENERAL | GAP_ADTYPE_FLAGS_BREDR_NOT_SUPPORTED,
     1 + NAME_LEN, GAP_ADTYPE_LOCAL_NAME_COMPLETE,
@@ -69,325 +66,111 @@ static uint8_t scan_rsp_data[2 + ATT_UUID_SIZE] = {
     1 + ATT_UUID_SIZE, GAP_ADTYPE_128BIT_MORE,
 };
 
-static const uint8_t bulk_service_uuid[ATT_UUID_SIZE] = IRONOS_BULK_UUID(IRONOS_BULK_SERVICE);
-static const uint8_t bulk_data_uuid[ATT_UUID_SIZE] = IRONOS_BULK_UUID(IRONOS_BULK_DATA);
-static const uint8_t build_uuid[ATT_UUID_SIZE] = IRONOS_BULK_UUID(IRONOS_BULK_BUILD);
-static const uint8_t device_id_uuid[ATT_UUID_SIZE] = IRONOS_BULK_UUID(IRONOS_BULK_DEVICE_ID);
-static const uint8_t telemetry_uuid[ATT_UUID_SIZE] = IRONOS_BULK_UUID(IRONOS_BULK_TELEMETRY);
-static const uint8_t settings_uuid[ATT_UUID_SIZE] = IRONOS_BULK_UUID(IRONOS_BULK_SETTINGS);
-static const uint8_t dock_uuid[ATT_UUID_SIZE] = IRONOS_BULK_UUID(IRONOS_BULK_DOCK);
-static const uint8_t pd_uuid[ATT_UUID_SIZE] = IRONOS_BULK_UUID(IRONOS_BULK_PD);
-static const uint8_t settings_service_uuid[ATT_UUID_SIZE] = IRONOS_SETTINGS_UUID(IRONOS_SETTINGS_SERVICE);
-static const uint8_t set_temperature_uuid[ATT_UUID_SIZE] = IRONOS_SETTINGS_UUID(IRONOS_SET_TEMPERATURE);
-static const uint8_t shutdown_time_uuid[ATT_UUID_SIZE] = IRONOS_SETTINGS_UUID(IRONOS_SET_SHUTDOWN_TIME);
-static const uint8_t save_uuid[ATT_UUID_SIZE] = IRONOS_SETTINGS_UUID(IRONOS_SETTINGS_SAVE);
+static const uint8_t nus_service_uuid[ATT_UUID_SIZE] = NUS_UUID(NUS_SERVICE);
+static const uint8_t nus_rx_uuid[ATT_UUID_SIZE] = NUS_UUID(NUS_RX);
+static const uint8_t nus_tx_uuid[ATT_UUID_SIZE] = NUS_UUID(NUS_TX);
 
-static const gattAttrType_t bulk_service = { ATT_UUID_SIZE, bulk_service_uuid };
-static const gattAttrType_t settings_service = { ATT_UUID_SIZE, settings_service_uuid };
+static const gattAttrType_t nus_service = { ATT_UUID_SIZE, nus_service_uuid };
 
-static uint8_t props_read = GATT_PROP_READ;
-static uint8_t props_read_write = GATT_PROP_READ | GATT_PROP_WRITE;
-static uint8_t props_setting = GATT_PROP_READ | GATT_PROP_WRITE | GATT_PROP_WRITE_NO_RSP;
+static uint8_t props_rx = GATT_PROP_WRITE | GATT_PROP_WRITE_NO_RSP;
+static uint8_t props_tx = GATT_PROP_NOTIFY;
+static uint8_t rx_value[1];                 /* never stored: the writes go to the parser */
+static uint8_t tx_value[1];                 /* never read: the replies go out as notifications */
+/* TX's Client Characteristic Configuration, one per link the library may hold (GATTServApp_*CharCfg()). */
+static gattCharCfg_t tx_cfg[GATT_MAX_NUM_CONN];
 
-/* Values. BulkData and Telemetry are refreshed by a read at offset 0, so a long read sees one snapshot. */
-static uint8_t bulk_data[IRONOS_BULK_SIZE];
-static uint8_t telemetry[TS1C_TEL_SIZE];
-static uint8_t build[16];                   /* "vX.Y.Z", at most 14 bytes and a NUL */
-static uint16_t build_len;
-static uint8_t device_id[8];                /* the MAC as u64 LE, as IronOS */
-static uint8_t set_temperature[2];          /* u16 LE, filled from heat_setpoint_c() on every read */
-static uint8_t shutdown_time[2];            /* u16 LE, filled from heat_setting() on every read */
-static uint8_t settings[TS1C_SET_SIZE];     /* enum ts1c_set, u16 LE each, filled on every read */
-static uint8_t dock[TS1C_DOCKW_SIZE];       /* enum ts1c_dockw, u16 LE each, filled from charge.c on every read */
-static uint8_t pd_snap[TS1C_PDW_SIZE];      /* enum ts1c_pdw, u32 LE each, a read at offset 0 refreshes it */
-static uint8_t save[2];                     /* reads as 0 */
+#define TX_VALUE_ATTR       4u              /* nus_attrs[] index of TX's value: its handle is the notifications' */
 
-static gattAttribute_t bulk_attrs[] = {
-    { { ATT_BT_UUID_SIZE, primaryServiceUUID }, GATT_PERMIT_READ, 0, (uint8_t *)&bulk_service },
-    { { ATT_BT_UUID_SIZE, characterUUID }, GATT_PERMIT_READ, 0, &props_read },
-    { { ATT_UUID_SIZE, bulk_data_uuid }, GATT_PERMIT_READ, 0, bulk_data },
-    { { ATT_BT_UUID_SIZE, characterUUID }, GATT_PERMIT_READ, 0, &props_read },
-    { { ATT_UUID_SIZE, build_uuid }, GATT_PERMIT_READ, 0, build },
-    { { ATT_BT_UUID_SIZE, characterUUID }, GATT_PERMIT_READ, 0, &props_read },
-    { { ATT_UUID_SIZE, device_id_uuid }, GATT_PERMIT_READ, 0, device_id },
-    { { ATT_BT_UUID_SIZE, characterUUID }, GATT_PERMIT_READ, 0, &props_read },
-    { { ATT_UUID_SIZE, telemetry_uuid }, GATT_PERMIT_READ, 0, telemetry },
-    { { ATT_BT_UUID_SIZE, characterUUID }, GATT_PERMIT_READ, 0, &props_read_write },
-    { { ATT_UUID_SIZE, settings_uuid }, GATT_PERMIT_READ | GATT_PERMIT_WRITE, 0, settings },
-    { { ATT_BT_UUID_SIZE, characterUUID }, GATT_PERMIT_READ, 0, &props_read_write },
-    { { ATT_UUID_SIZE, dock_uuid }, GATT_PERMIT_READ | GATT_PERMIT_WRITE, 0, dock },
-    { { ATT_BT_UUID_SIZE, characterUUID }, GATT_PERMIT_READ, 0, &props_read },
-    { { ATT_UUID_SIZE, pd_uuid }, GATT_PERMIT_READ, 0, pd_snap },
+static gattAttribute_t nus_attrs[] = {
+    { { ATT_BT_UUID_SIZE, primaryServiceUUID }, GATT_PERMIT_READ, 0, (uint8_t *)&nus_service },
+    { { ATT_BT_UUID_SIZE, characterUUID }, GATT_PERMIT_READ, 0, &props_rx },
+    { { ATT_UUID_SIZE, nus_rx_uuid }, GATT_PERMIT_WRITE, 0, rx_value },
+    { { ATT_BT_UUID_SIZE, characterUUID }, GATT_PERMIT_READ, 0, &props_tx },
+    { { ATT_UUID_SIZE, nus_tx_uuid }, 0, 0, tx_value },
+    { { ATT_BT_UUID_SIZE, clientCharCfgUUID }, GATT_PERMIT_READ | GATT_PERMIT_WRITE, 0, (uint8_t *)tx_cfg },
 };
 
-static gattAttribute_t settings_attrs[] = {
-    { { ATT_BT_UUID_SIZE, primaryServiceUUID }, GATT_PERMIT_READ, 0, (uint8_t *)&settings_service },
-    { { ATT_BT_UUID_SIZE, characterUUID }, GATT_PERMIT_READ, 0, &props_setting },
-    { { ATT_UUID_SIZE, set_temperature_uuid }, GATT_PERMIT_READ | GATT_PERMIT_WRITE, 0, set_temperature },
-    { { ATT_BT_UUID_SIZE, characterUUID }, GATT_PERMIT_READ, 0, &props_setting },
-    { { ATT_UUID_SIZE, shutdown_time_uuid }, GATT_PERMIT_READ | GATT_PERMIT_WRITE, 0, shutdown_time },
-    { { ATT_BT_UUID_SIZE, characterUUID }, GATT_PERMIT_READ, 0, &props_setting },
-    { { ATT_UUID_SIZE, save_uuid }, GATT_PERMIT_READ | GATT_PERMIT_WRITE, 0, save },
-};
-
-static void put_u32(uint8_t *p, uint32_t value)
+/* Nothing of the service is read through here: the server application reads the CCCD itself. */
+static uint8_t read_attr(uint16_t conn, gattAttribute_t *attr, uint8_t *value, uint16_t *len, uint16_t offset,
+                         uint16_t max_len, uint8_t method)
 {
-    p[0] = (uint8_t)value;
-    p[1] = (uint8_t)(value >> 8);
-    p[2] = (uint8_t)(value >> 16);
-    p[3] = (uint8_t)(value >> 24);
-}
-
-static void put_u16(uint8_t *p, uint16_t value)
-{
-    p[0] = (uint8_t)value;
-    p[1] = (uint8_t)(value >> 8);
-}
-
-static uint16_t get_u16(const uint8_t *p)
-{
-    return (uint16_t)(p[0] | p[1] << 8);
-}
-
-#define SHUTDOWN_MAX_MIN    60u
-#define SETPOINT_MIN_C      10u         /* the lowest preheat or boost temperature accepted */
-
-static uint32_t positive(int32_t value)
-{
-    return value > 0 ? (uint32_t)value : 0u;
-}
-
-/*
- * What the application knows, in the units of IronOS (ble_handlers.cpp): the uptime (returned), the values of
- * sense.c and the heat state of heat.c: the power level (PWM, 0..255 of the duty over the last full second), the
- * source (0, DC: there is no PD or QC here), the tip resistance, the maximum temperature, the operating mode
- * (HomeScreen with the heat off, DebugMenuReadout in rtip and otg, Soldering in reg from the supercapacitor,
- * Sleeping in reg from USB below the user's setpoint: the rest, the dock; Soldering on the 9-12 V wire) and the estimated power. Only the
- * Hall sensor and the movement words are left 0 (the accelerometer does not answer on this iron). Word 10 carries the
- * amplifier output at PA15, not the thermocouple-referred uV of IronOS: the amplifier's gain is not known.
- */
-static uint32_t bulk_data_fill(void)
-{
-    uint32_t uptime = TMOS_GetSystemClock() / 160u;         /* 625 us ticks to 0.1 s */
-    const struct sense *s = sense_values();
-    struct heat_tel h;
-    uint32_t mode;
-
-    heat_telemetry(&h);
-    if (h.mode == HEAT_REG) {
-        /* USB below the user's setpoint (the rest, the dock): sleeping; the 9-12 V wire holds the user's: soldering */
-        mode = h.src == HEAT_SRC_CAP || h.src == HEAT_SRC_TO_CAP || h.reg_sp_c >= heat_setpoint_c()
-                   ? IRONOS_MODE_SOLDERING : IRONOS_MODE_SLEEPING;
-    } else {
-        mode = h.mode == HEAT_OFF ? IRONOS_MODE_HOME : IRONOS_MODE_DEBUG;
-    }
-    tmos_memset(bulk_data, 0, sizeof(bulk_data));
-    put_u32(&bulk_data[IRONOS_BULK_TIP_C * 4u], positive(s->tip_dc) / 10u);
-    put_u32(&bulk_data[IRONOS_BULK_SETPOINT_C * 4u], heat_setpoint_c());
-    put_u32(&bulk_data[IRONOS_BULK_INPUT_DV * 4u], positive(s->vin_mv + 50) / 100u);
-    put_u32(&bulk_data[IRONOS_BULK_HANDLE_DC * 4u], positive(s->handle_dc));
-    put_u32(&bulk_data[IRONOS_BULK_PWM * 4u], h.duty_permille * 255u / 1000u);
-    put_u32(&bulk_data[IRONOS_BULK_SOURCE * 4u], 0);
-    put_u32(&bulk_data[IRONOS_BULK_TIP_RES_DOHM * 4u], h.tip_mohm / 100u);
-    put_u32(&bulk_data[IRONOS_BULK_UPTIME_DS * 4u], uptime);
-    put_u32(&bulk_data[IRONOS_BULK_MAX_C * 4u], HEAT_REG_MAX_C);
-    put_u32(&bulk_data[IRONOS_BULK_TIP_UV * 4u], positive(s->tip_uv));
-    put_u32(&bulk_data[IRONOS_BULK_MODE * 4u], mode);
-    put_u32(&bulk_data[IRONOS_BULK_POWER_DW * 4u], h.power_dw);
-    return uptime;
-}
-
-#define put_tel(word, value)    put_u32(&telemetry[(word) * 4u], (value))
-
-/* Telemetry: every word of enum ts1c_tel, one snapshot. */
-static void telemetry_fill(void)
-{
-    const struct sense *s = sense_values();
-    struct heat_tel h;
-
-    heat_telemetry(&h);
-    put_tel(TS1C_TEL_UPTIME_DS, TMOS_GetSystemClock() / 160u);
-    put_tel(TS1C_TEL_VIN_MV, (uint32_t)s->vin_mv);
-    put_tel(TS1C_TEL_DOCK_MV, (uint32_t)s->dock_mv);
-    put_tel(TS1C_TEL_VBUS_MV, (uint32_t)s->sc_vbus_mv);
-    put_tel(TS1C_TEL_VBAT_MV, (uint32_t)s->sc_vbat_mv);
-    put_tel(TS1C_TEL_IBUS_MA, (uint32_t)s->sc_ibus_ma);
-    put_tel(TS1C_TEL_IBAT_MA, (uint32_t)s->sc_ibat_ma);
-    put_tel(TS1C_TEL_SC_OK, sense_sc_ok());
-    put_tel(TS1C_TEL_TIP_DC, (uint32_t)s->tip_dc);
-    put_tel(TS1C_TEL_TIP_UV, (uint32_t)s->tip_uv);
-    put_tel(TS1C_TEL_HANDLE_DC, (uint32_t)s->handle_dc);
-    put_tel(TS1C_TEL_SUPERCAP_DC, (uint32_t)s->ntc2_dc);
-    put_tel(TS1C_TEL_CHIP_DC, (uint32_t)s->chip_dc);
-    put_tel(TS1C_TEL_BC_LVL, s->bc_lvl);
-    put_tel(TS1C_TEL_CHARGE_STATE, charge_state_code());
-    put_tel(TS1C_TEL_VINREG_MV, charge_vinreg_mv());
-    put_tel(TS1C_TEL_IBUS_LIM_MA, charge_ibus_lim_ma());
-    put_tel(TS1C_TEL_HEAT_MODE, h.mode);
-    put_tel(TS1C_TEL_REG_SRC, h.src);
-    put_tel(TS1C_TEL_SETPOINT_C, heat_setpoint_c());
-    put_tel(TS1C_TEL_REG_SP_C, h.reg_sp_c);
-    put_tel(TS1C_TEL_PULSE_US, h.pulse_us);
-    put_tel(TS1C_TEL_DUTY_PERMILLE, h.duty_permille);
-    put_tel(TS1C_TEL_POWER_DW, h.power_dw);
-    put_tel(TS1C_TEL_TIP_MOHM, h.tip_mohm);
-    put_tel(TS1C_TEL_IMAGE_ID, *(const volatile uint32_t *)APP_IMAGE_ID_ADDR);
-    put_tel(TS1C_TEL_SWITCHES, charge_switches() | (h.heater_on ? TS1C_SW_HEATER : 0u));
-    put_tel(TS1C_TEL_PD_HV, pd_source_power_hv());
-    put_tel(TS1C_TEL_VERSION, version_word());
-}
-
-/* The PD characteristic: every word of enum ts1c_pdw from one pd_status_get(). */
-static void pd_fill(void)
-{
-    struct pd_status st;
-
-    pd_status_get(&st);
-    put_u32(&pd_snap[TS1C_PDW_STATE * 4u], st.state);
-    put_u32(&pd_snap[TS1C_PDW_CC * 4u], st.cc);
-    put_u32(&pd_snap[TS1C_PDW_BC_LVL * 4u], st.bc_lvl);
-    put_u32(&pd_snap[TS1C_PDW_REV * 4u], st.rev);
-    put_u32(&pd_snap[TS1C_PDW_PDO_COUNT * 4u], st.pdo_count);
-    for (unsigned i = 0; i < TS1C_PDW_PDOS; i++) {
-        put_u32(&pd_snap[(TS1C_PDW_PDO + i) * 4u], st.pdo[i]);
-    }
-    put_u32(&pd_snap[TS1C_PDW_REQ_MV * 4u], st.req_mv);
-    put_u32(&pd_snap[TS1C_PDW_REQ_MA * 4u], st.req_ma);
-    put_u32(&pd_snap[TS1C_PDW_CONTRACT_MV * 4u], st.contract_mv);
-    put_u32(&pd_snap[TS1C_PDW_CONTRACT_MA * 4u], st.contract_ma);
-    put_u32(&pd_snap[TS1C_PDW_LONGEST_US * 4u], st.longest_us);
-}
-
-static uint8_t read_attr(uint16_t conn_handle, gattAttribute_t *attr, uint8_t *value, uint16_t *len,
-                         uint16_t offset, uint16_t max_len, uint8_t method)
-{
-    const uint8_t *src = attr->pValue;
-    uint16_t size;
-
-    (void)conn_handle;
+    (void)conn;
+    (void)attr;
+    (void)value;
+    (void)offset;
+    (void)max_len;
     (void)method;
-    if (src == bulk_data) {
-        if (offset == 0) {
-            uint32_t uptime = bulk_data_fill();
-
-            if (!bulk_read_logged) {
-                bulk_read_logged = true;
-                log_printf("ble: BulkData read, uptime %lu x0.1 s\n", uptime);
-            }
-        }
-        size = sizeof(bulk_data);
-    } else if (src == telemetry) {
-        if (offset == 0) {
-            telemetry_fill();
-        }
-        size = sizeof(telemetry);
-    } else if (src == pd_snap) {
-        if (offset == 0) {
-            pd_fill();
-        }
-        size = sizeof(pd_snap);
-    } else if (src == build) {
-        size = build_len;
-    } else if (src == device_id) {
-        size = sizeof(device_id);
-    } else if (src == set_temperature) {
-        uint16_t c = heat_setpoint_c();
-
-        set_temperature[0] = (uint8_t)c;
-        set_temperature[1] = (uint8_t)(c >> 8);
-        size = sizeof(set_temperature);
-    } else if (src == shutdown_time) {
-        put_u16(shutdown_time, heat_setting(TS1C_SET_OFF_S) / 60u);
-        size = sizeof(shutdown_time);
-    } else if (src == settings) {
-        for (unsigned i = 0; i < TS1C_SET_COUNT; i++) {
-            put_u16(&settings[i * 2u], heat_setting((enum ts1c_set)i));
-        }
-        size = sizeof(settings);
-    } else if (src == dock) {
-        put_u16(&dock[TS1C_DOCKW_IN * 2u], charge_docked() ? 1u : 0u);
-        put_u16(&dock[TS1C_DOCKW_MV * 2u], charge_dock_word_mv());
-        put_u16(&dock[TS1C_DOCKW_BUDGET_MA * 2u], charge_dock_word_budget_ma());
-        put_u16(&dock[TS1C_DOCKW_SLEEP * 2u], charge_dock_word_sleep() ? 1u : 0u);
-        size = sizeof(dock);
-    } else if (src == save) {
-        size = sizeof(save);
-    } else {
-        *len = 0;
-        return ATT_ERR_ATTR_NOT_FOUND;
-    }
-    if (offset > size) {
-        *len = 0;
-        return ATT_ERR_INVALID_OFFSET;
-    }
-    *len = size - offset < max_len ? size - offset : max_len;
-    tmos_memcpy(value, src + offset, *len);
-    return SUCCESS;
+    *len = 0;
+    return ATT_ERR_ATTR_NOT_FOUND;
 }
 
-/* Write request and write command alike: a u16 LE, or TS1C_SET_SIZE bytes for the settings, TS1C_DOCKW_SIZE for the dock, whole. */
-static uint8_t write_attr(uint16_t conn_handle, gattAttribute_t *attr, uint8_t *value, uint16_t len,
-                          uint16_t offset, uint8_t method)
+/* Write request and write command alike: RX's bytes to the parser, the CCCD to the server application. */
+static uint8_t write_attr(uint16_t conn, gattAttribute_t *attr, uint8_t *value, uint16_t len, uint16_t offset,
+                          uint8_t method)
 {
-    const uint8_t *dst = attr->pValue;
-    uint16_t v;
-
-    (void)conn_handle;
     (void)method;
-    if (dst != set_temperature && dst != shutdown_time && dst != settings && dst != dock && dst != save) {
+    if (attr->pValue == (uint8_t *)tx_cfg) {
+        uint8_t status = GATTServApp_ProcessCCCWriteReq(conn, attr, value, len, offset, GATT_CLIENT_CFG_NOTIFY);
+
+        if (status == SUCCESS) {
+            log_printf("ble: notifications %s\n",
+                       (GATTServApp_ReadCharCfg(conn, tx_cfg) & GATT_CLIENT_CFG_NOTIFY) != 0 ? "on" : "off");
+        }
+        return status;
+    }
+    if (attr->pValue != rx_value) {
         return ATT_ERR_ATTR_NOT_FOUND;
     }
     if (offset != 0) {
         return ATT_ERR_ATTR_NOT_LONG;
     }
-    if (len != (dst == settings ? TS1C_SET_SIZE : dst == dock ? TS1C_DOCKW_SIZE : 2u)) {
-        return ATT_ERR_INVALID_VALUE_SIZE;
-    }
-    v = get_u16(value);
-    if (dst == set_temperature) {
-        if (!heat_ble_setpoint(v)) {
-            log_printf("ble: SetTemperature %u refused\n", (unsigned)v);
-            return ATT_ERR_INVALID_VALUE;
-        }
-        log_printf("ble: SetTemperature %u\n", (unsigned)v);
-    } else if (dst == shutdown_time) {
-        if (v > SHUTDOWN_MAX_MIN) {
-            log_printf("ble: ShutdownTime %u refused\n", (unsigned)v);
-            return ATT_ERR_INVALID_VALUE;
-        }
-        heat_setting_set(TS1C_SET_OFF_S, (uint16_t)(v * 60u));
-        log_printf("ble: ShutdownTime %u min\n", (unsigned)v);
-    } else if (dst == settings) {
-        uint16_t pre = get_u16(&value[TS1C_SET_PREHEAT_C * 2u]);
-        uint16_t boost = get_u16(&value[TS1C_SET_BOOST_C * 2u]);
-
-        if (pre < SETPOINT_MIN_C || pre > HEAT_REG_MAX_C || boost < SETPOINT_MIN_C || boost > HEAT_REG_MAX_C) {
-            log_printf("ble: settings refused: preheat %u boost %u\n", (unsigned)pre, (unsigned)boost);
-            return ATT_ERR_INVALID_VALUE;
-        }
-        for (unsigned i = 0; i < TS1C_SET_COUNT; i++) {
-            heat_setting_set((enum ts1c_set)i, get_u16(&value[i * 2u]));
-        }
-        log_printf("ble: settings preheat %u boost %u, off after %us\n", (unsigned)pre, (unsigned)boost,
-                   (unsigned)get_u16(&value[TS1C_SET_OFF_S * 2u]));
-    } else if (dst == dock) {
-        uint16_t mv = get_u16(&value[TS1C_DOCKW_MV * 2u]);
-        uint16_t budget = get_u16(&value[TS1C_DOCKW_BUDGET_MA * 2u]);
-        uint16_t sleep = get_u16(&value[TS1C_DOCKW_SLEEP * 2u]);
-
-        if (v > 1u || sleep > 1u) {
-            log_printf("ble: dock %u sleep %u refused\n", (unsigned)v, (unsigned)sleep);
-            return ATT_ERR_INVALID_VALUE;
-        }
-        charge_dock_word_set(v != 0, mv, budget, sleep != 0);
-        log_printf("ble: dock %u %umV %umA sleep %u\n", (unsigned)v, (unsigned)mv, (unsigned)budget, (unsigned)sleep);
-    } else {
-        log_printf("ble: save %u, nothing to store\n", (unsigned)v);
+    scpi_input(&scpi, value, len);
+    if (scpi.out.len != tx_sent) {
+        tmos_set_event(iron_task, TX_EVT);
     }
     return SUCCESS;
 }
 
 static gattServiceCBs_t service_cbs = { read_attr, write_attr, NULL };
+
+/* The replies not yet notified, as many pieces as find a buffer; the rest TX_RETRY later. */
+static void tx_send(void)
+{
+    struct scpi_out *o = &scpi.out;
+
+    while (tx_sent < o->len) {
+        attHandleValueNoti_t noti;
+        uint16_t max = ATT_GetMTU(conn_handle) - 3u;
+        uint16_t n = o->len - tx_sent < max ? o->len - tx_sent : max;
+        bStatus_t status;
+
+        if (!linked || !(GATTServApp_ReadCharCfg(conn_handle, tx_cfg) & GATT_CLIENT_CFG_NOTIFY)) {
+            break;                          /* nobody listens: dropped */
+        }
+        noti.handle = nus_attrs[TX_VALUE_ATTR].handle;
+        noti.len = n;
+        noti.pValue = GATT_bm_alloc(conn_handle, ATT_HANDLE_VALUE_NOTI, n, NULL, 0);
+        if (noti.pValue == NULL) {
+            tmos_start_task(iron_task, TX_EVT, TX_RETRY);
+            return;
+        }
+        tmos_memcpy(noti.pValue, &o->buf[tx_sent], n);
+        status = GATT_Notification(conn_handle, &noti, FALSE);
+        if (status != SUCCESS) {
+            GATT_bm_free((gattMsg_t *)&noti, ATT_HANDLE_VALUE_NOTI);
+            if (status == MSG_BUFFER_NOT_AVAIL || status == bleMemAllocError) {
+                tmos_start_task(iron_task, TX_EVT, TX_RETRY);
+                return;
+            }
+            log_printf("ble: notification error 0x%02x, %u bytes of replies dropped\n", (unsigned)status,
+                       (unsigned)(o->len - tx_sent));
+            break;
+        }
+        tx_sent += n;
+    }
+    tx_sent = 0;
+    o->len = 0;
+}
 
 static void advertise(void)
 {
@@ -404,6 +187,11 @@ static void state_changed(gapRole_States_t state, gapRoleEvent_t *event)
         if (event->gap.opcode == GAP_LINK_TERMINATED_EVENT) {
             log_printf("ble: disconnected, reason 0x%02x\n", (unsigned)event->linkTerminate.reason);
             linked = false;
+            conn_handle = GAP_CONNHANDLE_INIT;
+            GATTServApp_InitCharCfg(INVALID_CONNHANDLE, tx_cfg);
+            tmos_stop_task(iron_task, TX_EVT);
+            tx_sent = 0;
+            scpi_reset(&scpi);
             charge_dock_word_clear();
             heat_ble_link_lost();
             advertise();
@@ -416,7 +204,7 @@ static void state_changed(gapRole_States_t state, gapRoleEvent_t *event)
         if (event->gap.opcode == GAP_LINK_ESTABLISHED_EVENT) {
             const gapEstLinkReqEvent_t *link = &event->linkCmpl;
 
-            bulk_read_logged = false;
+            conn_handle = link->connectionHandle;
             linked = true;
             log_printf("ble: connected to %02X:%02X:%02X:%02X:%02X:%02X, interval %u x1.25 ms\n",
                        link->devAddr[5], link->devAddr[4], link->devAddr[3], link->devAddr[2],
@@ -431,15 +219,15 @@ static void state_changed(gapRole_States_t state, gapRoleEvent_t *event)
     }
 }
 
-static void rssi_read(uint16_t conn_handle, int8_t rssi)
+static void rssi_read(uint16_t handle, int8_t rssi)
 {
-    (void)conn_handle;
+    (void)handle;
     (void)rssi;
 }
 
-static void param_updated(uint16_t conn_handle, uint16_t interval, uint16_t latency, uint16_t timeout)
+static void param_updated(uint16_t handle, uint16_t interval, uint16_t latency, uint16_t timeout)
 {
-    (void)conn_handle;
+    (void)handle;
     log_printf("ble: link parameters: interval %u x1.25 ms, latency %u, timeout %u x10 ms\n",
                (unsigned)interval, (unsigned)latency, (unsigned)timeout);
 }
@@ -462,6 +250,10 @@ static tmosEvents iron_process_event(tmosTaskID task_id, tmosEvents events)
         GAPRole_PeripheralStartDevice(iron_task, &bond_cbs, &role_cbs);
         return events ^ START_DEVICE_EVT;
     }
+    if (events & TX_EVT) {
+        tx_send();
+        return events ^ TX_EVT;
+    }
     return 0;
 }
 
@@ -482,17 +274,19 @@ void ble_role_init(void)
 
     for (unsigned i = 0; i < B_ADDR_LEN; i++) {
         mac[i] = rom_mac[i];
-        device_id[i] = mac[i];
     }
-    /* The device id is the MAC: its high 32 bits are mac[4] and mac[5]. */
+    /* The MAC as a 64-bit number: its high 32 bits are mac[4] and mac[5]. */
     name_id = (mac[0] | (uint32_t)mac[1] << 8 | (uint32_t)mac[2] << 16 | (uint32_t)mac[3] << 24)
             ^ (mac[4] | (uint32_t)mac[5] << 8);
-    tmos_memcpy(name, NAME_PREFIX, sizeof(NAME_PREFIX) - 1u);
-    put_hex32(&name[sizeof(NAME_PREFIX) - 1u], name_id);
+    tmos_memcpy(name, TS1C_NAME_PREFIX, sizeof(TS1C_NAME_PREFIX) - 1u);
+    put_hex32(&name[sizeof(TS1C_NAME_PREFIX) - 1u], name_id);
     tmos_memcpy(&adv_data[5], name, NAME_LEN);
-    tmos_memcpy(&scan_rsp_data[2], bulk_service_uuid, ATT_UUID_SIZE);
-    /* Dotted numbers like IronOS's "v2.24", no suffix; the not-a-tag bit goes in the telemetry's version word. */
-    build_len = (uint16_t)(version_put((char *)build, version_word() & ~TS1C_VERSION_DEV) - (char *)build);
+    tmos_memcpy(&scan_rsp_data[2], nus_service_uuid, ATT_UUID_SIZE);
+    scpi.cmds = cmd_iron;
+    scpi.ncmds = cmd_iron_count;
+    scpi.out.buf = tx_buf;
+    scpi.out.size = sizeof(tx_buf);
+    scpi.on_error = scpi_error_log;
 
     GAPRole_PeripheralInit();
     iron_task = TMOS_ProcessEventRegister(iron_process_event);
@@ -508,13 +302,12 @@ void ble_role_init(void)
 
     GGS_AddService(GATT_ALL_SERVICES);
     GATTServApp_AddService(GATT_ALL_SERVICES);
-    GATTServApp_RegisterService(bulk_attrs, sizeof(bulk_attrs) / sizeof(bulk_attrs[0]),
-                                GATT_MAX_ENCRYPT_KEY_SIZE, &service_cbs);
-    GATTServApp_RegisterService(settings_attrs, sizeof(settings_attrs) / sizeof(settings_attrs[0]),
-                                GATT_MAX_ENCRYPT_KEY_SIZE, &service_cbs);
+    GATTServApp_InitCharCfg(INVALID_CONNHANDLE, tx_cfg);
+    GATTServApp_RegisterService(nus_attrs, sizeof(nus_attrs) / sizeof(nus_attrs[0]), GATT_MAX_ENCRYPT_KEY_SIZE,
+                                &service_cbs);
 
-    log_printf("ble: iron %s, MAC %02X:%02X:%02X:%02X:%02X:%02X, build %s\n", name,
-               mac[5], mac[4], mac[3], mac[2], mac[1], mac[0], (const char *)build);
+    log_printf("ble: iron %s, MAC %02X:%02X:%02X:%02X:%02X:%02X, %s\n", name,
+               mac[5], mac[4], mac[3], mac[2], mac[1], mac[0], version_string());
     tmos_set_event(iron_task, START_DEVICE_EVT);
 }
 

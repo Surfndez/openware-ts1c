@@ -154,46 +154,67 @@ Where no USB data lines reach the board (on a USB PD charger, say), the log can 
 
 ## Bluetooth demo
 
-The application runs the WCH BLE library and speaks the IronOS Bluetooth protocol with characteristics of its own; the
-station and the phone app (`web/`, below) are its clients.
+The application runs the WCH BLE library; the iron serves text commands in the form of SCPI over the Nordic UART
+Service, and the station polls it with them.
 
-- The iron is a peripheral. It advertises as `TS1C-XXXXXXXX` (the low and high 32 bits of the
-  device id XORed, as IronOS; the device id is the MAC) with the IronOS Bulk service UUID
-  `9eae1000-9d0d-48c5-aa55-33e27f9bc533` in the scan response, and serves the Bulk service (BulkData,
-  56 bytes, read by offset: tip temperature, DC input (PA5), handle temperature (the cold
-  junction), the reg setpoint, the heater's PWM level 0..255 (the duty of the last second), power
-  source 0 (DC), tip resistance from the last `heat rtip`, maximum 400 °C, uptime, last movement, the
-  thermocouple amplifier output in µV, operating mode (0 off, 1 soldering on the supercap, 3 sleeping
-  (the rest or the dock on USB), 5 debug in `rtip` and `otg`), estimated heater power; the Hall sensor and the movement words are 0;
-  the TS1C telemetry `9eae1100-9d0d-48c5-aa55-33e27f9bc533`, ours, not IronOS: 29 words of 4 bytes
-  little-endian, read by offset — uptime, USB-C input, dock contacts, SC8815 node and supercap
-  voltages, IBUS and IBAT, whether the SC8815 answers, tip, handle, supercap and chip temperatures,
-  tip µV, BC_LVL, charge state, VINREG and IBUS limit, heat mode, `reg` source, the user's and the
-  working setpoints, last pulse, duty, estimated power, tip resistance, the build id, the power
-  switches as bits read from the pins and timers (USB-C input, dock switch, SC8815 enabled, reverse mode, a heater
-  pulse on: `TS1C_SW_*`), whether the iron's USB-C source can give more than 5 V (`TS1C_TEL_PD_HV`), and the firmware version
-  (`TS1C_TEL_VERSION`: X << 16 | Y << 8 | Z of vX.Y.Z, bit 31 for a build that is not exactly a tag); the layout
-  with units is `enum ts1c_tel` in `fw/app/ironos.h`; the TS1C settings `9eae1101-9d0d-48c5-aa55-33e27f9bc533`,
-  ours, read and write, three u16 (`enum ts1c_set`: the dock preheat setpoint in °C, the shutdown time in s, the boost
-  setpoint in °C), written whole; and the TS1C dock word `9eae1102-9d0d-48c5-aa55-33e27f9bc533`, ours, read and
-  write, four u16 (`enum ts1c_dockw`: 1 while the station's dock sensor sees the iron in the dock, the station's PD
-  contract in mV and the dock's budget in mA, 0 and 0 without PD, 1 while the station sleeps), written by the station at
-  every link and every change and forgotten at the disconnect; and the iron's USB PD snapshot `9eae1103-9d0d-48c5-aa55-33e27f9bc533`,
-  ours, read only, 17 words of 4 bytes little-endian, read by offset (`enum ts1c_pdw`: PD state, the CC taken and its
-  BC_LVL, the PD revision, the PDO count and the 7 raw source PDOs, the request and the contract in mV and mA, the longest
-  service of the PD interrupt in µs), for a phone application and the station (the iron's view of its PD page, and
-  what the iron's USB-C can give on its home screens: the contract's current less 200 mA);
-  Build `vX.Y.Z`,
-  dotted numbers like IronOS's `v2.24`, no suffix; DeviceID) and the Settings service
-  `f6d80000-5a10-4eba-aa55-33e27f9bc533` (SetTemperature drives heating, see below; ShutdownTime
-  `f6d7000b` as in IronOS; save is
-  accepted and nothing is stored). No pairing, no bonds in flash. One link at a time.
-- The station is a central. It scans for the Bulk service UUID, connects, asks for the ATT MTU of 146
-  (the telemetry then comes in one response), reads DeviceID, then BulkData and the telemetry (each a long
-  read by offset), logs them once per link and keeps the link, reading the telemetry again 0.25 s after
-  each read ends for its display (a new reading about every 0.4 s); after a disconnect it scans again.
-  The graphs take one reading a second. It connects only to its paired iron (`fw/app/pair_station.c`, the address kept
-  with the menu settings), and writes the dock word, the settings and SetTemperature only to it. While an iron sits in
+- The iron is a peripheral. It advertises as `TS1C-XXXXXXXX` (the low and high 32 bits of its MAC as a 64-bit number,
+  XORed) with the Nordic UART Service (NUS) UUID `6e400001-b5a3-f393-e0a9-e50e24dcca9e` in the scan response and serves
+  that service alone (`fw/app/ble_iron.c`): RX `6e400002-b5a3-f393-e0a9-e50e24dcca9e` (write, write without response)
+  takes the bytes of command lines, TX `6e400003-b5a3-f393-e0a9-e50e24dcca9e` (notify, with its CCCD) gives the reply
+  lines once the client has turned its notifications on, in notifications of the ATT MTU less 3 (143 bytes at the
+  station's MTU of 146); a notification that finds no buffer goes 10 ms later, the rest of the reply after it. No
+  pairing, no bonds in flash. One link at a time; every link starts with an empty line, no replies waiting and an empty
+  error queue.
+- The commands: `fw/common/scpi.c` splits and runs the lines, `fw/app/cmd_iron.c` holds the iron's table, and
+  `fw/app/protocol.h` names the fields (the enums without their prefix).
+  - A line ends at LF (CR is dropped) and holds commands separated by `;`, each absolute (the leading `:` may be left
+    out); the headers are case-insensitive and exactly the forms below, no long forms. A parameter is an integer (decimal, or `0x` and hex
+    digits), a boolean (`ON`, `OFF`, `1`, `0`) or an IEEE 488.2 definite block `#<n><len><bytes>`, whose bytes may be anything, LF
+    and `;` too (no command takes one yet). A line longer than 256 bytes is dropped.
+  - The replies of a line's queries come back as one line, joined by `;` and ended by LF; a line without queries gets no
+    reply. A reply of several fields is `NAME=value`, `,` between them; integers are decimal (the PDOs of `:PD?` hex), booleans `ON` or `OFF`.
+  - Errors go to the iron's log (`ble: error -113 "Undefined header" at "FOO?"`) and to a queue of 8 that `:SYST:ERR?`
+    reads oldest first, one an answer: `0,"No error"`, `-109,"Missing parameter"`, `-113,"Undefined header"`,
+    `-221,"Settings conflict"` (a command the iron cannot do in its state now), `-222,"Data out of range"` (also a parameter that is not a number or a boolean where one is wanted), `-363,"Input
+    buffer overrun"`.
+  - `*IDN?`: `OpenWare,TS1C-IRON,<the MAC, 12 hex digits>,<the version string>`.
+  - `:MEAS?`: the telemetry, one snapshot (`enum ts1c_tel`): `UPTIME_DS` (0.1 s), `VIN_MV` (USB-C), `DOCK_MV` (the dock
+    contacts), `VBUS_MV` and `VBAT_MV` (the SC8815 node and the supercap), `IBUS_MA`, `IBAT_MA`, `SC_OK` (1 if the SC8815
+    answered, so the four before are current), `TIP_DC`, `TIP_UV` (the thermocouple amplifier's output), `HANDLE_DC`,
+    `SUPERCAP_DC`, `CHIP_DC` (temperatures in 0.1 °C), `BC_LVL`, `CHARGE_STATE` (0 off, 1 on, 2 eoc, 3 hot, 4 fail, 5
+    otg), `VINREG_MV`, `IBUS_LIM_MA`, `HEAT_MODE`, `REG_SRC` (0 cap, 1 to-usb, 2 usb, 3 to-cap), `SETPOINT_C` (the
+    user's) and `REG_SP_C` (the one in force), `PULSE_US`, `DUTY_PERMILLE`, `POWER_DW` (0.1 W), `TIP_MOHM` (the last
+    `heat rtip`), `IMAGE_ID`, `SWITCHES` (the power switches as bits read from the pins and timers: USB-C input, dock
+    switch, SC8815 enabled, reverse mode, a heater pulse on, `TS1C_SW_*`), `PD_HV` (1 if the iron's USB-C source can give
+    more than 5 V) and `VERSION` (X << 16 | Y << 8 | Z of vX.Y.Z, bit 31 for a build that is not exactly a tag);
+    `IMAGE_ID` and `VERSION` are unsigned, the others signed.
+  - `:PD?`: the iron's USB PD sink (`enum ts1c_pdw`): `STATE` (0 no chip, 1 no source, 2 no PD, 3 waiting for caps, 4
+    negotiating, 5 ready), `CC` (1 or 2, 0 none yet) and its `BC_LVL`, `REV` (the PD revision of the caps), `PDO_COUNT`
+    and `PDO1`..`PDO7` (raw, `0x` and 8 hex digits), `REQ_MV`, `REQ_MA`, `CONTRACT_MV`, `CONTRACT_MA`, `LONGEST_US`
+    (the longest service of the PD interrupt).
+  - `:TEMP <0..400>`: heat at that setpoint in °C (`reg`, started or changed in place), 0 off; `:TEMP?` the setpoint
+    held now, 0 unless `reg` runs. When the link is lost the heat stops if its last command came over Bluetooth.
+  - `:HEAT ON|OFF`: `ON` does what one short press of the handle's button does with the heat off (`reg` at the last
+    setpoint, in work; -221 without one since the reset, nothing if the heat is on), `OFF` turns any heat off; `:HEAT?`
+    is `ON` while a mode is on or pending. `:HEAT:REST ON|OFF`: the rest or work, as the short press toggles them (only
+    with `reg` running out of the dock and no USB-C source above 5 V, -221 otherwise). `:HEAT:BOOST ON|OFF`: as if the button were held,
+    the boost setpoint while `ON`; the link's loss lets it go. Each of the three restarts the shutdown time, as a press does.
+  - `:SETT:PREHEAT <10..400>`, `:SETT:OFF <0..65535>`, `:SETT:BOOST <10..400>`: the setpoint in the dock (°C), the
+    shutdown time (s, 0 never) and the boost setpoint (°C), in the iron's RAM; `:SETT?`: `PREHEAT=…,OFF=…,BOOST=…`.
+  - `:DOCK <in>,<mV>,<mA>,<sleep>`: the station's dock word (`enum ts1c_dockw`): its dock sensor sees the iron in
+    (boolean), its PD contract in mV and the dock's budget in mA (0 and 0 without PD), the station sleeps (boolean);
+    forgotten at the disconnect. `:DOCK?`: `IN=…,MV=…,BUDGET_MA=…,SLEEP=…`, `IN` being the iron's own answer to "in
+    the dock" (the word in this link, else the contacts at 4 V or more).
+- The station is a central (`fw/app/ble_station.c`). It scans for a `TS1C-` name with NUS in the scan response,
+  connects, asks for the ATT MTU of 146, finds NUS, RX, TX and TX's CCCD, and turns the notifications on. Then it polls
+  the iron: each poll is one line written to RX without response, the writes waiting first (`:DOCK …`,
+  `:SETT:PREHEAT …;:SETT:OFF 2400;:SETT:BOOST …`, `:TEMP …`), then `:MEAS?`, then `:PD?` if a second has passed since
+  the last line that asked it, then `:SYST:ERR?` if the line writes; the first line of a link also asks `*IDN?`. It takes
+  the reply apart by the names of the fields and logs an error the iron reports. The next line goes 0.25 s after a reply
+  ends, at once if a write waits; a reply that has not come in 2 s is given up and its writes go again. On the bench a
+  reading comes about every 0.45 s; the graphs take one a second. It connects only to its paired iron
+  (`fw/app/pair_station.c`, the address kept with the menu settings), and sends the dock word, the settings and the
+  setpoint only to it. While an iron sits in
   its dock and has not been checked, it takes any iron it has not turned down there: the iron passes when its
   telemetry shows the dock contacts unpowered while the dock is off (before the power comes on after the iron is put
   in, or during a cut of 2 to 5 s the station makes when the link came with the power already on, held until the iron
@@ -219,11 +240,11 @@ station and the phone app (`web/`, below) are its clients.
   (public domain), kept with their licences in `vendor/fonts/`; `make fonts` regenerates `fw/app/fonts.c` from them, with only the glyphs the screens
   use, and the dial's tables `fw/app/dial_ring.h`; both are committed.
 - The station's encoder and buttons (`fw/app/ui_station.c`): a turn changes the target temperature (Work Temp) by Temp
-  Step (1 °C or 1 °F by default; 100-400 °C, 300 at start); 0.5 s after the last step, if the iron heats, the station
-  writes the target to the iron's SetTemperature over Bluetooth (the iron's `reg`). With the heat off the home screens
+  Step (1 °C or 1 °F by default; 100-400 °C, 300 at start); at every step, if the iron heats, the station
+  sends the target to the iron over Bluetooth (`:TEMP`, the iron's `reg`; the next line carries the newest one). With the heat off the home screens
   show the new target for 2 s where they show `OFF`. The encoder is decoded in a 1 kHz timer interrupt (TMR2), so a
   fast turn loses no steps while a frame is drawn.
-  A short press of A (released before 525 ms) turns the heat off (writes 0) or on (writes the target); taking the iron out of the dock turns the heat on with the target if it is off.
+  A short press of A (released before 525 ms) turns the heat off (`:TEMP 0`) or on (`:TEMP` with the target); taking the iron out of the dock turns the heat on with the target if it is off.
   A or B held past 525 ms steps as the encoder, A down and B up, at once and every 500 ms after, for the first stations,
   whose encoders lose steps; the steps of a held B do not go round the home screens, and a press of B in which the
   encoder turns the home screen makes none (those before the turn are undone).
@@ -247,7 +268,7 @@ station and the phone app (`web/`, below) are its clients.
   In the list the encoder moves the selection, A edits the selected item and B goes home; while editing the encoder
   changes the value at once and A or B go back to the list; on Versions, PD and Mobile app A shows their page; 10 s without input go home, except on the Mobile app page. Preheat is at most Work. The settings are kept in the DataFlash
   (`fw/app/settings_station.c`, saved 3 s after the last change) and written to the iron over Bluetooth at every link
-  and 0.5 s after a change in the menu.
+  and at every change in the menu.
 - The station powers the dock contacts while the iron sits in it (`fw/app/dock_station.c`, as the stock does): the iron is in
   the dock when PA2 reads 0 or AIN0 is outside 1.5-2.2 V; the current-limit reference (PWM9 on PB3, 104/128, the stock's value for a 3 A PDO) goes
   on at once, PB9 powers the contacts after 2.5 s, and both go off the moment the iron leaves. A rise on PA9 (over-current)
@@ -259,14 +280,16 @@ station and the phone app (`web/`, below) are its clients.
   `web/src/shell/` is the same for every Miniware device (the Web Bluetooth transport `webble.js`, the pages, the swipe,
   the screen wake lock, the storage); `web/devices/index.js` lists the device modules, each with its services for the
   browser's chooser and its mount/unmount; TS1C is the only one, `web/devices/ts1c/`: `protocol.js` mirrors
-  `fw/app/ironos.h` (change them together), `link.js` reads and writes as `ble_station.c` does (the telemetry 0.25 s
-  after each read, the PD snapshot once a second, SetTemperature and the settings queued, a reconnect after a
-  disconnect), `station.js` is the logic of `home_station.c` and `ui_station.c` without the drawing, `settings.js` the
+  the binary characteristics the iron served before its text commands, so the app does not talk to this firmware until
+  it is moved to them; `link.js` reads and writes them (the telemetry 0.25 s after each read, the PD snapshot once a
+  second, SetTemperature and the settings queued, a reconnect after a disconnect), `station.js` is the logic of `home_station.c` and `ui_station.c` without the drawing, `settings.js` the
   settings in localStorage, `ui/` the screens as SVG, `fake.js` the fake iron of `?demo=`. `make web` serves it at
   http://localhost:8000; `.github/workflows/pages.yml` publishes `web/` on GitHub Pages on a push to main. The iron holds
   one link: while the station is linked, the iron does not advertise and the phone does not find it.
-- `make log` and `make log BOARD=iron` show both ends: `ble: found ...`, `ble: DeviceID ...`,
-  `ble: BulkData ...`, `ble: telemetry ...` on the station, `ble: advertising as ...`, `ble: connected to ...` on the iron.
+- `make log` and `make log BOARD=iron` show both ends: `ble: found ...`, `ble: iron OpenWare,TS1C-IRON,...`,
+  `ble: telemetry ...`, `ble: dock 1 written`, `ble: settings written` on the station; `ble: advertising as ...`,
+  `ble: connected to ...`, `ble: notifications on` and every write (`ble: dock ...`, `ble: setting PREHEAT 250`,
+  `ble: temp ...`) on the iron.
 - The iron measures without heating (`fw/app/sense.c`, software I2C in `fw/app/i2c.c`): every 100 ms the USB-C input
   on PA5, the dock on PA12 and the BC_LVL of the CC line the PD sink took (below); every 200 ms the SC8815 ADC (VBUS,
   VBAT, IBUS, IBAT; the charger is enabled by PB15 = 0 with PSTOP = PB14 held at 1, and only AD_START is written);
@@ -310,7 +333,8 @@ station and the phone app (`web/`, below) are its clients.
   while the ~0.6 Ohm of the lab supply path would cut the current at about 0.7 A. With a fixed 3.72 V
   the SC8815 stopped charging at ~3.6 V on the supercap; following it, a 5.0 V supply limited to 1.9 A
   charges 2.6 to 4.09 V in about 8 minutes.
-- Heating (steps 1 to 4) runs only when commanded over USB or by SetTemperature over Bluetooth (`fw/app/heat.c`):
+- Heating (steps 1 to 4) runs only when commanded over USB, over Bluetooth (`:TEMP`, `:HEAT ON`) or by the handle's
+  button (`fw/app/heat.c`):
   `make heat BOARD=iron MODE=off|rtip|otg|pulse`, `make heat BOARD=iron MODE=reg TEMP=1..400`
   (`ts1c.py --board iron heat ...`; MODE defaults to off). `rtip` measures the tip resistance once a second as the stock does: PA15 with the PB0 current
   source on and off, R = ΔV·1000/91/0.45·0.818 Ω, logged as `heat: rtip ...`. `otg` stops the charge,
@@ -363,24 +387,22 @@ station and the phone app (`web/`, below) are its clients.
   `otg` is stopped by `charge.c` when the iron comes into the dock (its request waits for the iron to leave).
   `off` stops TMR0, TMR1, the reverse mode (PSTOP = 1) and the current source (PB0 = 0) in the USB
   request handler itself.
-  Over Bluetooth (the station, the phone app) SetTemperature 1..400 starts `reg` at that setpoint or changes it
-  in place, 0 is `off`, a larger value is refused with an ATT error; when the link is lost the heat
-  stops if its last command (a start or a setpoint) came over Bluetooth, not after a USB command.
-  Reading SetTemperature gives the setpoint held now, 0 unless `reg` runs.
+  Over Bluetooth `:TEMP 1..400` starts `reg` at that setpoint or changes it in place, 0 is `off`, a larger value is
+  refused (-222); when the link is lost the heat stops if its last command (a start or a setpoint) came over Bluetooth,
+  not after a USB command. `:TEMP?` gives the setpoint held now, 0 unless `reg` runs.
   Shutdown, no sleep of its own: the shutdown time (2400 s at the factory, and from the station) counts from the start of
   `reg`, the lift out of the dock or the last press of the handle's button, nothing else, and does not count the time in
   the dock with the station linked, where the station's sleep turns the heat off; then the heat is off (`heat: off at
   ...: ... since the start, the lift or the button`) until a
-  press of the button with no station linked (it starts `reg` at the last setpoint, in work), SetTemperature or the
-  station's lift. While the station is linked a single press and the three-press series do nothing (`heat: button, the
+  press of the button with no station linked (it starts `reg` at the last setpoint, in work), `:TEMP`, `:HEAT ON` or
+  the station's lift. While the station is linked a single press and the three-press series do nothing (`heat: button, the
   station is linked: nothing` for the single one): the station controls the heat; the hold for the boost and the
   restart of the shutdown time stay. The tail LED (PB12, `led_iron.c`) shows the supercap's level: every 500 ms it is
   lit for a share that shrinks with the energy between 2.6 and 4.1 V, the whole period on an empty one, 25 ms on a full
   one, all the time while the SC8815 does not answer, never while the station sleeps (its dock word). In the dock
   the setpoint is at most the preheat setting (250 °C at the factory, and at most 150 °C on USB). The settings are in the
-  iron's RAM and are factory values after a reset: the station writes them at every link; a phone can change the
-  shutdown time (0..60 min, 0 never) with the standard IronOS setting until the next reset or station link; values out
-  of range are refused with an ATT error.
+  iron's RAM and are factory values after a reset: the station writes them at every link (`:SETT:…`); values out of
+  range are refused (-222).
   Charging is not stopped by `off`; after the reverse mode it starts again once the node reads below
   5 V, so that PB4 never puts 12 V onto the USB input.
   The first `rtip`, `otg` or `reg` makes PA3, PA6, PB1 and PB0 outputs at 0, the stock's idle heater state;
@@ -410,13 +432,13 @@ The flash row 0xFA00-0xFAFF of the bench iron does not program: written word by 
 works. So the application leaves the page 0xFA00-0xFBFF out on both boards (`fw/app/link.ld`): its
 own code and data go below 0xFA00 (about 39 KB, the link fails when they outgrow it), the library
 from 0xFC00. On the station `.image_hi` after the library holds the read-only data of `fonts.o`, `logo.o` and `qr.o` and the code
-of `home_station.o`, `pair_station.o` and `buzzer_station.o`, to leave room below (about 11.4 KB free there).
+of `home_station.o`, `pair_station.o` and `buzzer_station.o`, to leave room below (about 8.1 KB free there; the iron has about 2.5 KB).
 
 ## Versions and releases
 
 A release is a tag `vX.Y.Z`. `VERSION` is `git describe --tags --always --dirty` over those tags (`unknown` outside a
 git checkout); the application carries it as a string whose address is in vector slot 8 (0x6020), `tools/ts1c.py info`
-prints it, the iron's IronOS build string is `vX.Y.Z` and the telemetry word `TS1C_TEL_VERSION` gives the station the
+prints it, the iron's `*IDN?` gives it whole and the telemetry word `TS1C_TEL_VERSION` gives the station the
 iron's numbers. `make dist` builds both boards into `dist/`.
 
 `.github/workflows/build.yml` runs on every push and pull request on GitHub (the repository is mirrored there from

@@ -10,7 +10,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#include "ironos.h"
+#include "protocol.h"
 
 struct station_link {
     /*
@@ -30,16 +30,16 @@ struct station_link {
     bool linked;
     /* Counts up with every new reading of the paired iron and with every change of linked: a copy of it that differs from this is a new picture. */
     uint32_t seq;
-    /* The telemetry words of the last reading of the connected iron, enum ts1c_tel in ironos.h; the user interface reads them while linked. */
+    /* The telemetry of the last reading of the connected iron, :MEAS? (enum ts1c_tel in protocol.h); the user interface reads it while linked. */
     int32_t tel[TS1C_TEL_COUNT];
     /*
-     * The iron's USB PD snapshot (characteristic 9eae1103, enum ts1c_pdw in ironos.h): pd_valid is true once one has
-     * been read in this link of the paired iron (false from the disconnect), pd[] holds the words of the last one. The telemetry's seq
+     * The iron's USB PD snapshot, :PD? (enum ts1c_pdw in protocol.h): pd_valid is true once one has been read in this
+     * link of the paired iron (false from the disconnect), pd[] holds the words of the last one. The telemetry's seq
      * does not count it; it is read about once a second.
      */
     bool pd_valid;
     int32_t pd[TS1C_PDW_COUNT];
-    /* A SetTemperature write is queued or on its way, or the telemetry read after it has not come yet: tel[] does not show it. */
+    /* A :TEMP is queued or on its way, or the reply of its line has not come yet: tel[] does not show it. */
     bool write_busy;
     /* The value of the last ble_station_set_temperature(); meaningful while write_busy. */
     uint16_t write_c;
@@ -49,25 +49,25 @@ struct station_link {
 const struct station_link *ble_station_link(void);
 
 /*
- * Writes c (deg C, 0 = heat off) to the iron's SetTemperature. false if the link is not up, the iron is not the paired
- * one (pair_station.c) or the iron has no such characteristic; otherwise the value is queued (a newer one replaces a queued one) and goes out when no other GATT
- * procedure runs, after which the telemetry is read at once.
+ * Sends c (deg C, 0 = heat off) to the iron as :TEMP. false if the link is not up or the iron is not the paired one
+ * (pair_station.c); otherwise the value is queued (a newer one replaces a queued one) and goes in the next line, at
+ * once if no line is out, else right after its reply, with :MEAS? after it.
  */
 bool ble_station_set_temperature(uint16_t c);
 
 /*
- * Writes the station's settings (station_settings: the preheat temperature, Idle Temp in its place when lower after Idle Time
- * in the dock, the boost temperature, and the iron's constant off time)
- * to the iron's TS1C settings characteristic, as they are when the write starts; also done by itself at every link.
- * false if not connected, the iron is not the paired one or it has no such characteristic; otherwise queued like
- * SetTemperature (one waiting settings write at most).
+ * Sends the station's settings (station_settings: the preheat temperature, Idle Temp in its place when lower after Idle Time
+ * in the dock, the boost temperature, and the iron's constant off time) to the iron as :SETT:PREHEAT, :SETT:OFF and
+ * :SETT:BOOST, as they are when the line is made; also done by itself at every link. false if the link is not ready
+ * (connected, the iron's notifications on) or the iron is not the paired one; otherwise queued like :TEMP (one waiting
+ * settings write at most).
  */
 bool ble_station_send_settings(void);
 
 /*
- * Writes the station's dock sensor (dock_station_iron_in()), its USB PD contract (pd_contract_mv(), pd_budget_ma()) and
- * its sleep (ui_station_asleep()), as they are when the write starts, to the iron's TS1C dock characteristic (enum ts1c_dockw); also done by itself at every
- * link, before the settings. false if not connected, the iron is not the paired one or it has no such characteristic;
+ * Sends the station's dock sensor (dock_station_iron_in()), its USB PD contract (pd_contract_mv(), pd_budget_ma()) and
+ * its sleep (ui_station_asleep()), as they are when the line is made, to the iron as :DOCK (enum ts1c_dockw); also done
+ * by itself at every link, before the settings. false if the link is not ready or the iron is not the paired one;
  * otherwise queued like the settings (one waiting dock write at most).
  */
 bool ble_station_send_dock(void);

@@ -38,7 +38,7 @@
 #include "../../fw/app/ble_station.h"
 #include "../../fw/app/buzzer_station.h"
 #include "../../fw/app/dock_station.h"
-#include "../../fw/app/ironos.h"
+#include "../../fw/app/protocol.h"
 #include "../../fw/app/oled.h"
 #include "../../fw/app/pair_station.h"
 #include "../../fw/app/settings_station.h"
@@ -300,7 +300,7 @@ static void tmr2_ms(void)
 #define VINREG_MIN_MV       3800
 #define VINREG_MAX_MV       4500
 #define BOOST_HOLD_MS       500u
-#define SETPOINT_MAX_C      400u                /* SetTemperature: 1..400 on, 0 off */
+#define SETPOINT_MAX_C      400u                /* :TEMP 1..400 on, 0 off */
 
 /* The iron's factory settings (SET_* of heat.c), in RAM from its start until the station writes its own. */
 static const uint16_t iron_factory[TS1C_SET_COUNT] = {
@@ -314,7 +314,7 @@ static uint32_t hold_low_ms;
 static bool dock_in = true;                     /* the page: the iron sits in the dock, its contacts powered */
 static double tip_c = AMBIENT_C;
 static double vbat_v = CAP_START_V;
-static unsigned sp_user;                        /* SetTemperature: the user's setpoint, 0 with the heat off */
+static unsigned sp_user;                        /* :TEMP: the user's setpoint, 0 with the heat off */
 static bool eoc;                                /* the charge has reached the supercapacitor's full and not restarted */
 static bool word_valid, word_in, word_sleep;    /* the station's dock word in this link */
 static uint16_t word_mv, word_budget_ma;
@@ -433,11 +433,11 @@ static void cap_take(double j)
     vbat_v = v2 > 0 ? sqrt(v2) : 0;
 }
 
-/* SetTemperature written: 1..400 the heat with that setpoint, on its place if it runs, 0 the heat off. */
+/* :TEMP sent: 1..400 the heat with that setpoint, on its place if it runs, 0 the heat off. */
 static void iron_set_temperature(unsigned c)
 {
     if (c > SETPOINT_MAX_C) {
-        return;                                 /* an ATT error; the station never writes one */
+        return;                                 /* -222 at the iron; the station never sends one */
     }
     if (sp_user == 0 && c != 0) {
         on_ms = 0;

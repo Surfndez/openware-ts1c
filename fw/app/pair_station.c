@@ -29,7 +29,7 @@
 #include "../common/log.h"
 #include "ble_station.h"
 #include "dock_station.h"
-#include "ironos.h"
+#include "protocol.h"
 #include "pair_station.h"
 #include "settings_station.h"
 

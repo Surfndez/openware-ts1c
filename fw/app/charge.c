@@ -75,7 +75,7 @@
 #include "CH579SFR.h"
 #include "charge.h"
 #include "i2c.h"
-#include "ironos.h"
+#include "protocol.h"
 #include "pd.h"
 #include "pd_msg.h"
 #include "sense.h"
@@ -116,7 +116,7 @@
  * The charging setup of the stock, in its order (sc_Init 0xEC98, then sc_SetMode(1, ...) 0xED0C; the
  * EN_OTG write and VBUSREF of sc_Init are for discharging and left out). Every bit marked "internal
  * use, don't overwrite" in the datasheet keeps its reset value. IBUS_LIM is set from USB-C by the PD
- * contract's current less 200 mA (pd.h), without a contract by BC_LVL, from the dock to TS1C_DOCK_MA (ironos.h). VINREG,
+ * contract's current less 200 mA (pd.h), without a contract by BC_LVL, from the dock to TS1C_DOCK_MA (protocol.h). VINREG,
  * which the stock leaves at its reset value 4.5 V, follows the supercapacitor (vinreg_set()): low while
  * the supercapacitor is low, so that a sagging 5 V source keeps its current (on the bench a 5.0 V supply
  * reaches the node 0.3 V lower at 0.5 A, ~0.6 Ohm of cable, connectors and PB4, so 4.5 V would cut the

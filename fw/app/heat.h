@@ -24,12 +24,13 @@
  * the three do nothing; heat_init() sets the button's pin up. TS1C_SET_OFF_S after the start of reg, the lift
  * or the last press of the button, not counting the time in the dock with the station linked, the heat is turned off; the setpoint in the dock is at most the preheat
  * setting. The setpoint also comes over
- * Bluetooth (SetTemperature, ble_iron.c): it starts or changes the reg mode in place and, at 0, turns the heat
- * off; the loss of the link stops the heat whose last command came over Bluetooth. Nothing of it runs until
+ * Bluetooth (:TEMP, cmd_iron.c): it starts or changes the reg mode in place and, at 0, turns the heat
+ * off; the loss of the link stops the heat whose last command came over Bluetooth. :HEAT ON, :HEAT:REST and
+ * :HEAT:BOOST do over Bluetooth what the button does. Nothing of it runs until
  * commanded; off stops the reverse mode, a pending pulse, the reg mode and the readings after a pulse at
  * once; a pulse of the pulse request already running ends by itself first (charging goes on). Its mode,
- * source, pulse, duty, power and tip resistance are also read out for the telemetry characteristic
- * (heat_telemetry(), ble_iron.c). The station builds none of it.
+ * source, pulse, duty, power and tip resistance are also read out for the telemetry, :MEAS? (heat_telemetry(),
+ * cmd_iron.c). The station builds none of it.
  */
 
 #ifndef HEAT_H
@@ -40,7 +41,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#include "ironos.h"
+#include "protocol.h"
 #include "../common/usb.h"
 
 /* usb_config.extra_out: REQ_HEAT with no data and wValue HEAT_OFF, HEAT_RTIP, HEAT_OTG, HEAT_PULSE or HEAT_REG;
@@ -50,13 +51,32 @@
 bool heat_usb_out(const struct usb_setup *req, const uint8_t *data, uint16_t len);
 
 /*
- * A SetTemperature from Bluetooth: 0 turns the heat off, 1..400 (deg C) is a setpoint for reg (started, or changed in
- * place if reg already runs) and makes Bluetooth the owner of the heat; above 400 returns false and changes nothing.
+ * :TEMP from Bluetooth: 0 turns the heat off, 1..400 (deg C) is a setpoint for reg (started, or changed in place if
+ * reg already runs) and makes Bluetooth the owner of the heat; above 400 returns false and changes nothing.
  */
 bool heat_ble_setpoint(uint16_t c);
 
-/* The Bluetooth link ended: stops the heat if Bluetooth owns it and a mode is on or pending. */
+/*
+ * :HEAT ON from Bluetooth: what a single short press of the handle's button does with the heat off, reg at the last
+ * setpoint known, in work (not the rest), and Bluetooth the owner of the heat. Nothing if a mode is on or pending;
+ * false (logged) without a setpoint known since the reset. Restarts the off timer, as a press does.
+ */
+bool heat_ble_on(void);
+
+/*
+ * :HEAT:REST ON or OFF from Bluetooth: the rest or work, as a single short press of the button toggles them, with reg
+ * running, out of the dock and no USB-C source above 5 V; false (logged) otherwise. Restarts the off timer.
+ */
+bool heat_ble_rest(bool on);
+
+/* :HEAT:BOOST ON or OFF from Bluetooth: the button taken as held, past a tap, while on (the boost), until OFF or the link's loss. Restarts the off timer. */
+void heat_ble_boost(bool on);
+
+/* The Bluetooth link ended: lets go of a boost held by :HEAT:BOOST ON, stops the heat if Bluetooth owns it and a mode is on or pending. */
 void heat_ble_link_lost(void);
+
+/* A mode is on or pending: :HEAT? (heat_ble_setpoint(0) turns any off). */
+bool heat_on(void);
 
 /* A setting of enum ts1c_set, in RAM, factory values after a reset. */
 uint16_t heat_setting(enum ts1c_set which);
@@ -72,7 +92,7 @@ uint16_t heat_setpoint_c(void);
  */
 enum heat_src { HEAT_SRC_CAP, HEAT_SRC_TO_USB, HEAT_SRC_USB, HEAT_SRC_TO_CAP };
 
-/* What the telemetry characteristic carries of the heat (ble_iron.c). Every field but mode and tip_mohm is 0 unless reg runs. */
+/* What the telemetry, :MEAS?, carries of the heat (cmd_iron.c). Every field but mode and tip_mohm is 0 unless reg runs. */
 struct heat_tel {
     uint8_t  mode;                  /* HEAT_OFF, HEAT_RTIP, HEAT_OTG or HEAT_REG (a pending request is not yet the mode) */
     uint8_t  src;                   /* reg's power source, enum heat_src */

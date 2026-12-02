@@ -3,7 +3,7 @@
  * of fonts.c. Everything is integer: temperatures in 0.1 deg C, voltages in mV, currents in mA, power in 0.1 W.
  *
  * What each input can give, the supercapacitor's power and the time left are derived from the telemetry and the iron's PD
- * snapshot: the input limits are the iron's own (ironos.h; USB-C's by its PD contract, pd_usb_limit_ma() in pd.h), the
+ * snapshot: the input limits are the iron's own (protocol.h; USB-C's by its PD contract, pd_usb_limit_ma() in pd.h), the
  * dock's with a station contract of 7 V or more its budget (pd.c), the
  * supercapacitor is taken as 750 F between 2.6 V (empty, reg stops) and 4.1 V
  * (full), the converter as 90 % efficient. While the SC8815 does not answer (TS1C_TEL_SC_OK 0) its words (the node and
@@ -22,7 +22,7 @@
 #include "fonts.h"
 #include "home_station.h"
 #include "icons.h"
-#include "ironos.h"
+#include "protocol.h"
 #include "oled.h"
 #include "pd.h"
 #include "settings_station.h"

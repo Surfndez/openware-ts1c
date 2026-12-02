@@ -15,7 +15,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#include "ironos.h"
+#include "protocol.h"
 #include "pd_msg.h"
 
 /*

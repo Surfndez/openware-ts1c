@@ -25,7 +25,7 @@
  * (pd_hv_hold()), and
  * a charge from USB-C at 9 V or more with a limit of 1 A or more (charge_usb_hv()) lets heat.c heat from the node, with
  * the converter stopped for each pulse (charge_heat_pulse()); VINREG is at 100x from a 12 V contract. The heater pins are not touched here. The state, VINREG and the
- * IBUS limit are also read out for the telemetry characteristic (ble_iron.c). The station builds none of it.
+ * IBUS limit are also read out for the telemetry, :MEAS? (cmd_iron.c). The station builds none of it.
  */
 
 #ifndef CHARGE_H
@@ -90,7 +90,7 @@ bool charge_input_can_start(void);
 bool charge_docked(void);
 
 /*
- * The station's dock word, written over Bluetooth (ble_iron.c, enum ts1c_dockw): its dock sensor, its PD contract's voltage,
+ * The station's dock word, written over Bluetooth (`:DOCK`, cmd_iron.c, enum ts1c_dockw): its dock sensor, its PD contract's voltage,
  * the dock's budget (0 and 0 without PD) and whether the station sleeps; forgotten by charge_dock_word_clear() at the
  * link's end.
  */
@@ -160,7 +160,7 @@ const char *charge_state(void);
 /* The same state as a code: 0 off, 1 on, 2 eoc, 3 hot, 4 fail, 5 otg. */
 uint8_t charge_state_code(void);
 
-/* The input switches and the converter as the pins and TMR3 are now: TS1C_SW_USB, _DOCK, _SC8815, _REVERSE (ironos.h). */
+/* The input switches and the converter as the pins and TMR3 are now: TS1C_SW_USB, _DOCK, _SC8815, _REVERSE (protocol.h). */
 uint32_t charge_switches(void);
 
 /* The VINREG set now, mV; 0 unless the state is on or eoc. */

@@ -1,17 +1,21 @@
 /*
- * The station as an IronOS central (role of Central/APP/central.c of the WCH SDK, reworked): it scans
- * for a device whose advertising carries the IronOS Bulk service UUID, connects, asks for the ATT MTU of BLE_ATT_MTU
- * (the telemetry then comes in one response, not six of the default MTU of 23), finds the Bulk service, reads DeviceID by UUID, finds the SetTemperature, TS1C settings and TS1C dock characteristics, then reads BulkData and
- * the TS1C telemetry characteristic and the iron's PD snapshot, each a long read by offset, once per link, and logs the
- * first two; then it keeps the link and reads the telemetry again, 0.25 s after each read ends, without a log line, for
- * the user interface (ble_station.h), and the PD snapshot after a telemetry read when a second has passed since its last
- * read began. SetTemperature and the settings (settings_station.h) are written on the user interface's
- * request, between the reads, and the settings at every link. The dock sensor (dock_station_iron_in()), the USB PD
- * contract (pd.c: its voltage and the dock's budget) and the station's sleep are written to the iron's dock characteristic before the settings
- * at every link and, on the user interface's and pd_poll()'s request, at every change.
+ * The station as the iron's central (role of Central/APP/central.c of the WCH SDK, reworked). It scans for a device
+ * named TS1C-... (protocol.h) whose scan response lists the Nordic UART Service (NUS), connects, asks for the ATT MTU of
+ * BLE_ATT_MTU, finds the service, its RX and TX characteristics and TX's CCCD, and turns TX's notifications on. Then it
+ * polls the iron with lines of text commands (docs/development.md, "Bluetooth demo"), each written to RX without response:
+ * the writes waiting first (the dock word, the settings, the setpoint), then :MEAS?, then :PD? if PD_PERIOD has passed
+ * since the last line that asked it, then :SYST:ERR? if the line writes; the first line of a link also asks *IDN?. The
+ * iron's reply comes back as one line in TX's notifications and is taken apart by the names of its fields into the
+ * state the user interface reads (ble_station.h); the identity and the first telemetry of a link go to the log, so does
+ * an error the iron reports. The next line goes TEL_PERIOD after a reply ends, at once if a write waits; a reply that
+ * has not come REPLY_TIMEOUT after its line is given up, and the line's writes wait again.
+ * The setpoint (:TEMP) and the settings (settings_station.h: :SETT:PREHEAT, :SETT:OFF, :SETT:BOOST) are sent on the user
+ * interface's request, and the settings at every link. The dock sensor (dock_station_iron_in()), the USB PD contract
+ * (pd.c: its voltage and the dock's budget) and the station's sleep go as :DOCK before the settings at every link and,
+ * on the user interface's and pd_poll()'s request, at every change. Each is read when its line is made.
  * Which iron it connects to is decided by pair_station.c: the paired one, or, while an iron in the dock is looked for, any
- * one not turned down; the iron that is not the paired one gets no writes and is disconnected on pair_station.c's request
- * (ble_station_disconnect()).
+ * one not turned down; the iron that is not the paired one gets no writes and no :PD? and is disconnected on
+ * pair_station.c's request (ble_station_disconnect()).
  * After a disconnect it scans again.
  */
 
@@ -24,45 +28,47 @@
 #include "ble.h"
 #include "ble_station.h"
 #include "dock_station.h"
-#include "ironos.h"
 #include "pair_station.h"
 #include "pd.h"
+#include "protocol.h"
 #include "settings_station.h"
 #include "ui_station.h"
 #include "../common/log.h"
+#include "../common/scpi.h"
 
 #define SCAN_DURATION       2400u       /* 625 us units: 1.5 s per scan */
 #define CONN_INTERVAL_MIN   20u         /* 1.25 ms units, as the WCH example */
 #define CONN_INTERVAL_MAX   100u
 #define CONN_TIMEOUT        100u        /* 10 ms units: 1 s */
 #define LINK_TIMEOUT        3200u       /* 625 us units: give up connecting after 2 s */
-#define TEL_PERIOD          400u        /* 625 us units: the telemetry is read again 0.25 s after a read ends */
+#define TEL_PERIOD          400u        /* 625 us units: the next line goes 0.25 s after a reply ends */
 #define IRON_OFF_S          2400u       /* the iron's off timer out of the dock, s: 40 min from the start, the lift or a press of its button, not a setting */
-#define PD_PERIOD           1600u       /* 625 us units: the PD snapshot is read again after a telemetry read, 1 s after its last read began */
+#define PD_PERIOD           1600u       /* 625 us units: :PD? again in the first line 1 s after the last line that asked it */
+#define REPLY_TIMEOUT       3200u       /* 625 us units: a reply that has not come 2 s after its line is given up */
+#define SEND_RETRY          16u         /* 625 us units: 10 ms, the next try of a write that found no buffer */
+#define LINE_SIZE           160u        /* a command line: all the writes and queries take about 110 bytes */
+#define REPLY_SIZE          1024u       /* a reply line: *IDN?, :MEAS?, :PD? and :SYST:ERR? take about 800 bytes */
 
 #define START_DEVICE_EVT    0x0001u
 #define LINK_TIMEOUT_EVT    0x0002u
-#define TEL_READ_EVT        0x0004u
-#define WRITE_EVT           0x0008u
+#define POLL_EVT            0x0004u     /* the next line, if none is out */
+#define SEND_EVT            0x0008u     /* the rest of the line out */
+#define REPLY_TIMEOUT_EVT   0x0010u
 
 enum step {
-    STEP_IDLE,
+    STEP_IDLE,              /* no GATT procedure: before the link is ready, or ready */
     STEP_MTU,               /* exchanging the ATT MTU */
-    STEP_SERVICE,           /* finding the Bulk service */
-    STEP_DEVICE_ID,         /* reading DeviceID by UUID */
-    STEP_SET_HANDLE,        /* finding the SetTemperature characteristic by UUID */
-    STEP_SETTINGS_HANDLE,   /* finding the TS1C settings characteristic by UUID */
-    STEP_WRITE,             /* writing SetTemperature */
-    STEP_WRITE_SETTINGS,    /* writing the TS1C settings */
-    STEP_DOCK_HANDLE,       /* finding the TS1C dock characteristic by UUID */
-    STEP_WRITE_DOCK,        /* writing the dock sensor */
-    STEP_READ_HANDLE,       /* reading the current long_reads[] characteristic by UUID, for its handle */
-    STEP_READ_DATA,         /* long read of it */
+    STEP_SERVICE,           /* finding NUS */
+    STEP_CHARS,             /* finding its RX and TX among its characteristics */
+    STEP_CCCD,              /* finding TX's CCCD */
+    STEP_NOTIFY,            /* turning TX's notifications on */
 };
 
 static tmosTaskID station_task;
 static bool found;                          /* the iron is known: connect when the scan ends */
 static bool searching_logged;               /* "scanning" is logged once per search */
+static uint8_t named_addr[B_ADDR_LEN];      /* the last device heard with a TS1C- name ... */
+static bool named;                          /* ... valid */
 static uint8_t peer_addr[B_ADDR_LEN];
 static bool terminating;                    /* ble_station_disconnect() has ended this link; cleared when it is over */
 static uint8_t peer_addr_type;
@@ -70,74 +76,56 @@ static int8_t peer_rssi;
 static uint16_t conn_handle = GAP_CONNHANDLE_INIT;
 static enum step step;
 static uint16_t service_start, service_end;
-static bool device_id_read;
-static uint8_t bulk[IRONOS_BULK_SIZE];
-static uint8_t tel[TS1C_TEL_SIZE];
-static uint8_t pd[TS1C_PDW_SIZE];
+static uint16_t rx_handle, tx_handle, cccd_handle;
+static bool ready;                          /* TX's notifications are on: lines may go */
 static struct station_link link_state;
-static unsigned read_index;                 /* the long_reads[] entry being read */
-static uint16_t read_handle;                /* its handle, 0 = not found */
-static uint16_t tel_handle;                 /* the telemetry's, found by the first pass of the link, 0 = not yet */
-static uint16_t pd_handle;                  /* the PD snapshot's, likewise; 0 = not yet or none */
-static uint32_t pd_read_at;                 /* TMOS_GetSystemClock() when the last long read of the snapshot began */
-static bool first_pass;                     /* the long_reads[] of the link are being read in order, each by UUID first */
-static uint16_t set_handle;                 /* SetTemperature's, found by the first pass of the link, 0 = none */
-static uint16_t settings_handle;            /* the TS1C settings characteristic's, likewise */
-static uint16_t dock_handle;                /* the TS1C dock characteristic's, likewise */
-static bool dock_pending;                   /* the dock sensor waits for the GATT procedures to be idle; it is read when the write starts */
-static uint8_t dock_written;                /* the one being written */
-static bool settings_pending;               /* the settings wait for the GATT procedures to be idle; they are read when the write starts */
-static bool write_pending;                  /* a SetTemperature value waits for the GATT procedures to be idle */
+static bool dock_pending;                   /* :DOCK waits for the next line; its values are read when the line is made */
+static bool settings_pending;               /* the settings wait likewise */
+static bool write_pending;                  /* a :TEMP value waits likewise */
 static uint16_t write_value;                /* the value waiting */
-static uint16_t written_value;              /* the one being written */
-static bool write_done;                     /* a write has ended; the next telemetry stored shows its result */
-static uint16_t read_len;                   /* bytes of it received */
-static uint8_t read_count;                  /* read blob responses of the long read */
+static bool write_done;                     /* a line with :TEMP has its reply; the next telemetry stored shows its result */
+static bool first_line;                     /* the next line is the link's first: *IDN? */
+static bool tel_logged;                     /* the link's first telemetry is in the log */
+static uint32_t pd_asked_at;                /* TMOS_GetSystemClock() when the last line with :PD? was made */
 
-static const uint8_t bulk_service_uuid[ATT_UUID_SIZE] = IRONOS_BULK_UUID(IRONOS_BULK_SERVICE);
-static const uint8_t bulk_data_uuid[ATT_UUID_SIZE] = IRONOS_BULK_UUID(IRONOS_BULK_DATA);
-static const uint8_t device_id_uuid[ATT_UUID_SIZE] = IRONOS_BULK_UUID(IRONOS_BULK_DEVICE_ID);
-static const uint8_t telemetry_uuid[ATT_UUID_SIZE] = IRONOS_BULK_UUID(IRONOS_BULK_TELEMETRY);
-static const uint8_t pd_uuid[ATT_UUID_SIZE] = IRONOS_BULK_UUID(IRONOS_BULK_PD);
-static const uint8_t set_temperature_uuid[ATT_UUID_SIZE] = IRONOS_SETTINGS_UUID(IRONOS_SET_TEMPERATURE);
-static const uint8_t settings_uuid[ATT_UUID_SIZE] = IRONOS_BULK_UUID(IRONOS_BULK_SETTINGS);
-static const uint8_t dock_uuid[ATT_UUID_SIZE] = IRONOS_BULK_UUID(IRONOS_BULK_DOCK);
+static char line_buf[LINE_SIZE];
+static struct scpi_out line = { line_buf, sizeof(line_buf), 0 };
+static uint16_t line_sent;                  /* bytes of the line written */
+static bool awaiting;                       /* a line is out, its reply not complete */
+static char reply_buf[REPLY_SIZE];
+static struct scpi_line reply = { reply_buf, sizeof(reply_buf), 0, false, false, 0, 0, 0 };
 
-static uint32_t get_u32(const uint8_t *p)
-{
-    return p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
-}
+/* What the line out asks and writes: its reply's parts, in order, are *IDN?'s, :MEAS?'s, :PD?'s and :SYST:ERR?'s. */
+static struct {
+    bool idn, pd, err;
+    bool dock, settings, temp;
+    bool dock_in;
+    uint16_t temp_c;
+} asked;
 
-/* The GATT procedures are over, or could not go on: a waiting write goes out at once, the telemetry is read again soon. */
-static void gatt_idle(void)
-{
-    step = STEP_IDLE;
-    first_pass = false;
-    if (link_state.connected) {
-        tmos_start_task(station_task, TEL_READ_EVT, TEL_PERIOD);
-        if (write_pending || settings_pending || dock_pending) {
-            tmos_set_event(station_task, WRITE_EVT);
-        }
-    }
-}
+static const uint8_t nus_service_uuid[ATT_UUID_SIZE] = NUS_UUID(NUS_SERVICE);
+static const uint8_t nus_rx_uuid[ATT_UUID_SIZE] = NUS_UUID(NUS_RX);
+static const uint8_t nus_tx_uuid[ATT_UUID_SIZE] = NUS_UUID(NUS_TX);
 
 static void scan(void)
 {
     if (!searching_logged) {
         searching_logged = true;
-        log_printf("ble: scanning for the IronOS Bulk service\n");
+        log_printf("ble: scanning for " TS1C_NAME_PREFIX "... with NUS\n");
     }
     found = false;
+    named = false;
     GAPRole_CentralStartDiscovery(DEVDISC_MODE_ALL, TRUE, FALSE);
 }
 
-/* Advertising or scan response data: does it list the Bulk service UUID? */
-static bool adv_has_bulk_service(const gapDeviceInfoEvent_t *info)
+/* Advertising or scan response data: does it carry a TS1C- name, does it list the NUS UUID? */
+static void adv_parse(const gapDeviceInfoEvent_t *info, bool *name, bool *nus)
 {
     const uint8_t *p = info->pEvtData;
     const uint8_t *end = p + info->dataLen;
-    bool has = false;
+    const unsigned prefix = sizeof(TS1C_NAME_PREFIX) - 1u;
 
+    *name = *nus = false;
     while (p + 1 < end && p[0] != 0 && p + 1 + p[0] <= end) {
         uint8_t type = p[1];
         uint8_t len = p[0] - 1u;
@@ -145,70 +133,205 @@ static bool adv_has_bulk_service(const gapDeviceInfoEvent_t *info)
 
         if (type == GAP_ADTYPE_128BIT_MORE || type == GAP_ADTYPE_128BIT_COMPLETE) {
             for (uint8_t i = 0; i + ATT_UUID_SIZE <= len; i += ATT_UUID_SIZE) {
-                if (tmos_memcmp(&data[i], bulk_service_uuid, ATT_UUID_SIZE)) {
-                    has = true;
+                if (tmos_memcmp(&data[i], nus_service_uuid, ATT_UUID_SIZE)) {
+                    *nus = true;
                 }
             }
+        } else if ((type == GAP_ADTYPE_LOCAL_NAME_COMPLETE || type == GAP_ADTYPE_LOCAL_NAME_SHORT) && len >= prefix
+                   && tmos_memcmp(data, TS1C_NAME_PREFIX, prefix)) {
+            *name = true;
         }
         p += 1 + p[0];
     }
-    return has;
 }
 
-/* The first step of the reads of a link: the Bulk service. */
+/* The first step of a link: NUS. */
 static void discover_service(void)
 {
     service_start = service_end = 0;
-    device_id_read = false;
     step = STEP_SERVICE;
-    if (GATT_DiscPrimaryServiceByUUID(conn_handle, (uint8_t *)bulk_service_uuid, ATT_UUID_SIZE, station_task) != SUCCESS) {
+    if (GATT_DiscPrimaryServiceByUUID(conn_handle, (uint8_t *)nus_service_uuid, ATT_UUID_SIZE, station_task) != SUCCESS) {
         log_printf("ble: service discovery could not start\n");
         step = STEP_IDLE;
     }
 }
 
-/* Reads the characteristic of the UUID found between the handles start and end. */
-static void read_by_uuid(const uint8_t *uuid, uint16_t start, uint16_t end)
-{
-    attReadByTypeReq_t req;
+/* ---- Lines out ---------------------------------------------------------------- */
 
-    req.startHandle = start;
-    req.endHandle = end;
-    req.type.len = ATT_UUID_SIZE;
-    tmos_memcpy(req.type.uuid, uuid, ATT_UUID_SIZE);
-    if (GATT_ReadUsingCharUUID(conn_handle, &req, station_task) != SUCCESS) {
-        log_printf("ble: read by UUID could not start\n");
-        gatt_idle();
+/* The rest of the line, in writes without response of the ATT MTU less 3; one that finds no buffer goes SEND_RETRY later. */
+static void send_line(void)
+{
+    while (line_sent < line.len) {
+        attWriteReq_t req;
+        uint16_t max = ATT_GetMTU(conn_handle) - 3u;
+        uint16_t n = line.len - line_sent < max ? line.len - line_sent : max;
+        bStatus_t status;
+
+        req.handle = rx_handle;
+        req.len = n;
+        req.sig = FALSE;
+        req.cmd = TRUE;
+        req.pValue = GATT_bm_alloc(conn_handle, ATT_WRITE_CMD, n, NULL, 0);
+        if (req.pValue == NULL) {
+            tmos_start_task(station_task, SEND_EVT, SEND_RETRY);
+            return;
+        }
+        tmos_memcpy(req.pValue, &line.buf[line_sent], n);
+        status = GATT_WriteNoRsp(conn_handle, &req);
+        if (status != SUCCESS) {
+            GATT_bm_free((gattMsg_t *)&req, ATT_WRITE_CMD);
+            if (status == MSG_BUFFER_NOT_AVAIL || status == bleMemAllocError) {
+                tmos_start_task(station_task, SEND_EVT, SEND_RETRY);
+            } else {
+                log_printf("ble: write error 0x%02x\n", (unsigned)status);    /* the link is going: its end cleans up */
+            }
+            return;
+        }
+        line_sent += n;
     }
 }
 
-static void log_bulk(uint16_t len, uint8_t reads)
+/* The settings the iron takes (enum ts1c_set) from the station's settings. */
+static void put_settings(void)
 {
-    uint32_t v[IRONOS_BULK_COUNT];
+    /* after Idle Time in the dock the iron holds the lower of Preheat Temp and Idle Temp */
+    uint16_t preheat = ui_station_dock_idle() && station_settings.idle_c < station_settings.preheat_c
+                       ? station_settings.idle_c : station_settings.preheat_c;
 
-    for (unsigned i = 0; i < IRONOS_BULK_COUNT; i++) {
-        v[i] = get_u32(&bulk[i * 4u]);
-    }
-    log_printf("ble: BulkData %u bytes in %u reads: tip %lu set %lu vin %lu handle %lu pwm %lu src %lu res %lu\n",
-               (unsigned)len, (unsigned)reads, v[IRONOS_BULK_TIP_C], v[IRONOS_BULK_SETPOINT_C],
-               v[IRONOS_BULK_INPUT_DV], v[IRONOS_BULK_HANDLE_DC], v[IRONOS_BULK_PWM], v[IRONOS_BULK_SOURCE],
-               v[IRONOS_BULK_TIP_RES_DOHM]);
-    log_printf("ble:   uptime %lu x0.1 s, move %lu max %lu uv %lu hall %lu mode %lu power %lu\n",
-               v[IRONOS_BULK_UPTIME_DS], v[IRONOS_BULK_MOVEMENT_DS], v[IRONOS_BULK_MAX_C], v[IRONOS_BULK_TIP_UV],
-               v[IRONOS_BULK_HALL], v[IRONOS_BULK_MODE], v[IRONOS_BULK_POWER_DW]);
+    scpi_put(&line, ":SETT:PREHEAT ");
+    scpi_put_uint(&line, preheat);
+    scpi_put(&line, ";:SETT:OFF ");
+    scpi_put_uint(&line, IRON_OFF_S);
+    scpi_put(&line, ";:SETT:BOOST ");
+    scpi_put_uint(&line, station_settings.boost_c);
+    scpi_put_char(&line, ';');
 }
 
-static void log_tel(uint16_t len, uint8_t reads)
+/* Makes the next line and starts it, if the link is ready and no line is out. */
+static void poll(void)
 {
-    int32_t v[TS1C_TEL_COUNT];
-
-    for (unsigned i = 0; i < TS1C_TEL_COUNT; i++) {
-        v[i] = (int32_t)get_u32(&tel[i * 4u]);
+    if (!ready || awaiting) {
+        return;
     }
-    log_printf("ble: telemetry %u bytes in %u reads: uptime %ld x0.1 s, vin %ld dock %ld vbus %ld vbat %ld mV, ibus %ld ibat %ld mA"
-               " sc_ok %ld\n", (unsigned)len, (unsigned)reads, v[TS1C_TEL_UPTIME_DS], v[TS1C_TEL_VIN_MV], v[TS1C_TEL_DOCK_MV],
-               v[TS1C_TEL_VBUS_MV], v[TS1C_TEL_VBAT_MV], v[TS1C_TEL_IBUS_MA], v[TS1C_TEL_IBAT_MA],
-               v[TS1C_TEL_SC_OK]);
+    tmos_stop_task(station_task, POLL_EVT);
+    tmos_memset(&asked, 0, sizeof(asked));
+    line.len = 0;
+    line_sent = 0;
+    if (dock_pending) {
+        dock_pending = false;
+        asked.dock = true;
+        asked.dock_in = dock_station_iron_in();
+        scpi_put(&line, ":DOCK ");
+        scpi_put_bool(&line, asked.dock_in);
+        scpi_put_char(&line, ',');
+        scpi_put_uint(&line, pd_contract_mv());
+        scpi_put_char(&line, ',');
+        scpi_put_uint(&line, pd_budget_ma());
+        scpi_put_char(&line, ',');
+        scpi_put_bool(&line, ui_station_asleep());
+        scpi_put_char(&line, ';');
+    }
+    if (settings_pending) {
+        settings_pending = false;
+        asked.settings = true;
+        put_settings();
+    }
+    if (write_pending) {
+        write_pending = false;
+        asked.temp = true;
+        asked.temp_c = write_value;
+        scpi_put(&line, ":TEMP ");
+        scpi_put_uint(&line, write_value);
+        scpi_put_char(&line, ';');
+    }
+    if (first_line) {
+        first_line = false;
+        asked.idn = true;
+        scpi_put(&line, "*IDN?;");
+    }
+    scpi_put(&line, ":MEAS?");
+    if (pair_station_ours(peer_addr) && (uint32_t)(TMOS_GetSystemClock() - pd_asked_at) >= PD_PERIOD) {
+        pd_asked_at = TMOS_GetSystemClock();
+        asked.pd = true;
+        scpi_put(&line, ";:PD?");
+    }
+    if (asked.dock || asked.settings || asked.temp) {
+        asked.err = true;
+        scpi_put(&line, ";:SYST:ERR?");
+    }
+    scpi_end_line(&line);
+    awaiting = true;
+    tmos_start_task(station_task, REPLY_TIMEOUT_EVT, REPLY_TIMEOUT);
+    send_line();
+}
+
+/* The line's reply is over or given up: the next line TEL_PERIOD later, at once if a write waits. */
+static void reply_over(void)
+{
+    awaiting = false;
+    tmos_stop_task(station_task, REPLY_TIMEOUT_EVT);
+    if (dock_pending || settings_pending || write_pending) {
+        tmos_set_event(station_task, POLL_EVT);
+    } else {
+        tmos_start_task(station_task, POLL_EVT, TEL_PERIOD);
+    }
+}
+
+/* ---- Replies in ----------------------------------------------------------------- */
+
+static bool name_is(const char *name, const char *p, const char *end)
+{
+    for (; p < end && *name != '\0'; p++, name++) {
+        if (*p != *name) {
+            return false;
+        }
+    }
+    return p == end && *name == '\0';
+}
+
+/*
+ * Fields NAME=value, ',' between them, in [p, end) into words[] by names[] (count of them, 32 at most); a name that is
+ * not there is passed over. true if every one of the names came with a number.
+ */
+static bool take_fields(const char *p, const char *end, const char *const *names, unsigned count, int32_t *words)
+{
+    uint32_t seen = 0;
+
+    for (unsigned field = 0; p < end; field++) {
+        const char *stop = p, *eq = NULL;
+        unsigned k;
+
+        for (; stop < end && *stop != ','; stop++) {
+            if (*stop == '=' && eq == NULL) {
+                eq = stop;
+            }
+        }
+        if (eq == NULL) {
+            return false;
+        }
+        /* the iron sends them in the enum's order: that one first */
+        k = field < count && name_is(names[field], p, eq) ? field : 0;
+        while (k < count && !name_is(names[k], p, eq)) {
+            k++;
+        }
+        if (k < count) {
+            if (!scpi_parse_int(eq + 1, (unsigned)(stop - eq - 1), &words[k])) {
+                return false;
+            }
+            seen |= 1u << k;
+        }
+        p = stop + 1;
+    }
+    return seen == (count < 32u ? (1u << count) - 1u : 0xFFFFFFFFu);
+}
+
+static void log_tel(void)
+{
+    const int32_t *v = link_state.tel;
+
+    log_printf("ble: telemetry: uptime %ld x0.1 s, vin %ld dock %ld vbus %ld vbat %ld mV, ibus %ld ibat %ld mA sc_ok %ld\n",
+               v[TS1C_TEL_UPTIME_DS], v[TS1C_TEL_VIN_MV], v[TS1C_TEL_DOCK_MV], v[TS1C_TEL_VBUS_MV], v[TS1C_TEL_VBAT_MV],
+               v[TS1C_TEL_IBUS_MA], v[TS1C_TEL_IBAT_MA], v[TS1C_TEL_SC_OK]);
     log_printf("ble:   tip %ld handle %ld supercap %ld chip %ld x0.1 C, tip %ld uV, bc %ld, charge state %ld"
                " vinreg %ld mV ibus_lim %ld mA\n", v[TS1C_TEL_TIP_DC], v[TS1C_TEL_HANDLE_DC],
                v[TS1C_TEL_SUPERCAP_DC], v[TS1C_TEL_CHIP_DC], v[TS1C_TEL_TIP_UV], v[TS1C_TEL_BC_LVL],
@@ -220,18 +343,26 @@ static void log_tel(uint16_t len, uint8_t reads)
 }
 
 /*
- * Decodes tel into the state the user interface reads; the first reading of a link makes it linked. A reading after a
- * write has ended shows its result, so the write is no longer busy unless another one waits.
+ * :MEAS?'s fields into the state the user interface reads; the first reading of a link makes it linked. A reading
+ * after a :TEMP shows its result, so the write is no longer busy unless another one waits.
  */
-static void store_tel(void)
+static void take_tel(const char *p, const char *end)
 {
+    int32_t tel[TS1C_TEL_COUNT];
+
     if (terminating) {
         return;                         /* the link is being ended: nothing of it is stored */
     }
-    for (unsigned i = 0; i < TS1C_TEL_COUNT; i++) {
-        link_state.tel[i] = (int32_t)get_u32(&tel[i * 4u]);
+    if (!take_fields(p, end, ts1c_tel_names, TS1C_TEL_COUNT, tel)) {
+        log_printf("ble: telemetry not taken: %u bytes\n", (unsigned)(end - p));
+        return;
     }
+    tmos_memcpy(link_state.tel, tel, sizeof(tel));
     link_state.tel_seq++;
+    if (!tel_logged) {
+        tel_logged = true;
+        log_tel();
+    }
     if (!pair_station_ours(peer_addr)) {
         return;                         /* a stranger under check (pair_station.c) is not shown */
     }
@@ -243,174 +374,155 @@ static void store_tel(void)
     link_state.seq++;
 }
 
-/* Decodes pd into the iron's PD snapshot of the link for the user interface. */
-static void store_pd(void)
+/* :PD?'s fields into the iron's PD snapshot of the link for the user interface. */
+static void take_pd(const char *p, const char *end)
 {
-    if (!pair_station_ours(peer_addr)) {
+    int32_t pd[TS1C_PDW_COUNT];
+
+    if (terminating || !pair_station_ours(peer_addr)) {
         return;
     }
-    for (unsigned i = 0; i < TS1C_PDW_COUNT; i++) {
-        link_state.pd[i] = (int32_t)get_u32(&pd[i * 4u]);
+    if (!take_fields(p, end, ts1c_pdw_names, TS1C_PDW_COUNT, pd)) {
+        log_printf("ble: PD snapshot not taken: %u bytes\n", (unsigned)(end - p));
+        return;
     }
+    tmos_memcpy(link_state.pd, pd, sizeof(pd));
     link_state.pd_valid = true;
 }
 
-enum { READ_BULK, READ_TEL, READ_PD };
-
-/*
- * The characteristics read by a long read after DeviceID, in this order; each is logged by its log() once complete,
- * in the first reading of a link only (never if log is NULL), and handed to its store() if it has one.
- */
-static const struct long_read {
-    const uint8_t *uuid;
-    uint8_t *buf;
-    uint16_t size;
-    const char *name;
-    void (*log)(uint16_t len, uint8_t reads);
-    void (*store)(void);
-} long_reads[] = {
-    [READ_BULK] = { bulk_data_uuid, bulk, sizeof(bulk), "BulkData", log_bulk, NULL },
-    [READ_TEL] = { telemetry_uuid, tel, sizeof(tel), "telemetry", log_tel, store_tel },
-    [READ_PD] = { pd_uuid, pd, sizeof(pd), "PD snapshot", NULL, store_pd },
-};
-
-/* Long read of the characteristic at handle into long_reads[read_index].buf. */
-static void long_read(uint16_t handle)
+/* :SYST:ERR?'s <code>,"<text>": an error logged; without one the line's writes are. */
+static void take_err(const char *p, const char *end)
 {
-    attReadBlobReq_t req;
+    const char *comma = p;
+    int32_t code;
 
-    read_len = 0;
-    read_count = 0;
-    req.handle = handle;
-    req.offset = 0;
-    if (read_index == READ_PD) {
-        pd_read_at = TMOS_GetSystemClock();
+    while (comma < end && *comma != ',') {
+        comma++;
     }
-    step = STEP_READ_DATA;
-    if (GATT_ReadLongCharValue(conn_handle, &req, station_task) != SUCCESS) {
-        log_printf("ble: long read could not start\n");
-        gatt_idle();
-    }
-}
-
-/* Starts the long_reads[] entry i: its handle by UUID first; past the last entry the sequence ends. */
-static void start_read(unsigned i)
-{
-    read_index = i;
-    if (i >= sizeof(long_reads) / sizeof(long_reads[0])) {
-        gatt_idle();
+    if (!scpi_parse_int(p, (unsigned)(comma - p), &code) || code != 0) {
+        log_printf("ble: iron error ");
+        log_write(p, (size_t)(end - p));
+        log_write("\n", 1);
         return;
     }
-    first_pass = true;
-    read_handle = 0;
-    step = STEP_READ_HANDLE;
-    read_by_uuid(long_reads[i].uuid, service_start, service_end);
-}
-
-/*
- * A long read has ended. In the first pass of the link the next long_reads[] entry follows; later, after a telemetry
- * read, the PD snapshot if a second has passed since its last read began, otherwise (and after the snapshot) the GATT
- * procedures are idle.
- */
-static void read_done(void)
-{
-    if (first_pass) {
-        start_read(read_index + 1u);
-    } else if (read_index == READ_TEL && pd_handle != 0 && (uint32_t)(TMOS_GetSystemClock() - pd_read_at) >= PD_PERIOD) {
-        read_index = READ_PD;
-        long_read(pd_handle);
-    } else {
-        gatt_idle();
+    if (asked.dock) {
+        log_printf("ble: dock %u written\n", (unsigned)asked.dock_in);
+    }
+    if (asked.settings) {
+        log_printf("ble: settings written\n");
+    }
+    if (asked.temp) {
+        log_printf("ble: temp %u written\n", (unsigned)asked.temp_c);
     }
 }
 
-/* Writes the len bytes of value to the characteristic at handle; true if the request went out. */
-static bool write_request(uint16_t handle, const uint8_t *value, uint8_t len)
+/* A reply line: its parts, split at the ';' outside quotes, to the queries of the line in their order. */
+static void take_reply(const char *p, unsigned len)
 {
-    attWriteReq_t req;
+    const char *end = p + len;
+    const char *part[4], *part_end[4];
+    unsigned parts = 0;
+    unsigned want = 1u + asked.idn + asked.pd + asked.err;
+    unsigned k = 0;
+    bool quoted = false;
 
-    req.cmd = FALSE;
-    req.sig = FALSE;
-    req.handle = handle;
-    req.len = len;
-    req.pValue = GATT_bm_alloc(conn_handle, ATT_WRITE_REQ, req.len, NULL, 0);
-    if (req.pValue == NULL) {
-        return false;
+    for (const char *q = p; ; q++) {
+        if (q == end || (*q == ';' && !quoted)) {
+            if (parts < 4u) {
+                part[parts] = p;
+                part_end[parts] = q;
+            }
+            parts++;
+            p = q + 1;
+            if (q == end) {
+                break;
+            }
+        } else if (*q == '"') {
+            quoted = !quoted;
+        }
     }
-    tmos_memcpy(req.pValue, value, len);
-    if (GATT_WriteCharValue(conn_handle, &req, station_task) == SUCCESS) {
-        return true;
-    }
-    GATT_bm_free((gattMsg_t *)&req, ATT_WRITE_REQ);
-    return false;
-}
-
-/* The settings words the iron takes (enum ts1c_set) from the station's settings, u16 LE each. */
-static void settings_words(uint8_t out[TS1C_SET_SIZE])
-{
-    uint16_t w[TS1C_SET_COUNT];
-
-    /* after Idle Time in the dock the iron holds the lower of Preheat Temp and Idle Temp */
-    w[TS1C_SET_PREHEAT_C] = ui_station_dock_idle() && station_settings.idle_c < station_settings.preheat_c
-                            ? station_settings.idle_c : station_settings.preheat_c;
-    w[TS1C_SET_BOOST_C] = station_settings.boost_c;
-    w[TS1C_SET_OFF_S] = IRON_OFF_S;
-    for (unsigned i = 0; i < TS1C_SET_COUNT; i++) {
-        out[2u * i] = w[i] & 0xFFu;
-        out[2u * i + 1u] = w[i] >> 8;
-    }
-}
-
-/*
- * Sends a waiting write, the dock sensor first (the iron decides "docked" by it), then the settings, then
- * SetTemperature, if the link is up and idle; otherwise, or if it cannot start, it stays waiting.
- */
-static void write_start(void)
-{
-    if (conn_handle == GAP_CONNHANDLE_INIT || step != STEP_IDLE) {
+    if (parts != want) {
+        log_printf("ble: reply of %u parts to %u queries\n", parts, want);
         return;
     }
-    if (dock_pending) {
-        uint16_t w[TS1C_DOCKW_COUNT];
-        uint8_t value[TS1C_DOCKW_SIZE];
+    if (asked.idn) {
+        log_printf("ble: iron ");
+        log_write(part[k], (size_t)(part_end[k] - part[k]));
+        log_write("\n", 1);
+        k++;
+    }
+    if (asked.temp) {
+        write_done = true;              /* the telemetry of this reply shows it */
+    }
+    take_tel(part[k], part_end[k]);
+    k++;
+    if (asked.pd) {
+        take_pd(part[k], part_end[k]);
+        k++;
+    }
+    if (asked.err) {
+        take_err(part[k], part_end[k]);
+    }
+}
 
-        w[TS1C_DOCKW_IN] = dock_station_iron_in() ? 1u : 0u;
-        w[TS1C_DOCKW_MV] = (uint16_t)pd_contract_mv();
-        w[TS1C_DOCKW_BUDGET_MA] = (uint16_t)pd_budget_ma();
-        w[TS1C_DOCKW_SLEEP] = ui_station_asleep() ? 1u : 0u;
-        for (unsigned i = 0; i < TS1C_DOCKW_COUNT; i++) {
-            value[2u * i] = w[i] & 0xFFu;
-            value[2u * i + 1u] = w[i] >> 8;
+/* A notification of TX: its bytes to the reply line. */
+static void notified(const attHandleValueNoti_t *noti)
+{
+    if (noti->handle != tx_handle) {
+        return;
+    }
+    for (uint16_t i = 0; i < noti->len; i++) {
+        if (!scpi_line_feed(&reply, noti->pValue[i])) {
+            continue;
         }
-        if (write_request(dock_handle, value, sizeof(value))) {
-            dock_pending = false;
-            dock_written = value[0];
-            step = STEP_WRITE_DOCK;
-        }
-    } else if (settings_pending) {
-        uint8_t value[TS1C_SET_SIZE];
-
-        settings_words(value);
-        if (write_request(settings_handle, value, sizeof(value))) {
-            settings_pending = false;
-            step = STEP_WRITE_SETTINGS;
-        }
-    } else if (write_pending) {
-        uint8_t value[2] = { write_value & 0xFFu, write_value >> 8 };
-
-        if (write_request(set_handle, value, sizeof(value))) {
-            write_pending = false;
-            written_value = write_value;
-            step = STEP_WRITE;
+        if (!awaiting) {
+            log_printf("ble: reply without a line, dropped\n");    /* one that came after its time ran out */
+        } else if (reply.overrun) {
+            log_printf("ble: reply over %u bytes, dropped\n", (unsigned)REPLY_SIZE);
+            reply_over();
+        } else {
+            take_reply(reply.buf, reply.len);
+            reply_over();
         }
     }
 }
 
+/* ---- The link ----------------------------------------------------------------- */
+
+/* Reads the attribute of the UUID found between the handles start and end. */
+static void read_by_uuid(const uint8_t *uuid, uint8_t len, uint16_t start, uint16_t end)
+{
+    attReadByTypeReq_t req;
+
+    req.startHandle = start;
+    req.endHandle = end;
+    req.type.len = len;
+    tmos_memcpy(req.type.uuid, uuid, len);
+    if (GATT_ReadUsingCharUUID(conn_handle, &req, station_task) != SUCCESS) {
+        log_printf("ble: read by UUID could not start\n");
+        step = STEP_IDLE;
+    }
+}
+
+/* TX's notifications are on: the first line goes, and to the paired iron the dock word and the settings with it. */
+static void link_ready(void)
+{
+    step = STEP_IDLE;
+    ready = true;
+    first_line = true;
+    tel_logged = false;
+    pd_asked_at = TMOS_GetSystemClock() - PD_PERIOD;
+    if (pair_station_ours(peer_addr)) {
+        dock_pending = true;            /* an iron not yet paired gets them when it is (pair_station.c) */
+        settings_pending = true;
+    }
+    poll();
+}
+
 /*
- * One step of the read sequence per response. A step that cannot go on ends in STEP_IDLE, except that a
- * characteristic that is missing, short or failed in its long read is logged and then, in the first pass, the next
- * long_reads[] entry follows, later read_done(). A read by UUID delivers its data first and then one more ATT_READ_BY_TYPE_RSP without pairs that
- * ends the procedure (bleProcedureComplete); the next request goes out only after that.
+ * One step of the link's setup per response; a step that cannot go on logs why and leaves the link without lines. A
+ * read by type delivers its data first and then one more ATT_READ_BY_TYPE_RSP without pairs that ends the procedure
+ * (bleProcedureComplete); the next request goes out only after that.
  */
 static void gatt_message(gattMsgEvent_t *msg)
 {
@@ -420,6 +532,10 @@ static void gatt_message(gattMsgEvent_t *msg)
                                        && (msg->hdr.status != SUCCESS || msg->msg.readByTypeRsp.numPairs == 0));
 
     if (msg->connHandle != conn_handle) {
+        return;
+    }
+    if (msg->method == ATT_HANDLE_VALUE_NOTI) {
+        notified(&msg->msg.handleValueNoti);
         return;
     }
     if (error && step != STEP_IDLE) {
@@ -442,157 +558,88 @@ static void gatt_message(gattMsgEvent_t *msg)
         }
         if (error || (msg->method == ATT_FIND_BY_TYPE_VALUE_RSP && msg->hdr.status == bleProcedureComplete)) {
             if (service_start == 0) {
-                log_printf("ble: no Bulk service\n");
+                log_printf("ble: no NUS service\n");
                 step = STEP_IDLE;
             } else {
-                log_printf("ble: Bulk service, handles 0x%04x-0x%04x\n", service_start, service_end);
-                step = STEP_DEVICE_ID;
-                read_by_uuid(device_id_uuid, service_start, service_end);
+                log_printf("ble: NUS service, handles 0x%04x-0x%04x\n", service_start, service_end);
+                rx_handle = tx_handle = 0;
+                step = STEP_CHARS;
+                if (GATT_DiscAllChars(conn_handle, service_start, service_end, station_task) != SUCCESS) {
+                    log_printf("ble: characteristic discovery could not start\n");
+                    step = STEP_IDLE;
+                }
             }
         }
         break;
 
-    case STEP_DEVICE_ID:
-        if (has_pairs && msg->msg.readByTypeRsp.len >= 2u + 8u) {
-            const uint8_t *id = msg->msg.readByTypeRsp.pDataList + 2;
+    case STEP_CHARS:
+        /* each pair: the declaration's handle, the properties, the value's handle, the UUID */
+        if (has_pairs && msg->msg.readByTypeRsp.len == 5u + ATT_UUID_SIZE) {
+            for (uint16_t i = 0; i < msg->msg.readByTypeRsp.numPairs; i++) {
+                const uint8_t *d = msg->msg.readByTypeRsp.pDataList + i * (5u + ATT_UUID_SIZE);
+                uint16_t value = BUILD_UINT16(d[3], d[4]);
 
-            log_printf("ble: DeviceID 0x%08lx%08lx\n", get_u32(id + 4), get_u32(id));
-            device_id_read = true;
+                if (tmos_memcmp(d + 5, nus_rx_uuid, ATT_UUID_SIZE)) {
+                    rx_handle = value;
+                } else if (tmos_memcmp(d + 5, nus_tx_uuid, ATT_UUID_SIZE)) {
+                    tx_handle = value;
+                }
+            }
         }
         if (read_by_type_done) {
-            if (!device_id_read) {
-                log_printf("ble: no DeviceID\n");
+            if (rx_handle == 0 || tx_handle == 0) {
+                log_printf("ble: no NUS RX or TX\n");
                 step = STEP_IDLE;
             } else {
-                set_handle = 0;
-                step = STEP_SET_HANDLE;
-                read_by_uuid(set_temperature_uuid, 0x0001u, 0xFFFFu);   /* the Settings service is another one */
+                static const uint8_t cccd_uuid[ATT_BT_UUID_SIZE] = {
+                    LO_UINT16(GATT_CLIENT_CHAR_CFG_UUID), HI_UINT16(GATT_CLIENT_CHAR_CFG_UUID)
+                };
+
+                cccd_handle = 0;
+                step = STEP_CCCD;
+                read_by_uuid(cccd_uuid, ATT_BT_UUID_SIZE, tx_handle + 1u, service_end);
             }
         }
         break;
 
-    case STEP_SET_HANDLE:
-        if (has_pairs) {
-            set_handle = BUILD_UINT16(msg->msg.readByTypeRsp.pDataList[0], msg->msg.readByTypeRsp.pDataList[1]);
+    case STEP_CCCD:
+        if (has_pairs && cccd_handle == 0) {
+            cccd_handle = BUILD_UINT16(msg->msg.readByTypeRsp.pDataList[0], msg->msg.readByTypeRsp.pDataList[1]);
         }
         if (read_by_type_done) {
-            if (set_handle == 0) {
-                log_printf("ble: no SetTemperature, writes refused\n");
-            }
-            settings_handle = 0;
-            step = STEP_SETTINGS_HANDLE;
-            read_by_uuid(settings_uuid, service_start, service_end);
-        }
-        break;
+            attWriteReq_t req;
 
-    case STEP_SETTINGS_HANDLE:
-        if (has_pairs) {
-            settings_handle = BUILD_UINT16(msg->msg.readByTypeRsp.pDataList[0], msg->msg.readByTypeRsp.pDataList[1]);
-        }
-        if (read_by_type_done) {
-            if (settings_handle == 0) {
-                log_printf("ble: no settings characteristic, settings not sent\n");
-            } else if (pair_station_ours(peer_addr)) {
-                settings_pending = true;        /* goes out when this pass of the link ends; an iron not yet paired gets it when it is */
-            }
-            dock_handle = 0;
-            step = STEP_DOCK_HANDLE;
-            read_by_uuid(dock_uuid, service_start, service_end);
-        }
-        break;
-
-    case STEP_DOCK_HANDLE:
-        if (has_pairs) {
-            dock_handle = BUILD_UINT16(msg->msg.readByTypeRsp.pDataList[0], msg->msg.readByTypeRsp.pDataList[1]);
-        }
-        if (read_by_type_done) {
-            if (dock_handle == 0) {
-                log_printf("ble: no dock characteristic, dock state not sent\n");
-            } else if (pair_station_ours(peer_addr)) {
-                dock_pending = true;            /* before the settings; likewise */
-            }
-            start_read(READ_BULK);
-        }
-        break;
-
-    case STEP_WRITE:
-        if (msg->method == ATT_WRITE_RSP) {
-            log_printf("ble: SetTemperature %u written\n", (unsigned)written_value);
-        }
-        if (error || msg->method == ATT_WRITE_RSP) {
-            write_done = true;
-            read_index = READ_TEL;      /* the screen shows the result */
-            long_read(tel_handle);
-        }
-        break;
-
-    case STEP_WRITE_SETTINGS:
-        if (msg->method == ATT_WRITE_RSP) {
-            log_printf("ble: settings written\n");
-        }
-        if (error || msg->method == ATT_WRITE_RSP) {
-            gatt_idle();
-        }
-        break;
-
-    case STEP_WRITE_DOCK:
-        if (msg->method == ATT_WRITE_RSP) {
-            log_printf("ble: dock %u written\n", (unsigned)dock_written);
-        }
-        if (error || msg->method == ATT_WRITE_RSP) {
-            gatt_idle();
-        }
-        break;
-
-    case STEP_READ_HANDLE:
-        if (has_pairs) {
-            read_handle = BUILD_UINT16(msg->msg.readByTypeRsp.pDataList[0], msg->msg.readByTypeRsp.pDataList[1]);
-        }
-        if (read_by_type_done) {
-            if (read_handle == 0) {
-                log_printf("ble: no %s\n", long_reads[read_index].name);
-                start_read(read_index + 1u);
+            if (cccd_handle == 0) {
+                log_printf("ble: no CCCD of NUS TX\n");
+                step = STEP_IDLE;
                 break;
             }
-            if (read_index == READ_TEL) {
-                tel_handle = read_handle;
-            } else if (read_index == READ_PD) {
-                pd_handle = read_handle;
+            req.cmd = FALSE;
+            req.sig = FALSE;
+            req.handle = cccd_handle;
+            req.len = 2;
+            req.pValue = GATT_bm_alloc(conn_handle, ATT_WRITE_REQ, req.len, NULL, 0);
+            step = STEP_IDLE;
+            if (req.pValue != NULL) {
+                req.pValue[0] = LO_UINT16(GATT_CLIENT_CFG_NOTIFY);
+                req.pValue[1] = HI_UINT16(GATT_CLIENT_CFG_NOTIFY);
+                if (GATT_WriteCharValue(conn_handle, &req, station_task) == SUCCESS) {
+                    step = STEP_NOTIFY;
+                    break;
+                }
+                GATT_bm_free((gattMsg_t *)&req, ATT_WRITE_REQ);
             }
-            long_read(read_handle);
+            log_printf("ble: CCCD write could not start\n");
         }
         break;
 
-    case STEP_READ_DATA: {
-        const struct long_read *r = &long_reads[read_index];
-
-        if (msg->method == ATT_READ_BLOB_RSP) {
-            uint16_t n = msg->msg.readBlobRsp.len;
-
-            if (n > r->size - read_len) {
-                n = r->size - read_len;
-            }
-            tmos_memcpy(&r->buf[read_len], msg->msg.readBlobRsp.pValue, n);
-            read_len += n;
-            if (msg->msg.readBlobRsp.len != 0) {
-                read_count++;
-            }
-        }
-        if (error || (msg->method == ATT_READ_BLOB_RSP && msg->hdr.status != SUCCESS)) {
-            if (read_len == r->size) {
-                if (first_pass && r->log != NULL) {
-                    r->log(read_len, read_count);
-                }
-                if (r->store != NULL) {
-                    r->store();
-                }
-            } else {
-                log_printf("ble: %s short: %u bytes\n", r->name, (unsigned)read_len);
-            }
-            read_done();
+    case STEP_NOTIFY:
+        if (msg->method == ATT_WRITE_RSP) {
+            link_ready();
+        } else if (error) {
+            step = STEP_IDLE;
         }
         break;
-    }
 
     default:
         break;
@@ -606,15 +653,26 @@ static void central_event(gapRoleEvent_t *event)
         scan();
         break;
 
-    case GAP_DEVICE_INFO_EVENT:
-        if (!found && adv_has_bulk_service(&event->deviceInfo) && pair_station_may_connect(event->deviceInfo.addr)) {
+    case GAP_DEVICE_INFO_EVENT: {
+        const gapDeviceInfoEvent_t *info = &event->deviceInfo;
+        bool name, nus;
+
+        /* the name comes in the advertising, the UUID in the scan response after it */
+        adv_parse(info, &name, &nus);
+        if (name) {
+            tmos_memcpy(named_addr, info->addr, B_ADDR_LEN);
+            named = true;
+        }
+        if (!found && nus && named && tmos_memcmp(named_addr, info->addr, B_ADDR_LEN)
+            && pair_station_may_connect(info->addr)) {
             found = true;
-            tmos_memcpy(peer_addr, event->deviceInfo.addr, B_ADDR_LEN);
-            peer_addr_type = event->deviceInfo.addrType;
-            peer_rssi = event->deviceInfo.rssi;
+            tmos_memcpy(peer_addr, info->addr, B_ADDR_LEN);
+            peer_addr_type = info->addrType;
+            peer_rssi = info->rssi;
             GAPRole_CentralCancelDiscovery();
         }
         break;
+    }
 
     case GAP_DEVICE_DISCOVERY_EVENT:
         if (!found) {
@@ -655,13 +713,13 @@ static void central_event(gapRoleEvent_t *event)
         conn_handle = GAP_CONNHANDLE_INIT;
         terminating = false;
         step = STEP_IDLE;
-        tmos_stop_task(station_task, TEL_READ_EVT);
-        tel_handle = 0;
-        pd_handle = 0;
-        first_pass = false;
-        set_handle = 0;
-        settings_handle = 0;
-        dock_handle = 0;
+        ready = false;
+        awaiting = false;
+        tmos_stop_task(station_task, POLL_EVT);
+        tmos_stop_task(station_task, SEND_EVT);
+        tmos_stop_task(station_task, REPLY_TIMEOUT_EVT);
+        scpi_line_reset(&reply);
+        rx_handle = tx_handle = cccd_handle = 0;
         write_pending = false;
         settings_pending = false;
         dock_pending = false;
@@ -716,17 +774,25 @@ static tmosEvents station_process_event(tmosTaskID task_id, tmosEvents events)
         GAPRole_CentralStartDevice(station_task, &bond_cbs, &role_cbs);
         return events ^ START_DEVICE_EVT;
     }
-    if (events & WRITE_EVT) {
-        write_start();
-        return events ^ WRITE_EVT;
+    if (events & POLL_EVT) {
+        poll();
+        return events ^ POLL_EVT;
     }
-    if (events & TEL_READ_EVT) {
-        write_start();                  /* a write goes first; the telemetry is read after it, or now if it could not start */
-        if (conn_handle != GAP_CONNHANDLE_INIT && step == STEP_IDLE && tel_handle != 0) {
-            read_index = READ_TEL;      /* the handle does not change during a link: no read by UUID */
-            long_read(tel_handle);
+    if (events & SEND_EVT) {
+        send_line();
+        return events ^ SEND_EVT;
+    }
+    if (events & REPLY_TIMEOUT_EVT) {
+        log_printf("ble: no reply in %u ms\n", (unsigned)(REPLY_TIMEOUT * 5u / 8u));
+        scpi_line_reset(&reply);
+        dock_pending |= asked.dock;     /* each write sets a value: sending it again is harmless */
+        settings_pending |= asked.settings;
+        if (asked.temp && !write_pending) {
+            write_pending = true;
+            write_value = asked.temp_c;
         }
-        return events ^ TEL_READ_EVT;
+        reply_over();
+        return events ^ REPLY_TIMEOUT_EVT;
     }
     if (events & LINK_TIMEOUT_EVT) {
         log_printf("ble: connect timed out\n");
@@ -743,34 +809,34 @@ const struct station_link *ble_station_link(void)
 
 bool ble_station_set_temperature(uint16_t c)
 {
-    if (!link_state.linked || set_handle == 0 || !pair_station_ours(peer_addr)) {
+    if (!link_state.linked || !pair_station_ours(peer_addr)) {
         return false;
     }
     write_value = c;
     write_pending = true;
     link_state.write_busy = true;
     link_state.write_c = c;
-    tmos_set_event(station_task, WRITE_EVT);
+    tmos_set_event(station_task, POLL_EVT);
     return true;
 }
 
 bool ble_station_send_settings(void)
 {
-    if (!link_state.connected || settings_handle == 0 || !pair_station_ours(peer_addr)) {
+    if (!ready || !link_state.connected || !pair_station_ours(peer_addr)) {
         return false;
     }
     settings_pending = true;
-    tmos_set_event(station_task, WRITE_EVT);
+    tmos_set_event(station_task, POLL_EVT);
     return true;
 }
 
 bool ble_station_send_dock(void)
 {
-    if (!link_state.connected || dock_handle == 0 || !pair_station_ours(peer_addr)) {
+    if (!ready || !link_state.connected || !pair_station_ours(peer_addr)) {
         return false;
     }
     dock_pending = true;
-    tmos_set_event(station_task, WRITE_EVT);
+    tmos_set_event(station_task, POLL_EVT);
     return true;
 }
 
@@ -802,6 +868,7 @@ void ble_role_init(void)
     GAPBondMgr_SetParameter(GAPBOND_CENT_PAIRING_MODE, sizeof(pairing), &pairing);
     GAPBondMgr_SetParameter(GAPBOND_CENT_BONDING_ENABLED, sizeof(bonding), &bonding);
     GATT_InitClient();
+    GATT_RegisterForInd(station_task);
 
     tmos_set_event(station_task, START_DEVICE_EVT);
 }

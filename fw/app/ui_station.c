@@ -6,8 +6,8 @@
  * its first reading is in.
  *
  * The controls, after the stock station's (docs/station.md 3.4): the encoder moves the target temperature (Work Temp
- * of the settings) by Temp Step a step, in the unit of Temp Unit; 0.5 s after the last step, if the iron is heating,
- * the target is written to it over Bluetooth; with the heat off the home screen shows the target for 2 s where it shows
+ * of the settings) by Temp Step a step, in the unit of Temp Unit; at every step, if the iron is heating, the target is
+ * written to it over Bluetooth (the link sends the newest one with its next line); with the heat off the home screen shows the target for 2 s where it shows
  * OFF. A short press of button A turns the heat off (writes 0) or on (writes the target). Taking the iron out of the dock turns the heat on with the target if it is off. Neither
  * turns it on while neither the station's USB-C source (pd_source_hv()) nor the iron's (its telemetry word PD_HV) offers
  * PD above 5 V and No-PD Heat is Off: the home screen shows NO PD for 2 s where it shows OFF.
@@ -28,8 +28,8 @@
  * selected; Versions, PD and Mobile app have no value, A shows their page instead. Reset shows No or Yes (+ Yes, - No):
  * leaving it with A or B on Yes sets every setting to its default and forgets the paired iron. 10 s without input go
  * home from either mode, except on the Mobile app page, and leave Reset as it was. Every change
- * is saved (settings_station.c); a change of Preheat Temp or Boost Temp is also sent to the iron 0.5 s after the last one
- * (ble_station_send_settings()); Idle Time, Idle Temp and Sleep Time stay on the station, which counts them (below). The temperatures are kept in deg C; in deg F the encoder steps
+ * is saved (settings_station.c); a change of Preheat Temp or Boost Temp is also sent to the iron at once
+ * (ble_station_send_settings(); the link sends the newest values with its next line); Idle Time, Idle Temp and Sleep Time stay on the station, which counts them (below). The temperatures are kept in deg C; in deg F the encoder steps
  * a deg F copy of each, so that a step of 1 deg F is not lost in the rounding. The menu is a list of four rows with
  * their values, a caret on the selected one and a scroll bar; the row being edited has its value between turn marks
  * and a dotted underline; "saved" in the band once a change is saved, and the ceiling named in place of the next row
@@ -80,7 +80,6 @@
 #define DEBOUNCE_TICKS      32u         /* TMOS_GetSystemClock() ticks of 625 us: 20 ms */
 #define LONG_PRESS_TICKS    840u        /* 525 ms: the stock's threshold of a long press */
 #define HOLD_STEP_TICKS     800u        /* 500 ms: a button held past LONG_PRESS_TICKS steps as the encoder this often */
-#define WRITE_DELAY_TICKS   800u        /* 0.5 s after the last encoder step */
 #define MENU_TIMEOUT_TICKS  16000u      /* 10 s without input in the menu go home, except on the Mobile app page */
 #define ANIM_TICKS          400u        /* 250 ms: the redraw tick of an animated home screen */
 #define SHOW_TICKS          3200u       /* 2 s: with the heat off, the target shows this long after the last step */
@@ -112,10 +111,6 @@
 static uint32_t shown_seq;
 static uint32_t sampled_seq;            /* link->seq of the last reading looked at for the history */
 static uint32_t sample_at;              /* the next reading from this tick on goes into the history */
-static bool write_armed;                /* Work Temp goes to the iron at write_at */
-static uint32_t write_at;
-static bool send_armed;                 /* the settings go to the iron at send_at */
-static uint32_t send_at;
 static bool redraw;
 static bool iron_docked;                /* dock_station_iron_in() at the last poll */
 static bool iron_ours_docked;           /* pair_station_docked() at the last poll */
@@ -831,13 +826,12 @@ static void show(const struct station_link *link)
     oled_flush();
 }
 
-/* A setting changed: it is saved, and sent to the iron 0.5 s after the last change if the iron's side of it (iron) did. */
+/* A setting changed: it is saved, and sent to the iron at once if the iron's side of it (iron) did. */
 static void settings_touched(uint32_t now, bool iron)
 {
     settings_station_changed(now);
     if (iron) {
-        send_armed = true;
-        send_at = now + WRITE_DELAY_TICKS;
+        ble_station_send_settings();
     }
     redraw = true;
 }
@@ -860,12 +854,20 @@ static void factory_reset(uint32_t now)
     redraw = true;
 }
 
-/* Work Temp changed: if the iron heats, it gets it 0.5 s after the last change. */
+/*
+ * Work Temp changed: if the iron heats, it gets it at once. The iron's settings go only when Preheat Temp has moved
+ * with it (it is at most Work Temp) since the last look here: a turn of the encoder would otherwise send them, and log
+ * them on both boards, at every step. A stale look only sends them once more.
+ */
 static void work_changed(uint32_t now)
 {
-    write_armed = heat_on(ble_station_link());
-    write_at = now + WRITE_DELAY_TICKS;
-    settings_touched(now, true);
+    static uint16_t preheat_seen;
+
+    if (heat_on(ble_station_link())) {
+        ble_station_set_temperature(station_settings.work_c);
+    }
+    settings_touched(now, station_settings.preheat_c != preheat_seen);
+    preheat_seen = station_settings.preheat_c;
 }
 
 /* One encoder step, +1 or -1, while editing: changes the value of the selected item. */
@@ -991,12 +993,11 @@ static void encoder_step(int dir, uint32_t now)
     work_changed(now);
 }
 
-/* Writes c (0 = off) to the iron at once, dropping a pending encoder write and the target on show. */
+/* Writes c (0 = off) to the iron at once, in place of a setpoint not sent yet, and drops the target on show. */
 static void heat_write(uint16_t c)
 {
     show_target = false;
     show_nopd = false;
-    write_armed = false;
     ble_station_set_temperature(c);
     redraw = true;
 }
@@ -1288,16 +1289,6 @@ void ui_station_poll(uint32_t now_ms)
     if (dock_state() != dock_shown) {
         dock_shown = dock_state();
         redraw = true;                              /* the dock screen or its waiting sign comes or goes */
-    }
-    if (write_armed && reached(now, write_at)) {
-        write_armed = false;
-        if (heat_on(link)) {
-            ble_station_set_temperature(station_settings.work_c);
-        }
-    }
-    if (send_armed && reached(now, send_at)) {
-        send_armed = false;
-        ble_station_send_settings();
     }
     if (menu_item != ITEM_HOME && !(menu_edit && menu_item == ITEM_APP) && reached(now, menu_until)) {
         menu_item = ITEM_HOME;

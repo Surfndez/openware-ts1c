@@ -11,7 +11,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-/* The values BulkData and the telemetry characteristic carry (ble_iron.c), then those charge.c works from. */
+/* The values the telemetry, :MEAS?, carries (cmd_iron.c), then those charge.c works from. */
 struct sense {
     int32_t  tip_dc;                /* tip temperature, 0.1 deg C (stock formula, cold junction and sense_tip_zero() added) */
     int32_t  tip_uv;                /* PA15, the thermocouple amplifier's output, uV */

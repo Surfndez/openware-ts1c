@@ -27,7 +27,7 @@ from PIL import Image, ImageDraw
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BENCH_LOG = os.path.join(ROOT, 'tools', 'screens', 'bench.log')
-IRONOS_H = os.path.join(ROOT, 'fw', 'app', 'ironos.h')
+PROTOCOL_H = os.path.join(ROOT, 'fw', 'app', 'protocol.h')
 UI_STATION_C = os.path.join(ROOT, 'fw', 'app', 'ui_station.c')
 
 
@@ -56,14 +56,14 @@ SCALE = 4
 BAND_ROWS = 16                                          # the panel glows yellow in rows 0..15, cyan below
 YELLOW, CYAN, DARK = (255, 220, 40), (70, 200, 255), (8, 8, 8)
 
-# Bits of TS1C_TEL_SWITCHES (ironos.h).
+# Bits of TS1C_TEL_SWITCHES (protocol.h).
 SW_USB, SW_DOCK, SW_SC8815, SW_REVERSE, SW_HEATER = 1, 2, 4, 8, 16
 SRC_CODE = {'cap': 0, 'to-usb': 1, 'usb': 2, 'to-cap': 3}
 
 
 def tel_names():
     """The telemetry words in the order of enum ts1c_tel."""
-    text = open(IRONOS_H).read()
+    text = open(PROTOCOL_H).read()
     body = text[text.index('enum ts1c_tel {'):]
     body = body[:body.index('TS1C_TEL_COUNT')]
     return re.findall(r'^\s*TS1C_TEL_(\w+),', body, re.M)

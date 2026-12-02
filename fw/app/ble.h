@@ -1,8 +1,8 @@
 /*
  * Bluetooth of the application: the WCH BLE library V2.10 (vendor/wch/ble/) with the HAL of the WCH
- * examples ported here (ble.c), and the board's role on top of it: the iron serves the IronOS GATT
- * services (ble_iron.c), the station finds the iron and reads them (ble_station.c). The debug build
- * (make BTLOG=1) has ble_log.c in place of both: the log broadcast in advertising, no link.
+ * examples ported here (ble.c), and the board's role on top of it: the iron serves its text commands over the Nordic
+ * UART Service (ble_iron.c, cmd_iron.c), the station finds the iron and polls it with them (ble_station.c). The debug
+ * build (make BTLOG=1) has ble_log.c in place of both: the log broadcast in advertising, no link.
  */
 
 #ifndef BLE_H
@@ -14,6 +14,9 @@
 #define BLE_BUF_MAX_LEN     150u
 /* The ATT MTU that fits it: less the L2CAP header of 4 bytes. */
 #define BLE_ATT_MTU         (BLE_BUF_MAX_LEN - 4u)
+
+/* The chip's MAC, 6 bytes little-endian; BLE_LibInit takes it from here. */
+#define ROM_MAC_ADDR        0x40608u
 
 /*
  * Start the 32768 Hz crystal and the RTC from it, initialise the library and its HAL task, then the

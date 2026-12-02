@@ -15,7 +15,7 @@
  *     and PA6 stay 0. The node must read at least OTG_VBUS_MIN_MV right before it. The tip, the SC8815
  *     voltages and currents are read before, during and after it; the main loop waits for the pulse and
  *     the 50 ms after it, and the tip is then read 0.1 .. 1.0 s after the pulse.
- *   - reg (heat reg TEMP, or SetTemperature over Bluetooth, 1..400 deg C): the SC8815 as in otg (the power source
+ *   - reg (heat reg TEMP, or :TEMP over Bluetooth, 1..400 deg C): the SC8815 as in otg (the power source
  *     "cap", see below); once a reading taken in reverse mode exists, heat_poll() cycles without blocking: tip and SC8815 are measured, the controller
  *     (reg_controller(), all in 0.1 deg C) gives a pulse length in 50 us units, up to REG_OUT_MAX (4000, 200 ms), the pulse is PA3 driven by TMR0 as
  *     in a pulse request, and the next measurement comes 45 ms after the pulse (70 ms after a measurement
@@ -39,10 +39,10 @@
  *     cap, or in usb when usb is wanted from the start (below).
  *   - the rest: out of the dock on a 5 V source the iron may be held at the rest setpoint on usb, charging the
  *     supercapacitor; `rest` says so. Nothing in the tip's behaviour decides it, only the user: a start over Bluetooth
- *     (SetTemperature starting reg) from a phone sets it, one from the station (a dock word in this link:
- *     charge_dock_word_valid()), over USB (REQ_HEAT reg) or by the button clears it, a short press
- *     of the handle's button with reg running and no station linked toggles it (rest to work: the user's setpoint from the supercapacitor), and
- *     leaving the dock clears it. A setpoint written while reg runs leaves it as it is.
+ *     (:TEMP starting reg) from a phone sets it, one from the station (a dock word in this link:
+ *     charge_dock_word_valid()), over USB (REQ_HEAT reg), by the button or by :HEAT ON clears it, a short press
+ *     of the handle's button with reg running and no station linked toggles it (rest to work: the user's setpoint from the supercapacitor),
+ *     :HEAT:REST sets it as such a press would, and leaving the dock clears it. A setpoint written while reg runs leaves it as it is.
  *   - one source decision, reg_tick(): usb is wanted while the iron is docked (charge_docked(): the station's word
  *     over Bluetooth, else the contacts' voltage), with a USB-C source that can give 9-12 V by the rule by power
  *     (pd_source_power_hv()), or in the rest; else cap. cap -> usb: wanted, no pulse runs (docked: a running one is cut), and
@@ -68,7 +68,8 @@
  *     the handle's button, whichever is latest, the heat is turned off (on_ticks, 100 ms ticks); the time in the dock with
  *     the station linked does not count, the station's sleep turns the heat off there; a press with no station linked
  *     starts reg again.
- *   - the button (PA0, or held down over USB: REQ_INPUT INPUT_BUTTON, button.forced; button_poll()): held out of the dock
+ *   - the button (PA0, or held down over USB: REQ_INPUT INPUT_BUTTON, button.forced; button_poll(); held past a tap by
+ *     :HEAT:BOOST ON, button.commanded, which is no press): held out of the dock
  *     past BUTTON_TAP_TICKS, the setpoint is TS1C_SET_BOOST_C (a tap
  *     gives no boost pulse; nor does a hold while the charge is low); out of the dock three
  *     short presses in a row turn the heat off. With the station linked (charge_dock_word_valid()) a single press and
@@ -84,7 +85,7 @@
  *   - the setpoint in force, reg_sp(): the user's, or the boost one while the button is held past BUTTON_TAP_TICKS out of the dock and
  *     the charge is not low (boost_held()); docked at most the preheat
  *     setting; on USB at most REG_IDLE_DC, but not in an HV dock with a budget (charge_dock_hv()) nor in an HV USB-C charge (charge_usb_hv()). The
- *     settings (enum ts1c_set) live in RAM, factory values after a reset; the station writes them over Bluetooth (ble_iron.c).
+ *     settings (enum ts1c_set) live in RAM, factory values after a reset; the station writes them over Bluetooth (`:SETT:...`, cmd_iron.c).
  *   - an HV dock with a budget (9 or 12 V): while reg is on usb there (to-usb included) charge.c leaves the heater's PB1
  *     floor out of IBUS_LIM (charge_dock_share()); before every pulse from the node that IBUS_LIM must be read back, the
  *     heater gets the rest of the budget, H = budget - IBUS_LIM: PB1's PWM7 duty is the least whose measured share of the
@@ -104,12 +105,14 @@
  *     duty is the least whose k keeps k x V / R within it (node_pulse_ok()), the node at most 10 % above the contract's
  *     voltage; the supercapacitor charges in the gaps between pulses.
  *   - telemetry (heat_telemetry()): the mode, source, setpoint, last pulse, duty of the last full second and
- *     estimated power (duty x V^2 / HEATER_MOHM x the last pulse's k, V of the SC8815 node) for the Bluetooth characteristic, and the
+ *     estimated power (duty x V^2 / HEATER_MOHM x the last pulse's k, V of the SC8815 node) for :MEAS? over Bluetooth, and the
  *     last tip resistance rtip measured.
- *   - Bluetooth (step 4, heat_ble_setpoint()): SetTemperature 1..400 deg C is a setpoint for reg, as above;
- *     0 is off; a value above 400 is refused. The heat stops when the link is lost (heat_ble_link_lost()) if its
- *     last command, a start or a setpoint, came over Bluetooth; any USB request but pulse takes it over, and
- *     then the link loss does not stop it.
+ *   - Bluetooth (step 4, heat_ble_setpoint()): :TEMP 1..400 deg C is a setpoint for reg, as above;
+ *     0 is off; a value above 400 is refused. :HEAT ON is a single press with the heat off (heat_ble_on()), :HEAT:REST
+ *     the rest or work as a single press with reg running sets it (heat_ble_rest()), :HEAT:BOOST the button held
+ *     (heat_ble_boost()); each restarts the off timer, as a press does. The heat stops when the link is lost
+ *     (heat_ble_link_lost()) if its last command, a start or a setpoint, came over Bluetooth; any USB request but pulse
+ *     takes it over, and then the link loss does not stop it.
  * A new mode turns the previous one off first and is applied on the next tick.
  */
 
@@ -122,7 +125,7 @@
 #include "CH579SFR.h"
 #include "charge.h"
 #include "heat.h"
-#include "ironos.h"
+#include "protocol.h"
 #include "pd.h"
 #include "sense.h"
 #include "../common/board.h"
@@ -267,6 +270,7 @@ static uint16_t setting[TS1C_SET_COUNT] = {
 /* The handle button, sampled by button_poll(). */
 static struct {
     bool forced;                    /* REQ_INPUT INPUT_BUTTON_DOWN: pressed whatever PA0 reads, until _REAL or a reset */
+    bool commanded;                 /* :HEAT:BOOST ON: held past a tap, no press, until :HEAT:BOOST OFF, the link's loss or a reset */
     bool raw;                       /* the last sample, true = pressed */
     bool held;                      /* the debounced state: two equal samples in a row */
     bool boosting;                  /* held with reg running out of the dock at the last sample: the boost is on */
@@ -275,7 +279,7 @@ static struct {
     uint32_t up_at;
     unsigned series;                /* short presses of the series so far */
     bool tap;                       /* the last press was shorter than BUTTON_TAP_TICKS */
-    bool hold;                      /* held for BUTTON_TAP_TICKS or more: the boost; a tap gives none */
+    bool hold;                      /* held for BUTTON_TAP_TICKS or more, or commanded: the boost; a tap gives none */
 } button;
 static bool reg_otg_asked;          /* reg's first cycle has asked charge.c for the reverse mode */
 /* a cycle on cap read the supercapacitor below REG_LOW_MV: no boost until a charge from any input runs (heat_tick()) */
@@ -516,6 +520,39 @@ bool heat_usb_out(const struct usb_setup *req, const uint8_t *data, uint16_t len
     return true;
 }
 
+/* A mode is on or pending. */
+bool heat_on(void)
+{
+    return mode != MODE_OFF || pending;
+}
+
+/* The start of a single short press with the heat off: reg at the last setpoint known, in work; false without one. */
+static bool start_last(void)
+{
+    if (reg.sp_dc == 0) {
+        return false;
+    }
+    rest = false;
+    requested = MODE_REG;
+    pending = true;
+    return true;
+}
+
+/* A single short press may switch the rest and work: reg running, out of the dock, no source above 5 V. */
+static bool rest_may_switch(void)
+{
+    return mode == MODE_REG && !charge_docked() && !pd_source_power_hv();
+}
+
+/* The rest on or off; why is the reason of the way back to cap when it goes off. */
+static void rest_set(bool on, const char *why)
+{
+    rest = on;
+    if (!on) {
+        cap_why = why;
+    }
+}
+
 bool heat_ble_setpoint(uint16_t c)
 {
     if (c > HEAT_REG_MAX_C) {
@@ -535,8 +572,50 @@ bool heat_ble_setpoint(uint16_t c)
     return true;
 }
 
+bool heat_ble_on(void)
+{
+    on_ticks = 0;
+    if (heat_on()) {
+        return true;
+    }
+    if (!start_last()) {
+        log_printf("heat: on (ble): no setpoint to start with\n");
+        return false;
+    }
+    ble_owns = true;
+    log_printf("heat: on (ble), sp %ldC\n", reg.sp_dc / 10);
+    return true;
+}
+
+bool heat_ble_rest(bool on)
+{
+    on_ticks = 0;
+    if (!rest_may_switch()) {
+        log_printf("heat: rest %s (ble) refused: reg off, docked or USB-C above 5 V\n", on ? "on" : "off");
+        return false;
+    }
+    if (rest != on) {
+        rest_set(on, "Bluetooth");
+        log_printf(on ? "heat: rest (ble)\n" : "heat: work (ble)\n");
+    }
+    return true;
+}
+
+void heat_ble_boost(bool on)
+{
+    on_ticks = 0;
+    if (button.commanded != on) {
+        button.commanded = on;          /* button_poll() takes it as a hold at its next sample, within 20 ms */
+        log_printf(on ? "heat: boost held (ble)\n" : "heat: boost let go (ble)\n");
+    }
+}
+
 void heat_ble_link_lost(void)
 {
+    if (button.commanded) {
+        button.commanded = false;       /* the boost was held by the client that is gone */
+        log_printf("heat: boost let go, Bluetooth link lost\n");
+    }
     if (ble_owns && (mode != MODE_OFF || pending)) {
         heat_off();
         log_printf("heat: off, Bluetooth link lost\n");
@@ -1005,21 +1084,15 @@ static void button_single(void)
 {
     if (charge_dock_word_valid()) {
         log_printf("heat: button, the station is linked: nothing\n");
-    } else if (mode == MODE_OFF && !pending) {
-        if (reg.sp_dc != 0) {
-            rest = false;
+    } else if (!heat_on()) {
+        if (start_last()) {
             ble_owns = false;
-            requested = MODE_REG;
-            pending = true;
             log_printf("heat: on, button, sp %ldC\n", reg.sp_dc / 10);
         } else {
             log_printf("heat: button, no setpoint to start with\n");
         }
-    } else if (mode == MODE_REG && !charge_docked() && !pd_source_power_hv()) {
-        rest = !rest;
-        if (!rest) {
-            cap_why = "button";
-        }
+    } else if (rest_may_switch()) {
+        rest_set(!rest, "button");
         log_printf(rest ? "heat: button, rest\n" : "heat: button, work\n");
     }
 }
@@ -1063,7 +1136,7 @@ static void button_poll(void)
         }
     }
     button.raw = pressed;
-    button.hold = button.held && now - button.down_at >= BUTTON_TAP_TICKS;
+    button.hold = button.commanded || (button.held && now - button.down_at >= BUTTON_TAP_TICKS);
     if (!button.held && button.series != 0 && now - button.up_at > BUTTON_GAP_TICKS) {
         /* with the heat off there is no boost to tell a hold from: any short press starts it */
         if (button.series == 1u && (button.tap || (mode == MODE_OFF && !pending))) {
@@ -1074,8 +1147,7 @@ static void button_poll(void)
     /* a hold in the rest is for the boost, which the rest's 150 deg C ceiling would hide: to work (the user's setpoint
      * while the charge is low) */
     if (button.hold && rest && reg.on && !charge_docked()) {
-        rest = false;
-        cap_why = "button held";
+        rest_set(false, "button held");
         log_printf("heat: button held, work\n");
     }
     /* logged as reg_sp() applies it: a press in the dock boosts once the iron is lifted, a docked iron stops it */
