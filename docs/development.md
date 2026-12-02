@@ -184,7 +184,7 @@ station and the phone app (`web/`, below) are its clients.
   service of the PD interrupt in µs), for a phone application and the station (the iron's view of its PD page, and
   what the iron's USB-C can give on its home screens: the contract's current less 200 mA);
   Build `vX.Y.Z`,
-  dotted numbers like IronOS's `v2.24`, since PineSAM parses them; DeviceID) and the Settings service
+  dotted numbers like IronOS's `v2.24`, no suffix; DeviceID) and the Settings service
   `f6d80000-5a10-4eba-aa55-33e27f9bc533` (SetTemperature drives heating, see below; ShutdownTime
   `f6d7000b` as in IronOS; save is
   accepted and nothing is stored). No pairing, no bonds in flash. One link at a time.

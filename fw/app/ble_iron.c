@@ -491,7 +491,7 @@ void ble_role_init(void)
     put_hex32(&name[sizeof(NAME_PREFIX) - 1u], name_id);
     tmos_memcpy(&adv_data[5], name, NAME_LEN);
     tmos_memcpy(&scan_rsp_data[2], bulk_service_uuid, ATT_UUID_SIZE);
-    /* Dotted numbers like IronOS's "v2.24": PineSAM compares the build with int() on each part, so no suffix. */
+    /* Dotted numbers like IronOS's "v2.24", no suffix; the not-a-tag bit goes in the telemetry's version word. */
     build_len = (uint16_t)(version_put((char *)build, version_word() & ~TS1C_VERSION_DEV) - (char *)build);
 
     GAPRole_PeripheralInit();

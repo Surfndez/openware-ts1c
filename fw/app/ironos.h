@@ -1,8 +1,7 @@
 /*
- * The IronOS Bluetooth protocol (Pinecil V2, IronOS 2.21 and later), as its clients PineSAM
- * (pinecil_lib) and PineTool use it: two 128-bit services, Bulk and Settings, and the layout of the
- * BulkData characteristic. Shared by the iron's server (ble_iron.c) and the station's client
- * (ble_station.c). The telemetry, settings, dock and PD characteristics are the TS1C firmware's own, not IronOS's.
+ * The IronOS Bluetooth protocol (Pinecil V2, IronOS 2.21 and later), the part this firmware keeps: two
+ * 128-bit services, Bulk and Settings, and the layout of the BulkData characteristic. Shared by the
+ * iron's server (ble_iron.c) and the station's client (ble_station.c). The telemetry, settings, dock and PD characteristics are the TS1C firmware's own, not IronOS's.
  */
 
 #ifndef IRONOS_H
@@ -35,7 +34,7 @@
 #define IRONOS_SET_SHUTDOWN_TIME    0xf6d7000bu     /* 11 ShutdownTime: minutes since the start or the last button press, 0 never */
 #define IRONOS_SETTINGS_SAVE        0xf6d7ffffu     /* write u16 1: store the settings to flash */
 
-/* Words of BulkData; PineTool wants all 14 (56 bytes). */
+/* Words of BulkData, all 14 of IronOS's layout (56 bytes). */
 enum ironos_bulk {
     IRONOS_BULK_TIP_C,              /* tip temperature, deg C */
     IRONOS_BULK_SETPOINT_C,
