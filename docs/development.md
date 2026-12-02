@@ -352,7 +352,7 @@ Service, and the station polls it with them.
   stock's ceiling) with the controller (tuned
   on the bench, docs/iron.md 4.8): a pulse of 0-200 ms on PA3 as in `pulse`, ended by
   the TMR1 interrupt, then the tip measured 45 ms after it; no pulse while the tip
-  reads 400 °C or more. A new TEMP while `reg` runs on the supercap changes the setpoint in place,
+  reads 410 °C or more. A new TEMP while `reg` runs on the supercap changes the setpoint in place,
   without restarting the reverse mode. It stops on its own, with a `heat: reg stop` line, when the SC8815 does not answer, the supercap
   reads below 2.6 V, the node below 10.8 V, or 2 s of full pulses warm the tip by less than
   5 °C. The thermocouple's zero is set a second after a reset (or, if the tip was not cold then, by reg's
