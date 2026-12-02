@@ -22,6 +22,17 @@ export default {
     id: 'ts1c',
     name: 'TS1C soldering iron',
     uart: { service: NUS_SERVICE, rx: NUS_RX, tx: NUS_TX, namePrefix: NAME_PREFIX },
+    /* fake.js's states, in the order the connect screen links them */
+    demos: [
+        { state: 'heat', label: 'heating' },
+        { state: 'hold', label: 'holding' },
+        { state: 'boost', label: 'boost' },
+        { state: 'dock', label: 'in the dock' },
+        { state: 'idle', label: 'rest' },
+        { state: 'off', label: 'off' },
+        { state: 'charge', label: 'charging' },
+        { state: 'nolink', label: 'no iron' },
+    ],
 
     mount(container, transport) {
         linkStyle();

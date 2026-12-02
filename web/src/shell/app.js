@@ -1,6 +1,6 @@
 /*
- * The shell: the screen before a device is linked (Connect, or the line that this browser has no Web Bluetooth, and what
- * a browser needs for it), the
+ * The shell: the screen before a device is linked (Connect, or the line that this browser has no Web Bluetooth; the links
+ * to the modules' demos; what a browser needs for Web Bluetooth), the
  * browser's device chooser for the UART service and name of every registered device module, and the hand-over of the chosen device
  * to the module whose service it has. With ?demo=<state> a module that knows the state shows it with a fake device.
  */
@@ -44,6 +44,22 @@ function help() {
     return list;
 }
 
+/* Links to every module's demo states: the app on a fake device, to look at it without one. */
+function demoLinks() {
+    const p = document.createElement('p');
+
+    p.className = 'demos';
+    p.append('Demo without a device: ');
+    devices.flatMap((d) => d.demos).forEach(({ state, label }, i) => {
+        const a = document.createElement('a');
+
+        a.href = `?demo=${encodeURIComponent(state)}`;
+        a.textContent = label;
+        p.append(i > 0 ? ' · ' : '', a);
+    });
+    return p;
+}
+
 function connectScreen() {
     const screen = document.createElement('section');
     const title = document.createElement('h1');
@@ -57,7 +73,7 @@ function connectScreen() {
     screen.append(title, note);
     if (!hasWebBluetooth) {
         status.textContent = 'This browser has no Web Bluetooth.';
-        screen.append(status, help());
+        screen.append(status, demoLinks(), help());
         root.replaceChildren(screen);
         return;
     }
@@ -83,7 +99,7 @@ function connectScreen() {
             status.textContent = e.message;
         }
     });
-    screen.append(button, status, help());
+    screen.append(button, status, demoLinks(), help());
     root.replaceChildren(screen);
 }
 
@@ -92,15 +108,20 @@ window.addEventListener('pagehide', () => {
     mounted?.unmount();
     mounted = null;
 });
+
+/* The page as its address says: the demo of ?demo=<state>, else the connect screen. */
+function start() {
+    mounted = params.has('demo') ? devices.find((d) => d.demo(root, params)) ?? null : null;
+    if (mounted === null) {
+        connectScreen();
+    }
+}
+
+/* Back from the back/forward cache: pagehide let the device or the demo go, so the page starts again. */
 window.addEventListener('pageshow', (e) => {
     if (e.persisted) {
-        connectScreen();
+        start();
     }
 });
 
-if (params.has('demo')) {
-    mounted = devices.find((d) => d.demo(root, params)) ?? null;
-}
-if (mounted === null) {
-    connectScreen();
-}
+start();
