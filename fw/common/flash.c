@@ -2,9 +2,19 @@
 #include "board.h"
 #include "ts1c.h"
 
+/* [addr, addr + len) lies inside [start, end). */
+static bool inside(uint32_t addr, uint32_t len, uint32_t start, uint32_t end)
+{
+    return addr >= start && addr <= end && len <= end - addr;
+}
+
 bool flash_writable(uint32_t addr, uint32_t len)
 {
-    return addr >= APP_BASE && addr <= FLASH_WRITE_END && len <= FLASH_WRITE_END - addr;
+#if defined(TS1C_LOADER)
+    return inside(addr, len, APP_BASE, FLASH_WRITE_END);
+#else
+    return inside(addr, len, LOADER_BASE, APP_BASE) || inside(addr, len, DATA_FLASH_ADDR, FLASH_WRITE_END);
+#endif
 }
 
 /* Unlock the area addr belongs to, run one command and lock again; true if the chip accepted the address. */

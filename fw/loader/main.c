@@ -4,8 +4,8 @@
  * The stock Miniware bootloader at 0x0000 starts whatever sits at 0x4000 when
  * the string IMAGE_IDENT (ts1c.h) is at 0x4300 and the update button is not pressed.
  * This loader is that image. It serves text commands on the application's USB serial port (fw/common/cdc.c, the
- * syntax of fw/common/scpi.c): the identity, memory reads, the log ring and the fault record the application left
- * (fw/common/cmd_sys.c), erasing and programming the application's flash, a reset (docs/development.md, "Text
+ * syntax of fw/common/scpi.c): the identity, memory reads, the log ring and the fault record the application left,
+ * erasing and programming the application's flash, a reset (fw/common/cmd_sys.c; docs/development.md, "Text
  * commands"); and it starts the application at APP_BASE, so an agent can flash and debug the application from the host
  * without anyone touching the board.
  *
@@ -27,7 +27,6 @@
 #include "../common/board.h"
 #include "../common/cdc.h"
 #include "../common/cmd_sys.h"
-#include "../common/flash.h"
 #include "../common/ts1c.h"
 
 /* Identification string of the stock application, at 0x4300. */
@@ -95,51 +94,9 @@ static void app_start(void)
     __builtin_unreachable();
 }
 
-/* ---- Text commands of the loader ----------------------------------------------- */
-
-/*
- * :FLAS:ERAS <addr>: the 512-byte page at addr, inside [APP_BASE, FLASH_WRITE_END); -222 for any other address, -311
- * if the flash did not take it.
- */
-static void cmd_flash_erase(struct scpi *s)
-{
-    uint32_t addr;
-
-    if (!scpi_arg_uint(s, 0, 0xFFFFFFFFu, &addr)) {
-        return;
-    }
-    if ((addr & (FLASH_PAGE_SIZE - 1u)) != 0 || !flash_writable(addr, FLASH_PAGE_SIZE)) {
-        scpi_error(s, SCPI_ERR_DATA_RANGE);
-    } else if (!flash_erase_page(addr)) {
-        scpi_error(s, SCPI_ERR_MEMORY);
-    }
-}
-
-/*
- * :FLAS:WRIT <addr>,<block>: the block's bytes, whole words at a word address, into erased flash of the same range,
- * then read back and compared; -222 for an empty block, one of a length or at an address it does not take, -311 if the
- * flash did not take a word or read back otherwise.
- */
-static void cmd_flash_write(struct scpi *s)
-{
-    uint32_t addr;
-    const uint8_t *data;
-    unsigned len;
-
-    if (!scpi_arg_uint(s, 0, 0xFFFFFFFFu, &addr) || !scpi_arg_block(s, &data, &len)) {
-        return;
-    }
-    if (len == 0 || ((addr | len) & 3u) != 0 || !flash_writable(addr, len)) {
-        scpi_error(s, SCPI_ERR_DATA_RANGE);
-    } else if (!flash_write(addr, data, (uint16_t)len)) {
-        scpi_error(s, SCPI_ERR_MEMORY);
-    }
-}
-
-/* Flashing first: it runs them by the hundred. */
+/* The loader's text commands, flashing first: it runs them by the hundred. */
 static const struct scpi_cmd commands[] = {
-    { "FLAS:WRIT", cmd_flash_write, 0 },
-    { "FLAS:ERAS", cmd_flash_erase, 0 },
+    CMD_SYS_FLAS,
     CMD_SYS_ERR,
     CMD_SYS_IDN,
     CMD_SYS_OTHER,

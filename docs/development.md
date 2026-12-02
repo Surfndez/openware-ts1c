@@ -19,11 +19,11 @@ Layout (flash and RAM constants are in `fw/common/ts1c.h`):
 | Range | Content |
 |---|---|
 | 0x0000-0x3FFF | Miniware bootloader, never touched |
-| 0x4000-0x5FFF | loader (`fw/loader/`): vectors at 0x4000, the string at 0x4300 that makes the Miniware bootloader start it (`TS1C Pedestal APP` on the station, `TS1C Controler APP` on the iron), at most 8 KB |
+| 0x4000-0x5FFF | loader (`fw/loader/`): vectors at 0x4000, the string at 0x4300 that makes the Miniware bootloader start it (`TS1C Pedestal APP` on the station, `TS1C Controler APP` on the iron), at most 8 KB; the application writes it (`ts1c.py flash-loader`, below) |
 | 0x6000-0xF9FF | application (`fw/app/`, the Bluetooth demo below): image id at 0x601C; the code and data of this repository, except what of the station sits after the BLE library |
 | 0xFA00-0xFBFF | left out of the image: the bench iron does not program this page (below) |
 | 0xFC00-0x3E7FF | application: the WCH BLE library (`.blelib`), then `.image_hi`: on both boards the code of the USB serial port and the command tables, on the station also the fonts', logo's and QR code's read-only data and the code of the home screens, the pairing and the buzzer |
-| 0x3E800-0x3EFFF | DataFlash; the loader may write [0x6000, 0x3F000); the station application keeps its menu settings and its paired iron's address in the page 0x3E800 |
+| 0x3E800-0x3EFFF | DataFlash; the loader may write [0x6000, 0x3F000), the application [0x4000, 0x6000) and [0x3E800, 0x3F000) (`fw/common/flash.c`): neither its own image nor the Miniware bootloader; the station application keeps its menu settings and its paired iron's address in the page 0x3E800 |
 | RAM 0x20000100-0x20006FFF | data and bss of both images; 0x20000000-0x200000FF belongs to the Miniware bootloader's vector table |
 | RAM 0x20007000-0x200077FF | NOINIT area (`struct noinit`), survives every reset except power-on; the stack is below 0x20008000 |
 
@@ -94,9 +94,22 @@ release has these images ready in its zips: `STATION1.HEX`/`STATION2.HEX` and `I
   (`:FLAS:ERAS`), write all but the first 64 bytes of the application (`:FLAS:WRIT`, 192 bytes a line, 32 lines
   written before their replies are read), verify by reading back, write the first 64 bytes (initial SP and reset
   vector) last, reset, wait for the application's port and compare its image id. On the bench the erase, write and
-  verify of the station's application (263 pages) take 2.9 s, the iron's (226) 2.5 s; writing is bound by the flash
+  verify of the station's application (271 pages) take 3.1 s, the iron's (227) 2.6 s; writing is bound by the flash
   (about 7 ms a page), so 512-byte blocks would save only 0.2 s. A board whose loader is of v0.4.0 or earlier (vendor
   USB requests, no serial port) needs the install above once: `ts1c.py` speaks only the text commands.
+- `make flash-loader` builds `build/<board>/ts1c_install.hex` and has the running application rewrite the loader with
+  `tools/ts1c.py flash-loader FILE.hex`. The tool takes only the bytes of the hex in [0x4000, 0x6000), so a release's
+  `STATION.HEX` or `IRON.HEX` does as well, and needs the application of this release or later (`:FLAS` in the
+  application). The bytes at 0x4300 must be the identification string of the board that answers `*IDN?`. It erases the
+  page holding 0x4300 first, on its own, then the other 15 pages of the window, writes every word but the string's (0x4300 up to
+  the word with its NUL, 0x4313), reads the whole window back (the string's words read 0xFF), writes the string's words
+  last and reads their page back. A `:FLAS` error or a mismatch on reading back starts again from the erase, 3
+  attempts in all; -113 (an application without `:FLAS`) ends it at once, nothing erased; a failed port or reply ends it
+  with the warning not to reset the board. It does not reset the board: the
+  new loader runs from the next reset. Until the string is written a reset starts the Miniware updater instead, whose
+  disk takes the release (README, "Install"); while the application runs, `flash-loader` can simply run again. On the
+  bench a run takes 0.25-0.27 s on either board; a run killed (`kill -9`) in the middle of its writes left both boards'
+  applications answering, without the string, and the next run went through.
 - `make info` prints what the board reports: loader or app, image id, why it last reset, and the version of the image
   that runs (the loader's in the loader).
 - `make dump` (station only: the iron's bootloader is not dumped) reads the whole flash (the Miniware bootloader included) into
@@ -124,7 +137,7 @@ short press of A or B, or A or B held down N ms, as if on the board) and, on the
 `heat off|rtip|otg|pulse`, `heat reg TEMP` (heating steps 1 to 3 below) and `input button-down|button-up|tap|tapN` (the
 handle's button held down, given back to its pin, or one or N short presses, timed by the host). With the application
 running every verb talks to it in text commands over its port (the inputs are `:SYST:KEY`, `:SYST:ENC`, `:SYST:DOCK`,
-the heat `:HEAT:MODE`); every verb but `heat`, `input` and `screen` works with the loader as well, in its text commands. The
+the heat `:HEAT:MODE`); every verb but `heat`, `input`, `screen` and `flash-loader` works with the loader as well, in its text commands. The
 port is opened exclusively: two runs of `ts1c.py` take turns.
 
 ### Text commands
@@ -151,8 +164,9 @@ Both boards, the application and the loader, `fw/common/cmd_sys.c`:
   (8 hex digits each); `:SYST:FAUL:CLE` forgets it.
 
 The application only: `:MEM:WRIT <addr>,<block>`, RAM or the peripheral registers, not the flash controller (-222
-there and elsewhere). The loader only, its flash range [0x6000, 0x3F000) (never the Miniware bootloader or the loader
-itself; -222 outside it):
+there and elsewhere). Both, each on the flash of the other image (`fw/common/cmd_sys.c`; never the Miniware bootloader or the
+image itself, -222 outside the window): in the loader [0x6000, 0x3F000), the application and the station's settings
+page above it; in the application [0x4000, 0x6000), the loader, not the settings page:
 
 - `:FLAS:ERAS <addr>`: the 512-byte page at addr (a multiple of 512).
 - `:FLAS:WRIT <addr>,<block>`: the block's bytes, whole words at a word address, into erased flash, read back and
@@ -264,7 +278,7 @@ Service, and the station polls it with them.
     bytes come as a definite block.
   - Errors go to the iron's log (`ble: error -113 "Undefined header" at "FOO?"`) and to a queue of 8 that `:SYST:ERR?`
     reads oldest first, one an answer: `0,"No error"`, `-109,"Missing parameter"`, `-113,"Undefined header"`,
-    `-221,"Settings conflict"` (a command the iron cannot do in its state now), `-222,"Data out of range"` (also a parameter that is not a number, a boolean or a word of the list where one is wanted), `-363,"Input
+    `-221,"Settings conflict"` (a command the iron cannot do in its state now), `-222,"Data out of range"` (also a parameter that is not a number, a boolean or a word of the list where one is wanted), `-311,"Memory error"` (`:FLAS`), `-363,"Input
     buffer overrun"`.
   - `*IDN?`: `OpenWare,TS1C-IRON,<the MAC, 12 hex digits>,<the version string>`.
   - `:MEAS?`: the telemetry, one snapshot (`enum ts1c_tel`): `UPTIME_DS` (0.1 s), `VIN_MV` (USB-C), `DOCK_MV` (the dock

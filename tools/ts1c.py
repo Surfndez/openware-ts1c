@@ -16,13 +16,15 @@
                                      tap or tapN is one or N short presses (TAP_S down, TAP_S up)
   ts1c.py scpi LINE                  run a line of text commands, print its reply and, on stderr, the errors it queued
   ts1c.py flash FILE.hex             flash the application, restart it, check it runs
+  ts1c.py flash-loader FILE.hex      app: rewrite the loader with the hex's bytes in 0x4000-0x5FFF, the string at 0x4300
+                                     last; the new loader runs from the next reset
   ts1c.py log [-f]                   print the application log; -f keeps following it
   ts1c.py fault [--clear]            print the recorded fault; --clear forgets it
 
 The loader and the application both serve the text commands of docs/development.md on a USB serial port (CDC-ACM,
-found by VID:PID, pyserial); *IDN? tells them apart. The board may run either; every command but heat and input works
-with both, and `flash` switches to the loader by itself and, when the application hangs, grabs the loader in the window
-after the watchdog reset.
+found by VID:PID, pyserial); *IDN? tells them apart. The board may run either; every command but heat, input, screen
+and flash-loader works with both, and `flash` switches to the loader by itself and, when the application hangs, grabs the
+loader in the window after the watchdog reset.
 """
 
 import argparse
@@ -69,6 +71,10 @@ FLASH_BLOCK = 192           # bytes of one :FLAS:WRIT: with its header and ;:SYS
 FLASH_BATCH = 32            # :FLAS lines written before their replies are read; their replies, 14 bytes each, fit any tty buffer
 COMMIT = 64                 # the first bytes of the image, its initial SP and reset vector, written last
 
+LOADER_BASE = 0x4000
+IDENT_ADDR = 0x4300         # the string that makes the Miniware bootloader start the loader (IMAGE_IDENT in fw/common/ts1c.h)
+IMAGE_IDENTS = {"TS1C-STATION": b"TS1C Pedestal APP", "TS1C-IRON": b"TS1C Controler APP"}  # by the model of *IDN?
+LOADER_ATTEMPTS = 3         # flash-loader starts again from the erase after a failure, this many times in all
 APP_BASE = 0x6000
 IMAGE_ID_ADDR = APP_BASE + 0x1C
 WRITE_END = 0x3F000
@@ -92,6 +98,14 @@ WDT_WINDOW_S = 5.5
 
 class CommandError(Exception):
     """The board queued errors for a line (their :SYST:ERR? answers), or its reply is not what was asked for."""
+
+
+class FlashError(Exception):
+    """A :FLAS command failed (error: its SCPI error), or the flash read back otherwise than written (error None)."""
+
+    def __init__(self, message, error=None):
+        super().__init__(message)
+        self.error = error
 
 
 def line_end(data):
@@ -397,13 +411,14 @@ def write_lines(address, data, size=FLASH_BLOCK):
 
 
 def run_flash(session, lines, what):
-    """Runs (line, address) pairs of :FLAS commands, FLASH_BATCH lines at a time; the first error ends the tool."""
+    """Runs (line, address) pairs of :FLAS commands, FLASH_BATCH lines at a time; FlashError for the first error, once
+    the replies of its batch are read."""
     for i in range(0, len(lines), FLASH_BATCH):
         batch = lines[i:i + FLASH_BATCH]
         session.send([line for line, _ in batch])
         for (_, address), (_, error) in zip(batch, session.results(len(batch))):
             if error is not None:
-                sys.exit(f"{what} failed at 0x{address:05X}: {error}")
+                raise FlashError(f"{what} failed at 0x{address:05X}: {error}", error)
 
 
 def runs(pages):
@@ -422,27 +437,30 @@ def verify(session, pages):
         data = session.read(start, size)
         for page in range(start, start + size, PAGE):
             if data[page - start:page - start + PAGE] != pages[page]:
-                sys.exit(f"verify failed at page 0x{page:05X}")
+                raise FlashError(f"verify failed at page 0x{page:05X}")
 
 
-def flash_image(session, pages, base, size=FLASH_BLOCK):
-    """Programs {page address: 512 bytes} through the loader. Erasing every page, the one at base included, invalidates
-    the old image: the loader stays put until the first COMMIT bytes at base (initial SP and reset vector) are written,
-    last of all, after everything else is written and read back."""
-    run_flash(session, [(f":FLAS:ERAS 0x{page:X}", page) for page in sorted(pages)], "erase")
+def flash_image(session, pages, start, end, name, size=FLASH_BLOCK):
+    """Programs {page address: 512 bytes} with :FLAS commands; FlashError on a failure. The words [start, end), name,
+    are what makes the image start: the application's initial SP and reset vector, which the loader checks, or the
+    loader's identification string, which the Miniware bootloader checks. Their page is erased first, which invalidates
+    the old image, and they are written last, after everything else is written and read back."""
+    first = start & ~(PAGE - 1)
+    run_flash(session, [(f":FLAS:ERAS 0x{first:X}", first)], "erase")     # alone: the others only once it is gone
+    run_flash(session, [(f":FLAS:ERAS 0x{page:X}", page) for page in sorted(pages) if page != first], "erase")
     print(f"erased {len(pages)} pages")
-    rest = {page: data for page, data in pages.items() if page != base}
-    run_flash(session, [line for page in sorted(rest) for line in write_lines(page, rest[page], size)], "write")
-    print(f"written {len(rest)} pages")
-    verify(session, rest)
-    print(f"verified {len(rest)} pages")
-    first = pages[base]
-    run_flash(session, write_lines(base + COMMIT, first[COMMIT:], size), "write")
-    if session.read(base + COMMIT, PAGE - COMMIT) != first[COMMIT:]:
-        sys.exit(f"verify failed at page 0x{base:05X}")
-    print("commit: initial SP and reset vector")
-    run_flash(session, write_lines(base, first[:COMMIT], size), "commit")
-    verify(session, {base: first})
+    # every word but those of [start, end): they stay erased until the commit
+    blank = dict(pages)
+    blank[first] = pages[first][:start - first] + b"\xFF" * (end - start) + pages[first][end - first:]
+    spans = [(page, data) for page, data in pages.items() if page != first]
+    spans += [(first, pages[first][:start - first]), (end, pages[first][end - first:])]
+    run_flash(session, [line for address, data in sorted(spans) for line in write_lines(address, data, size)], "write")
+    print(f"written {len(pages)} pages")
+    verify(session, blank)
+    print(f"verified {len(pages)} pages")
+    print(f"commit: {name}")
+    run_flash(session, write_lines(start, pages[first][start - first:end - first], size), "commit")
+    verify(session, {first: pages[first]})
 
 
 # ---- Commands ---------------------------------------------------------------------
@@ -462,7 +480,7 @@ def cmd_flash(args):
 
     with acquire_loader() as loader:
         print(f"loader: {describe(fields(loader.query(':SYST:INFO?')))}, version {loader.version}")
-        flash_image(loader, pages, APP_BASE)
+        flash_image(loader, pages, APP_BASE, APP_BASE + COMMIT, "initial SP and reset vector")
         loader.query(":SYST:RES")       # the reset follows the reply
     print("reset, waiting for the app")
     info = wait_for("app", WAIT_S)
@@ -471,6 +489,44 @@ def cmd_flash(args):
     if int(info["IMAGE_ID"]) != image_id:
         sys.exit(f"the app reports image id {info['IMAGE_ID']}, expected {image_id}")
     print(f"ok: {describe(info)}")
+
+
+def cmd_flash_loader(args):
+    memory = {address: byte for address, byte in parse_hex(args.file).items() if LOADER_BASE <= address < APP_BASE}
+    if not memory:
+        sys.exit(f"no loader in the hex file: no data in 0x{LOADER_BASE:X}-0x{APP_BASE - 1:X}")
+    window = bytearray(b"\xFF" * (APP_BASE - LOADER_BASE))
+    for address, byte in memory.items():
+        window[address - LOADER_BASE] = byte
+    pages = {page: bytes(window[page - LOADER_BASE:page - LOADER_BASE + PAGE])
+             for page in range(LOADER_BASE, APP_BASE, PAGE)}          # every page of the window, the empty ones too
+
+    with require_app() as app:
+        ident = IMAGE_IDENTS.get(app.model, b"") + b"\0"
+        at = IDENT_ADDR - LOADER_BASE
+        if len(ident) == 1 or window[at:at + len(ident)] != ident:
+            sys.exit(f"the hex has no identification string of the {app.model} at 0x{IDENT_ADDR:X}: not its loader")
+        end = IDENT_ADDR + (len(ident) + 3) // 4 * 4        # the words up to the one with its NUL
+        print(f"{app.model} app {app.version}: writing the loader 0x{LOADER_BASE:X}-0x{APP_BASE - 1:X}")
+        not_written = (f"the loader is not written: until it is, do not reset the {board}, which with the string at "
+                       f"0x{IDENT_ADDR:X} missing stays in the Miniware updater's disk (README \"Install\")")
+        for attempt in range(1, LOADER_ATTEMPTS + 1):
+            try:
+                flash_image(app, pages, IDENT_ADDR, end, "identification string")
+                break
+            except FlashError as error:
+                if error.error is not None and error.error.startswith("-113,"):
+                    # an application before this release: it has no :FLAS, the first erase did nothing
+                    sys.exit(f"the {app.model} app {app.version} has no :FLAS commands, nothing is erased: "
+                             "flash an application of this release first (ts1c.py flash)")
+                print(f"attempt {attempt} of {LOADER_ATTEMPTS}: {error}")
+            except (*PORT_ERRORS, OSError, CommandError) as error:
+                # the port or a reply failed in the middle, the erase may have run: no attempt over this link
+                reason = "; ".join(error.args[0]) if isinstance(error, CommandError) else f"serial port error: {error}"
+                sys.exit(f"{reason}\n{not_written}; run flash-loader again")
+        else:
+            sys.exit(not_written)
+    print("ok: the new loader runs from the next reset")
 
 
 def cmd_info(_args):
@@ -682,6 +738,9 @@ def main():
     flash = sub.add_parser("flash")
     flash.add_argument("file")
     flash.set_defaults(func=cmd_flash)
+    flash_loader = sub.add_parser("flash-loader")
+    flash_loader.add_argument("file")
+    flash_loader.set_defaults(func=cmd_flash_loader)
     log = sub.add_parser("log")
     log.add_argument("-f", "--follow", action="store_true", help="keep polling for new text")
     log.set_defaults(func=cmd_log)
@@ -697,6 +756,8 @@ def main():
         sys.exit(f"serial port error: {error}")
     except CommandError as error:
         sys.exit("the board answered: " + "; ".join(error.args[0]))
+    except FlashError as error:
+        sys.exit(str(error))
 
 
 if __name__ == "__main__":

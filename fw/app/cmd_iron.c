@@ -1,7 +1,7 @@
 /*
  * The iron's text commands, see cmd_iron.h; the fields of their replies and parameters are protocol.h's.
- *   - *IDN?, :SYST:ERR?, :SYST:INFO?, :SYST:RES, :MEM:READ?, :MEM:WRIT, :LOG?, :LOG:ALL?, :SYST:FAUL? and
- *     :SYST:FAUL:CLE: both boards' (fw/common/cmd_sys.c, scpi.c).
+ *   - *IDN?, :SYST:ERR?, :SYST:INFO?, :SYST:RES, :MEM:READ?, :MEM:WRIT, :LOG?, :LOG:ALL?, :SYST:FAUL?,
+ *     :SYST:FAUL:CLE, and :FLAS:ERAS and :FLAS:WRIT of the loader's flash: both boards' (fw/common/cmd_sys.c, scpi.c).
  *   - :MEAS? the telemetry (enum ts1c_tel): the values of sense.c, the charge state of charge.c and the heat state of
  *     heat.c, one snapshot; :PD? the USB PD snapshot (enum ts1c_pdw) of pd_status_get().
  *   - :TEMP <0..400> and :TEMP?, :HEAT ON|OFF and :HEAT?, :HEAT:REST ON|OFF, :HEAT:BOOST ON|OFF: heat.c's command
@@ -263,6 +263,7 @@ const struct scpi_cmd cmd_iron[] = {
     { "HEAT:MODE", cmd_heat_mode, 0 },
     CMD_SYS_OTHER,
     CMD_SYS_MEM_WRIT,
+    CMD_SYS_FLAS,
 };
 
 const uint8_t cmd_iron_count = sizeof(cmd_iron) / sizeof(cmd_iron[0]);

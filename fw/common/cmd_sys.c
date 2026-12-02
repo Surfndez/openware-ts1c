@@ -6,6 +6,7 @@
 
 #include "board.h"
 #include "cmd_sys.h"
+#include "flash.h"
 #include "ts1c.h"
 
 #if defined(BOARD_IRON)
@@ -18,11 +19,15 @@
 #define IDN_IMAGE           "-LOADER"
 #define INFO_MODE           "LOADER"
 #define VERSION_TEXT        VERSION_STR         /* the Makefile's VERSION, built into the loader's cmd_sys.o */
+#define FLAS_START          APP_BASE            /* :FLAS writes the application */
+#define FLAS_END            FLASH_WRITE_END
 #else
 #include "../app/version.h"
 #define IDN_IMAGE           ""
 #define INFO_MODE           "APP"
 #define VERSION_TEXT        version_string()    /* the application's string, its address in vector slot 8 */
+#define FLAS_START          LOADER_BASE         /* :FLAS writes the loader, not the station's settings page */
+#define FLAS_END            APP_BASE
 #endif
 
 static struct scpi *reset_by;           /* the session whose :SYST:RES waits for its replies to be sent */
@@ -116,6 +121,42 @@ void cmd_sys_mem_write(struct scpi *s)
     if (scpi_arg_uint(s, 0, 0xFFFFFFFFu, &addr) && scpi_arg_block(s, &data, &len)
         && !board_poke(addr, data, (uint16_t)len)) {
         scpi_error(s, SCPI_ERR_DATA_RANGE);
+    }
+}
+
+/* [addr, addr + len) lies inside the window of :FLAS, [FLAS_START, FLAS_END). */
+static bool flash_window(uint32_t addr, uint32_t len)
+{
+    return addr >= FLAS_START && addr <= FLAS_END && len <= FLAS_END - addr;
+}
+
+void cmd_sys_flash_erase(struct scpi *s)
+{
+    uint32_t addr;
+
+    if (!scpi_arg_uint(s, 0, 0xFFFFFFFFu, &addr)) {
+        return;
+    }
+    if ((addr & (FLASH_PAGE_SIZE - 1u)) != 0 || !flash_window(addr, FLASH_PAGE_SIZE)) {
+        scpi_error(s, SCPI_ERR_DATA_RANGE);
+    } else if (!flash_erase_page(addr)) {
+        scpi_error(s, SCPI_ERR_MEMORY);
+    }
+}
+
+void cmd_sys_flash_write(struct scpi *s)
+{
+    uint32_t addr;
+    const uint8_t *data;
+    unsigned len;
+
+    if (!scpi_arg_uint(s, 0, 0xFFFFFFFFu, &addr) || !scpi_arg_block(s, &data, &len)) {
+        return;
+    }
+    if (len == 0 || ((addr | len) & 3u) != 0 || !flash_window(addr, len)) {
+        scpi_error(s, SCPI_ERR_DATA_RANGE);
+    } else if (!flash_write(addr, data, (uint16_t)len)) {
+        scpi_error(s, SCPI_ERR_MEMORY);
     }
 }
 

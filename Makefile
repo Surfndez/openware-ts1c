@@ -92,7 +92,7 @@ check_sections = $(OBJDUMP) -h $(1) | awk '/^ *[0-9]+ / { name = $$2; getline; \
 
 .DEFAULT_GOAL := help
 
-.PHONY: help loader app dist fonts screens emulator pdtest web flash info heat input scpi log log-follow btlog fault dump screen station-env clean FORCE
+.PHONY: help loader app dist fonts screens emulator pdtest web flash flash-loader info heat input scpi log log-follow btlog fault dump screen station-env clean FORCE
 
 help:
 	@echo "BOARD=station (default) or BOARD=iron selects the board for every target below, e.g. make loader BOARD=iron"
@@ -106,8 +106,9 @@ help:
 	@echo "make pdtest   build and run the host test of fw/app/pd_msg.c (the PD messages, the choice of a PDO by either rule, CRC-32) on this computer"
 	@echo "make web      serve the Web Bluetooth app (web/) at http://localhost:8000 on this computer (Ctrl-C to stop)"
 	@echo "make dist     build both boards and write dist/STATION.HEX, IRON.HEX (for the Miniware updater), openware-ts1c-<version>-<board>-app.hex and SHA256SUMS"
-	@echo "STATION_HOST=user@host runs the USB targets below (flash, info, heat, input, scpi, log, log-follow, btlog, fault, dump, screen) on that host over ssh; empty (default): on this computer. Put it in local.mk"
+	@echo "STATION_HOST=user@host runs the USB targets below (flash, flash-loader, info, heat, input, scpi, log, log-follow, btlog, fault, dump, screen) on that host over ssh; empty (default): on this computer. Put it in local.mk"
 	@echo "make flash    build the app and flash it over USB"
+	@echo "make flash-loader  build $(INSTALL_HEX) and have the running app rewrite the loader with its loader over USB; it runs from the next reset"
 	@echo "make info     print what the board reports over USB (loader or app, image id, reset reason)"
 	@echo "make heat     iron only: MODE=off (default), rtip, otg, pulse or reg switches the heating (tip resistance, SC8815 reverse 12 V, one 100 ms heater pulse in otg, hold TEMP=1..400 deg C in reg)"
 	@echo "make input    station: KEY=enc+N or enc-N (N encoder steps), a or b (a short press), a-holdN or b-holdN (held N ms) feeds the user interface; dock-out, dock-in, dock-auto forces the dock sensor"
@@ -262,6 +263,10 @@ station-env:
 # rsync -R keeps the repository layout under $(REMOTE_DIR)/.
 flash: $(APP_HEX) station-env
 	$(call on_board,tools/ts1c.py $(APP_HEX),tools/ts1c.py --board $(BOARD) flash $(APP_HEX))
+
+# The application rewrites the loader (0x4000-0x5FFF) with the loader of the install hex, its string at 0x4300 last.
+flash-loader: $(INSTALL_HEX) station-env
+	$(call on_board,tools/ts1c.py $(INSTALL_HEX),tools/ts1c.py --board $(BOARD) flash-loader $(INSTALL_HEX))
 
 info: station-env
 	$(call on_board,tools/ts1c.py,tools/ts1c.py --board $(BOARD) info)

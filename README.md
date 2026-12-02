@@ -227,6 +227,20 @@ installed from v0.4.0 or earlier has a loader this tool no longer talks to: inst
 describes once, after that `flash` works. The station's menu item Versions shows both: `S:` the station's version,
 `P:` the iron's.
 
+`flash` leaves the loader as it is. An application of this release or later also rewrites the loader, with the one in
+the release's file; flash the application first:
+
+```sh
+python3 tools/ts1c.py --board station flash-loader STATION.HEX
+python3 tools/ts1c.py --board iron flash-loader IRON.HEX
+```
+
+It writes the string that makes the Miniware updater start the loader last, after everything else is written and read
+back, and does not restart the device: the new loader runs from the next restart. Do not unplug the device while it
+runs (a fraction of a second). If it fails, run it again. A device restarted before the string is written comes up in
+the Miniware updater: install the release through its disk the way "Install" describes, then unplug and plug it in
+again.
+
 ## Back to the stock firmware
 
 Download Miniware's [TS1CAPPV160.zip](http://forum.minidso.com/forumdownload/TS1CAPPV160.zip) (from the

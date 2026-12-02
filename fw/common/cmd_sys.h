@@ -1,8 +1,8 @@
 /*
  * The text commands both boards have, in the application and in the loader (docs/development.md, "Text commands"), for
  * the tables of fw/app/cmd_iron.c, fw/app/cmd_station.c and fw/loader/main.c: the identity, the state of the image and
- * its reset, memory, the log ring and the fault record. The loader's build (TS1C_LOADER) says so in *IDN? and
- * :SYST:INFO?.
+ * its reset, memory, the log ring, the fault record and the flash of the other image. The loader's build (TS1C_LOADER)
+ * says so in *IDN? and :SYST:INFO?.
  */
 
 #ifndef CMD_SYS_H
@@ -14,6 +14,8 @@
 #define CMD_REPLY_SIZE      (CMD_READ_MAX + 64u)    /* a transport's reply text: that block, its header, ;:SYST:ERR? and the LF */
 
 /* The table entries, in the order the table wants them; the loader has all but CMD_SYS_MEM_WRIT. */
+#define CMD_SYS_FLAS        { "FLAS:WRIT", cmd_sys_flash_write, 0 }, \
+                            { "FLAS:ERAS", cmd_sys_flash_erase, 0 }
 #define CMD_SYS_IDN         { "*IDN?", cmd_sys_idn, 0 }
 #define CMD_SYS_ERR         { "SYST:ERR?", scpi_cmd_syst_err, 0 }
 #define CMD_SYS_OTHER       { "SYST:INFO?", cmd_sys_info, 0 }, \
@@ -45,6 +47,18 @@ void cmd_sys_mem_read(struct scpi *s);
 
 /* :MEM:WRIT <addr>,<block>: RAM or peripheral registers but the flash controller (board_poke()), -222 elsewhere. */
 void cmd_sys_mem_write(struct scpi *s);
+
+/*
+ * The flash of the other image, in the window of the build: the loader's [APP_BASE, FLASH_WRITE_END), the application,
+ * the application's [LOADER_BASE, APP_BASE), the loader.
+ * :FLAS:ERAS <addr>: the 512-byte page at addr; -222 for an address that is not a page of the window, -311 if the flash
+ * did not take it.
+ * :FLAS:WRIT <addr>,<block>: the block's bytes, whole words at a word address, into erased flash of the window, then
+ * read back and compared; -222 for an empty block, one of a length or at an address it does not take, -311 if the
+ * flash did not take a word or read back otherwise.
+ */
+void cmd_sys_flash_erase(struct scpi *s);
+void cmd_sys_flash_write(struct scpi *s);
 
 /*
  * :LOG? (arg 0): the log ring's whole lines since the last :LOG? (noinit.log_read, which survives resets), as a block;
